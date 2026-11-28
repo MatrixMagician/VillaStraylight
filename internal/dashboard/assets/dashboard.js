@@ -1406,6 +1406,17 @@
       gpuBody.appendChild(busyRow);
       gpuBody.appendChild(mutedP("GPU utilization isn't reliably reported on this hardware."));
     }
+
+    // amdgpu hwmon sensors: each row appears only when its own reading is available.
+    if (g.temp_available) {
+      gpuBody.appendChild(metricRow("temperature", g.temp_c.toFixed(1) + " °C"));
+    }
+    if (g.power_available) {
+      gpuBody.appendChild(metricRow("power", g.power_w.toFixed(1) + " W"));
+    }
+    if (g.clock_available) {
+      gpuBody.appendChild(metricRow("clock", g.clock_mhz + " MHz"));
+    }
   }
 
   // renderModels fills the Models panel from /api/models (DASH-04). Each row shows the
