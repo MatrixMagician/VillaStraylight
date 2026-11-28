@@ -199,6 +199,25 @@ func liveUnitDirExists() (bool, error) {
 	return true, nil
 }
 
+// liveDoctorBuiltImages is doctor's BuiltImages seam.
+func liveDoctorBuiltImages(units []orchestrate.Unit) ([]doctor.BuiltImage, error) {
+	return doctorBuiltImages(units, livePodmanImageExists)
+}
+
+// doctorBuiltImages projects the villa-built images the rendered units name, the
+// match every stack apply refuses on (checkBuiltImages), onto doctor's type.
+func doctorBuiltImages(units []orchestrate.Unit, exists func(ref string) (bool, error)) ([]doctor.BuiltImage, error) {
+	var images []doctor.BuiltImage
+	for _, b := range builtImagesIn(units) {
+		held, err := exists(b.ref)
+		if err != nil {
+			return nil, err
+		}
+		images = append(images, doctor.BuiltImage{Unit: b.unit, Ref: b.ref, Build: "villa build " + b.target.name, Held: held})
+	}
+	return images, nil
+}
+
 // liveReadUnit reads one unit from the Quadlet dir; an absent unit satisfies
 // errors.Is(err, fs.ErrNotExist).
 func liveReadUnit(name string) ([]byte, error) {
@@ -323,6 +342,7 @@ func liveDoctorDeps(ctx context.Context, cfg config.VillaConfig) (doctor.Deps, e
 		RunningVilla:             hostVillaPath,
 		ContainerNetworks:        liveContainerNetworks,
 		NetworkInternal:          liveNetworkInternal,
+		BuiltImages:              liveDoctorBuiltImages,
 		// The agent drift reads reuse the code.go accessors (agentBinPath /
 		// hashFileSHA256 / crushConfigPath) and agent.Render; no re-typed literal.
 		AgentBinarySHA:  func() (string, bool, error) { return hashFileSHA256(agentBinPath()) },

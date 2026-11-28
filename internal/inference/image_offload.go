@@ -41,7 +41,7 @@ const rocmNoDevice = "no ROCm-capable device is detected"
 
 // imageFailRemediation is what a FAIL tells the operator to check: the device
 // access villa-image is rendered with, not the chat backend's advice.
-const imageFailRemediation = "villa-image did not place its params on the iGPU — check that the unit carries /dev/kfd and /dev/dri (`podman inspect villa-image`), that keep-groups reaches the render group, and `journalctl --user -u villa-image.service`"
+const imageFailRemediation = "villa-image did not place its params on the iGPU — check that the unit carries /dev/kfd and /dev/dri (`podman inspect villa-image`), that both device nodes are readable by your user (`ls -l /dev/kfd /dev/dri/renderD*`), and `journalctl --user -u villa-image.service`"
 
 // imageWitnessTolerance is how far the running server's params figure may differ
 // from the image table's weight_bytes before the ADR-0007 witness overlay WARNs.

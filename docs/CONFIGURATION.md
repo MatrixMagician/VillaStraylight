@@ -269,7 +269,17 @@ transaction `villa update` runs, and needs a running stack; with it off, it reco
 the digest for the next install. The build reaches AMD's ROCm repository, the
 Fedora mirrors and github.com through podman, on command, and takes a few minutes
 the first time. A dnf build is not byte-reproducible, so each host's digest is its
-own, and `villa update image` never offers one.
+own, and `villa update image` never offers one. Each build is tagged with its own
+digest (`e16d26a-<first 12 hex>`), and that reference is the pin, so a rebuild
+never takes the name off the image a failed move rolls back to.
+
+**After upgrading to a release that moved this pin, build the image once.** The
+vetted digest is the dev host's build, so no other host holds it. Until the host
+holds the image its config renders, every stack apply (`villa up`, `restart`, the
+swap verbs, `update`) refuses before writing a unit and names the command:
+`villa build image`, which builds and moves the unit even though the current
+pin's image is absent, proving the new image only. `villa doctor` reports the
+same gap as `built-images`. `villa install --image` builds it too.
 
 The unit eager-loads, so the footprint is held from the moment the service
 starts, which is what the reservation row claims. The model is picked from the

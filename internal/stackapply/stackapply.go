@@ -76,6 +76,11 @@ type Deps struct {
 	// key (ADR-0019), handed the config after the secret heal. The live wiring is a
 	// no-op when the coding agent is off or crush.json is absent. nil skips the heal.
 	HealAgentConfig func(config.VillaConfig) error
+	// CheckImages refuses a render whose units name an image this host cannot start:
+	// a villa-built image (ADR-0052) absent from the local store, which no registry
+	// can supply. Its error is the refusal the operator reads, remediation included.
+	// nil skips the check.
+	CheckImages func([]orchestrate.Unit) error
 }
 
 // ServedTarget returns the model id and ctx villa-llama serves for cfg: the coder at
@@ -112,6 +117,11 @@ func Plan(d Deps, cfg config.VillaConfig) (orchestrate.Plan, error) {
 	if err != nil {
 		return orchestrate.Plan{}, err
 	}
+	return reconcile(d, units)
+}
+
+// reconcile diffs rendered units against the unit dir.
+func reconcile(d Deps, units []orchestrate.Unit) (orchestrate.Plan, error) {
 	dir, err := d.UnitDir()
 	if err != nil {
 		return orchestrate.Plan{}, fmt.Errorf("resolve unit dir: %w", err)
@@ -138,7 +148,8 @@ type Applied struct {
 func (a Applied) Empty() bool { return len(a.Changed) == 0 && len(a.Removed) == 0 }
 
 // Apply makes the unit files match cfg: heal the inference secret and the tool-server
-// bearers and files (ADR-0042), heal crush.json's copy of the inference one (ADR-0019), render, reconcile, stop the running services of the units
+// bearers and files (ADR-0042), heal crush.json's copy of the inference one (ADR-0019), render,
+// refuse a unit naming an image the host lacks (CheckImages, ADR-0052), reconcile, stop the running services of the units
 // cfg no longer renders, write the changed units, remove the removed ones and
 // daemon-reload once (ADR-0035). It reports what it did even when a later step
 // fails, so a caller's rollback knows what is on disk and what it stopped. Nothing
@@ -156,7 +167,19 @@ func Apply(d Deps, cfg config.VillaConfig) (Applied, error) {
 	if err := healAgentConfig(d, cfg); err != nil {
 		return Applied{}, err
 	}
-	plan, err := Plan(d, cfg)
+	units, err := Render(d, cfg)
+	if err != nil {
+		return Applied{}, err
+	}
+	// Refused before anything is stopped or written: a unit naming an image the host
+	// lacks would fail at its next start, and on a running service that start is
+	// this apply's restart.
+	if d.CheckImages != nil {
+		if err := d.CheckImages(units); err != nil {
+			return Applied{}, err
+		}
+	}
+	plan, err := reconcile(d, units)
 	if err != nil {
 		return Applied{}, err
 	}

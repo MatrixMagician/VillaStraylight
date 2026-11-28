@@ -49,7 +49,26 @@ Option 2.
   reference has no registry. A stopped stack is refused before the build, as
   `villa update` refuses it. A build that reproduces the running digest moves
   nothing.
+- **Each build keeps a name of its own.** The build writes a staging tag
+  (`<tag>-build`), then tags the image `<tag>-<first 12 hex of its digest>`, and
+  that reference is the one recorded. Podman moves a tag a later build reuses, and
+  an image left with no name in its repository cannot be reached by reference
+  (measured on the dev host: `podman image exists` exits 1, and a restarted unit
+  tries `https://localhost/v2/`). A digest reference resolves on repository plus
+  digest with any tag, so one surviving name is enough.
+- **An absent current image is not a refusal.** When the image the current pin
+  names is not on the host, which is every host but the dev host after an upgrade,
+  no unit can be running that pin. The verb then skips the move's prove-current
+  step (`updateflow.Target.CurrentImageAbsent`) and proves the new image only;
+  the capture is still the rollback point.
 - **Off, the digest is recorded.** Nothing runs it, so there is nothing to prove.
+- **A stack apply refuses a unit naming an absent villa-built image.** No registry
+  holds one, so writing the unit would fail its next start, which on a running
+  service is the apply's own restart. `stackapply.Apply` asks `CheckImages` after
+  the render and before anything is stopped or written, and the refusal names
+  `villa build <subsystem>`. It does not build: a build takes minutes and reaches
+  the network, which `villa up` must not do unasked. `villa doctor` reports the
+  same gap as `built-images`.
 - **Install builds an absent image before it renders.** `install --image` asks
   whether the image the resolved pin names is in the local store. If not, it
   builds and records it before the render, so the unit names an image the host
@@ -86,8 +105,14 @@ placement line. Replacing the busy signal is #491's question, not this ADR's.
   list outbound traffic.
 - A rebuild after the base pin moves is `villa build image`: the services follow
   `villa-llama`'s ROCm bytes and are proven on them before the pin commits.
-- The superseded image stays in the local store as the rollback target. The verb
-  runs no prune.
+- The superseded image stays reachable as the rollback target: its digest-suffixed
+  tag is the reference its pin and its unit name, and no later build reuses that
+  tag. The verb runs no prune, so nothing removes it before the new image commits;
+  after that it is the retained previous. Superseded builds accumulate in the store
+  until the operator removes them.
+- On a host that upgrades past a release that moved the vetted digest, or turns
+  image generation on by editing the config, the first `villa up` refuses until
+  `villa build image` (or `villa install --image`) has built the image.
 - `villa update image` still answers from the manifest, which never offers a
   villa-built digest, so it reports image generation as current.
 - The image unit renders the ROCm device pair, `/dev/kfd` and `/dev/dri`, and
