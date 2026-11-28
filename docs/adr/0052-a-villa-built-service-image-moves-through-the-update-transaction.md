@@ -110,9 +110,17 @@ placement line. Replacing the busy signal is #491's question, not this ADR's.
   tag. The verb runs no prune, so nothing removes it before the new image commits;
   after that it is the retained previous. Superseded builds accumulate in the store
   until the operator removes them.
-- On a host that upgrades past a release that moved the vetted digest, or turns
-  image generation on by editing the config, the first `villa up` refuses until
-  `villa build image` (or `villa install --image`) has built the image.
+- On a host that upgrades past a release that moved a vetted digest, or turns
+  image generation or voice on by editing the config, the first `villa up` refuses
+  until `villa build image` / `villa build voice` (or `villa install --image` /
+  `--voice`) has built the image.
+- With both subsystems on and both images absent, every apply renders both units,
+  so the first build's move would be refused on the other's absence. That build
+  records its pin without moving and names the other build. The second build's
+  move then writes both units; the first subsystem's units ride along the way any
+  unit an apply rewrites does (ADR-0038), restored by the same rollback, and its
+  own proof (`villa verify voice`, or `villa doctor` for image generation) is run
+  by the operator after.
 - `villa update image` still answers from the manifest, which never offers a
   villa-built digest, so it reports image generation as current.
 - The image unit renders the ROCm device pair, `/dev/kfd` and `/dev/dri`, and

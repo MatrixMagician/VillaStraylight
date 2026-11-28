@@ -284,6 +284,53 @@ func TestAFailedMoveRestoresAnImageTheHostStillHolds(t *testing.T) {
 	}
 }
 
+// TestCheckBuiltImagesNamesTheVoiceBuild: villa-stt's image is villa-built too, so
+// an absent one is refused with `villa build voice`.
+func TestCheckBuiltImagesNamesTheVoiceBuild(t *testing.T) {
+	units := []orchestrate.Unit{{Name: "villa-stt.container", Text: "[Container]\nImage=" + orchestrate.WhisperImage() + "\n"}}
+	err := checkBuiltImages(units, func(string) (bool, error) { return false, nil })
+	if err == nil || !strings.Contains(err.Error(), "villa build voice") || !strings.Contains(err.Error(), "villa-stt.container") {
+		t.Errorf("an absent whisper image = %v, want a refusal naming villa-stt.container and `villa build voice`", err)
+	}
+}
+
+// TestTwoAbsentImagesAreBuiltOneAfterTheOther: with voice and image generation both
+// on and neither image on the host, every stack apply renders both units, so the
+// first build's move would be refused on the other's absence. That build records
+// its pin and names the other build instead of moving; the second build then
+// moves, because every image the stack renders is now held.
+func TestTwoAbsentImagesAreBuiltOneAfterTheOther(t *testing.T) {
+	fake := fakeServiceBuild{
+		cfg:     config.VillaConfig{VoiceEnabled: true, ImageEnabled: true, ImageModel: "z-image-turbo"},
+		running: true,
+		base:    "registry.example/rocm@sha256:" + strings.Repeat("04", 32),
+		current: map[pins.ComponentID]string{pins.Whisper: orchestrate.WhisperImage(), pins.ImageServer: orchestrate.ImageServerImage()},
+	}
+	d := fake.deps()
+	d.Record = func(id pins.ComponentID, ref string) error { fake.current[id] = ref; return nil }
+	cmd := &cobra.Command{}
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+
+	if got := runBuild(cmd, "voice", d); got != exitPass {
+		t.Fatalf("first build: exit %d\n%s%s", got, out.String(), errOut.String())
+	}
+	if fake.moved != "" {
+		t.Errorf("the first build moved to %s; its apply would refuse on the absent image-generation image", fake.moved)
+	}
+	if ok, _ := fake.store.exists(fake.current[pins.Whisper]); !ok || !strings.Contains(out.String(), "villa build image") {
+		t.Errorf("the voice pin %q is not a held image, or the output does not name the next build:\n%s", fake.current[pins.Whisper], out.String())
+	}
+
+	if got := runBuild(cmd, "image", d); got != exitPass {
+		t.Fatalf("second build: exit %d\n%s%s", got, out.String(), errOut.String())
+	}
+	if !strings.HasPrefix(fake.moved, imageTag()+"-") || !fake.absent {
+		t.Errorf("the second build moved to %q (current absent %v), want its built image without the pre-check", fake.moved, fake.absent)
+	}
+}
+
 // TestAMoveFromAnAbsentImageSaysTheCurrentStateWentUnproven: the narration of a
 // move whose current pin names an absent image must not claim the current state
 // passed a proof it was never given.

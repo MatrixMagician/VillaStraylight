@@ -607,7 +607,9 @@ persistent config value that Open WebUI would otherwise seed once and then ignor
 **Voice (`voice_enabled = true`).** `villa-stt` runs `whisper-server` v1.9.6 built on
 ROCm 10.0 by villa (`localhost/villa-stt:v1.9.6@sha256:…`, `build/whisper`, ADR-0052;
 `villa install --voice` builds it when the host lacks it, `villa build voice`
-rebuilds it under the update transaction) with `Entrypoint=` set to the server
+rebuilds it under the update transaction; after an upgrade that moved this pin,
+`villa up` refuses until `villa build voice` has built it, as for image generation)
+with `Entrypoint=` set to the server
 binary and
 `-m /models/ggml-large-v3-turbo.bin --host 0.0.0.0 --port 8081 --inference-path /v1/audio/transcriptions --convert`:
 the inference path puts whisper's one handler on the OpenAI transcription route Open

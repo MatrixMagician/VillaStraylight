@@ -58,13 +58,15 @@ type buildTarget struct {
 	context fs.FS
 	// installFlag is the install flag that turns the subsystem on.
 	installFlag string
+	// proof is the read-only command that proves the subsystem on its image.
+	proof string
 }
 
 // buildTargets is every service image villa builds, in subsystem order.
 func buildTargets() []buildTarget {
 	return []buildTarget{
-		{name: "voice", component: pins.Whisper, subsystem: subsystem.Voice, vetted: orchestrate.WhisperImage, context: whisperctx.Context, installFlag: "--voice"},
-		{name: "image", component: pins.ImageServer, subsystem: subsystem.Image, vetted: orchestrate.ImageServerImage, context: sdctx.Context, installFlag: "--image"},
+		{name: "voice", component: pins.Whisper, subsystem: subsystem.Voice, vetted: orchestrate.WhisperImage, context: whisperctx.Context, installFlag: "--voice", proof: "villa verify voice"},
+		{name: "image", component: pins.ImageServer, subsystem: subsystem.Image, vetted: orchestrate.ImageServerImage, context: sdctx.Context, installFlag: "--image", proof: "villa doctor"},
 	}
 }
 
@@ -456,6 +458,26 @@ func runBuild(cmd *cobra.Command, arg string, d serviceBuildDeps) int {
 		fmt.Fprintf(out, "recorded as the effective %s pin; %s is off, so `villa install %s` renders and proves it\n", t.component, t.subsystem, t.installFlag)
 		return exitPass
 	}
+	blocked, err := absentOthers(t, cfg, d)
+	if err != nil {
+		fmt.Fprintf(errOut, "build: %v — the built image is %s, nothing recorded\n", err, ref)
+		return exitBlocked
+	}
+	if len(blocked) > 0 {
+		// Every stack apply renders every gated-on unit, so this move would be
+		// refused on the other image's absence. The pin is recorded instead: it is
+		// inert until a unit names it, and no apply writes one until the other build.
+		if err := d.Record(t.component, ref); err != nil {
+			fmt.Fprintf(errOut, "build: record the effective pin: %v\n", err)
+			return exitBlocked
+		}
+		fmt.Fprintf(out, "recorded as the effective %s pin, not moved yet: %s's image is not on this host either,\n"+
+			"and every stack apply refuses until it is.\n\n", t.component, blocked[0].subsystem)
+		for _, o := range blocked {
+			fmt.Fprintf(out, "  villa build %-8s its move rewrites %s's units too; `%s` proves them after\n", o.name, t.subsystem, t.proof)
+		}
+		return exitPass
+	}
 	current := d.Current(t.component)
 	if refDigest(ref) == refDigest(current) {
 		fmt.Fprintf(out, "nothing to move: %s already runs this image\n", t.subsystem)
@@ -472,6 +494,25 @@ func runBuild(cmd *cobra.Command, arg string, d serviceBuildDeps) int {
 		fmt.Fprintf(out, "the current %s pin %s is not on this host, so villa proves the new image only\n", t.component, current)
 	}
 	return d.Move(ctx, t, ref, !held, out, errOut)
+}
+
+// absentOthers returns the other gated-on build targets whose current pin names an
+// image this host does not hold.
+func absentOthers(t buildTarget, cfg config.VillaConfig, d serviceBuildDeps) ([]buildTarget, error) {
+	var absent []buildTarget
+	for _, o := range buildTargets() {
+		if o.name == t.name || !subsystem.On(cfg, o.subsystem) {
+			continue
+		}
+		held, err := d.Exists(d.Current(o.component))
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			absent = append(absent, o)
+		}
+	}
+	return absent, nil
 }
 
 // buildTargetNames lists the subsystems `villa build` accepts.
