@@ -39,8 +39,8 @@ func TestEmbeddedContextMatchesDisk(t *testing.T) {
 }
 
 // TestContainerfileBuildsTheVettedSource pins the inputs the vetted digest came
-// from: the base is passed in, never defaulted; whisper.cpp is v1.9.6 and the build
-// refuses a moved tag; the build targets gfx1151 through HIP; the devel packages
+// from: the base is passed in, never defaulted; whisper.cpp is the v1.9.6 release
+// commit, fetched by its full SHA; the build targets gfx1151 through HIP; the devel packages
 // follow the base's own ROCm release; ffmpeg is in the runtime stage because
 // --convert shells out to it; and the build stage is byte-identical to sd-server's,
 // so the two builds share it in podman's layer cache.
@@ -52,8 +52,7 @@ func TestContainerfileBuildsTheVettedSource(t *testing.T) {
 	src := string(b)
 	for _, want := range []string{
 		"ARG BASE\n",
-		"ARG WHISPER_REF=v1.9.6\n",
-		"ARG WHISPER_COMMIT=96ec4d9\n",
+		"ARG WHISPER_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990\n",
 		"-DGGML_HIP=ON",
 		"-DGPU_TARGETS=gfx1151",
 		`"amdrocm-core-devel10.0-gfx1151-${v}"`,

@@ -5,7 +5,7 @@ After=villa-closed-network.service
 
 [Container]
 ContainerName=villa-stt
-Image=localhost/villa-stt:v1.9.6@sha256:d11f572f21762a43447de5cb277d531f9b4c8117b98765ff91669c09ea500c9a
+Image=localhost/villa-stt:v1.9.6@sha256:a7779821d6c5d432d71a9eae5cb9739ebcca1ad7bf12c87f967dde0672c63129
 Network=villa-closed.network
 AddDevice=/dev/kfd
 AddDevice=/dev/dri

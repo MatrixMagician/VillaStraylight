@@ -26,7 +26,7 @@ import (
 // dev host's build, vetted there; another host builds its own with
 // `villa build voice`, which records it as the effective pin. The tag names the
 // source release.
-const whisperImage = "localhost/villa-stt:v1.9.6@sha256:d11f572f21762a43447de5cb277d531f9b4c8117b98765ff91669c09ea500c9a"
+const whisperImage = "localhost/villa-stt:v1.9.6@sha256:a7779821d6c5d432d71a9eae5cb9739ebcca1ad7bf12c87f967dde0672c63129"
 
 // kokoroImage is Kokoro-FastAPI's CPU release 0.9.0. The image bakes the weights in:
 // it synthesized with no network at all.

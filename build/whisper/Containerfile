@@ -25,15 +25,15 @@ RUN v=$(rpm -q --qf '%{VERSION}-%{RELEASE}' amdrocm-core10.0-gfx1151) \
         "amdrocm-core-devel10.0-gfx1151-${v}" \
     && dnf clean all && rm -rf /var/cache/dnf/*
 
-# v1.9.6 is the release the #473 research measured on gfx1151.
-ARG WHISPER_REF=v1.9.6
-ARG WHISPER_COMMIT=96ec4d9
+# The v1.9.6 release commit, the one the #473 research measured on gfx1151. It is
+# fetched by commit rather than by tag, so a moved tag cannot change what is built.
+ARG WHISPER_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990
 WORKDIR /src
 RUN git init -q . \
     && git remote add origin https://github.com/ggml-org/whisper.cpp.git \
-    && git fetch -q --depth 1 origin tag ${WHISPER_REF} \
+    && git fetch -q --depth 1 origin ${WHISPER_COMMIT} \
     && git checkout -q FETCH_HEAD \
-    && case "$(git rev-parse HEAD)" in ${WHISPER_COMMIT}*) ;; *) echo "tag ${WHISPER_REF} moved" >&2; exit 1 ;; esac
+    && test "$(git rev-parse HEAD)" = "${WHISPER_COMMIT}"
 RUN cmake -S . -B build -G Ninja \
         -DGGML_HIP=ON \
         -DGPU_TARGETS=gfx1151 -DAMDGPU_TARGETS=gfx1151 \
