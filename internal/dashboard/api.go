@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -182,6 +183,16 @@ type gpuView struct {
 	// shows the gray "Unavailable" badge + "GPU utilization isn't reliably reported on
 	// this hardware." rather than a confident wrong number.
 	BusyAvailable bool `json:"busy_available"`
+	// TempC is the amdgpu edge temperature in degrees Celsius (one decimal); only
+	// meaningful when TempAvailable. PowerW is the average socket power in watts and
+	// ClockMHz the shader clock; each has its own availability flag so an unreadable
+	// sensor never renders as 0.
+	TempC          float64 `json:"temp_c"`
+	TempAvailable  bool    `json:"temp_available"`
+	PowerW         float64 `json:"power_w"`
+	PowerAvailable bool    `json:"power_available"`
+	ClockMHz       int     `json:"clock_mhz"`
+	ClockAvailable bool    `json:"clock_available"`
 }
 
 // handleGPU folds the existing memory readers (GTT-used headline + usable envelope) and
@@ -192,6 +203,7 @@ func (s *Server) handleGPU(w http.ResponseWriter, _ *http.Request) {
 	used := s.memUsed()
 	env := s.memEnvelope()
 	busy := s.gpuBusy()
+	hw := s.gpuHwmon()
 
 	view := gpuView{
 		MemUsedBytes:     used.Value,
@@ -200,6 +212,15 @@ func (s *Server) handleGPU(w http.ResponseWriter, _ *http.Request) {
 		MemEnvelopeKnown: env.Known,
 		BusyPercent:      busy.Value,
 		BusyAvailable:    busy.Known,
+	}
+	if hw.TempMilliC.Known {
+		view.TempC, view.TempAvailable = math.Round(float64(hw.TempMilliC.Value)/100)/10, true
+	}
+	if hw.PowerMicroW.Known {
+		view.PowerW, view.PowerAvailable = math.Round(float64(hw.PowerMicroW.Value)/1e5)/10, true
+	}
+	if hw.ClockHz.Known {
+		view.ClockMHz, view.ClockAvailable = hw.ClockHz.Value/1_000_000, true
 	}
 	writeJSON(w, http.StatusOK, view)
 }
