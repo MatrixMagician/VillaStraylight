@@ -218,6 +218,20 @@
       </div>
     </section>
 
+    <!-- Benchmarks — a read-only view of bench-reports.jsonl and eval-baselines.json
+         over GET /api/bench, grouped by model with the kernel column shown so numbers
+         from different kernels are never compared silently. Running a bench stays a
+         CLI action (villa bench, villa eval): no button and no upload here. -->
+    <section class="panel" id="bench-panel" aria-labelledby="bench-heading">
+      <div class="panel-head fade-rule">
+        <h2 class="panel-heading" id="bench-heading">Benchmarks</h2>
+        <span class="panel-note">villa bench · villa eval</span>
+      </div>
+      <div id="bench-body">
+        <p class="muted">Loading benchmarks…</p>
+      </div>
+    </section>
+
     <!-- The optional subsystems. Each panel ships hidden (the connection-banner[hidden]
          precedent) and the poll loop unhides it ONLY when its field is present on the
          existing /api/status report — no new fetch, endpoint or probe (CTRL-02 / D-03,

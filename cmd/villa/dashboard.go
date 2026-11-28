@@ -174,6 +174,9 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 		// serviceUnits `villa logs` uses), tailed and reduced by the shared
 		// JournalTail + ParseJournalJSON pair — no hard-coded unit list.
 		Journal: liveJournalView,
+		// Bench: read-only projection of bench-reports.jsonl and
+		// eval-baselines.json (cmd/villa/dashboard_bench.go).
+		Bench: liveBenchView,
 	}, nil
 }
 

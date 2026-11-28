@@ -769,3 +769,29 @@ body {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---- Benchmarks (read-only table over bench reports and eval baselines) ---- */
+.bench-scroll { overflow-x: auto; }
+.bench-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.bench-table th {
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  text-align: left;
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.bench-table td { padding: 6px 12px 6px 0; border-top: 1px solid rgba(63, 66, 77, 0.55); white-space: nowrap; }
+.bench-table .bench-num { text-align: right; }
+.bench-table .bench-model td { color: var(--text-primary); border-top-color: var(--border); padding-top: 10px; }
+.bench-table .bench-kernel { color: var(--accent-300); }
+.bench-table .bench-void { color: var(--status-warn); }
+.bench-table .bench-fail { color: var(--status-down); }
+.bench-table .bench-pass { color: var(--accent-300); }
