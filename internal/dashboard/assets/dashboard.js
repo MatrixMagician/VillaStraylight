@@ -1340,6 +1340,64 @@
     }
   }
 
+  // railModels holds the model ids the rail already lists, so the catalog list below it
+  // does not show the same model twice.
+  var railModels = {};
+
+  // renderRail fills the Models rail from the `models` array of /api/metrics (#460): one
+  // row per inference unit, the primary first, each with a state dot, live tok/s while
+  // generating, and its footprint. The folding lives in rail.js (VillaRail) so a Node
+  // test drives it; this function only builds the DOM. A failed /api/metrics fetch (null)
+  // keeps the last-good rows under the stale dimming, like every other panel.
+  function renderRail(m) {
+    if (!m) { return; }
+    var rail = document.getElementById("models-rail");
+    var ready = document.getElementById("models-ready");
+    var rows = Array.isArray(m.models) ? m.models : [];
+    railModels = {};
+    rows.forEach(function (r) { railModels[r.model] = true; });
+    rail.textContent = "";
+    rail.hidden = rows.length === 0;
+    var label = window.VillaRail.readyLabel(rows);
+    ready.textContent = label;
+    ready.hidden = label === "";
+    rows.forEach(function (r) {
+      var v = window.VillaRail.rowView(r);
+      var row = document.createElement("div");
+      row.className = "rail-row";
+      if (r.primary) { row.classList.add("model-loaded"); }
+      row.title = r.unit;
+
+      var dot = document.createElement("span");
+      dot.className = "status-dot " + v.dot;
+      row.appendChild(dot);
+
+      var idCol = document.createElement("div");
+      idCol.className = "model-id-col";
+      var name = document.createElement("span");
+      name.className = "model-id";
+      name.textContent = r.model;
+      idCol.appendChild(name);
+      var state = document.createElement("span");
+      state.className = "model-quant";
+      state.textContent = (r.primary ? "primary · " : "") + v.status;
+      idCol.appendChild(state);
+      row.appendChild(idCol);
+
+      var rate = document.createElement("span");
+      rate.className = "rail-rate metric-value";
+      rate.textContent = v.rate;
+      row.appendChild(rate);
+
+      var foot = document.createElement("span");
+      foot.className = "rail-footprint metric-value";
+      foot.textContent = v.footprint;
+      row.appendChild(foot);
+
+      rail.appendChild(row);
+    });
+  }
+
   // renderCumulativeUsage fills the stable #cumulative-usage block from report.usage (the
   // /api/status poll, USAGE-02 / D-10) — NOT from /api/metrics, and with NO new fetch or
   // endpoint. It reuses metricRow/mutedP and the exact UI-SPEC copy, inside the existing
@@ -1496,6 +1554,8 @@
     list.className = "models-list";
 
     models.forEach(function (m) {
+      // The rail above already lists every running unit, with its state.
+      if (railModels[m.id]) { return; }
       var row = document.createElement("div");
       row.className = "model-row";
       if (m.loaded) { row.classList.add("model-loaded"); }
@@ -1744,7 +1804,10 @@
 
     // Performance + GPU degrade INDEPENDENTLY to their own typed-Unknown copy on a
     // per-panel failure; they never touch the global banner (D-11).
-    getJSON("/api/metrics").then(renderPerformance);
+    getJSON("/api/metrics").then(function (m) {
+      renderPerformance(m);
+      renderRail(m);
+    });
     getJSON("/api/gpu").then(renderGPU);
 
     // Workspaces / Tasks (ticket #184) — read-only, same getJSON null-on-failure

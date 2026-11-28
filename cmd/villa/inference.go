@@ -60,7 +60,13 @@ func servedBusy(cfg config.VillaConfig) busyguard.Verdict {
 
 // residentBusy is the same probe for one resident slot, on the slot's own port.
 func residentBusy(cfg config.VillaConfig, r config.ResidentModel) busyguard.Verdict {
-	return busyOf(inference.HostClientOnPort(r.Port, cfg.InferenceSecret), r.Model)
+	return busyOf(residentClient(cfg, r), r.Model)
+}
+
+// residentClient is the authenticated client for one resident slot, on the slot's own
+// host loopback port (ADR-0014).
+func residentClient(cfg config.VillaConfig, r config.ResidentModel) inference.Client {
+	return inference.HostClientOnPort(r.Port, cfg.InferenceSecret)
 }
 
 // busyOf reads c's /slots and folds it for the unit serving model.

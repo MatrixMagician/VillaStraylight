@@ -101,6 +101,7 @@ func TestShellCarriesTheIDsThePollLoopWrites(t *testing.T) {
 		// identity rows — two columns, two owners (renderHealth / renderBackend).
 		"health-rows", "health-backend",
 		"performance-body", "gpu-body", "models-body", "models-count",
+		"models-rail", "models-ready",
 		"workspaces-body", "tasks-body",
 		// Update · Pins: the manifest serial and the vetted-vs-effective table come
 		// from /api/pins, the last-check row from report.updates on the status poll.

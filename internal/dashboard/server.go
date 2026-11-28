@@ -79,6 +79,12 @@ type Config struct {
 	// Slots scrapes llama-server /slots into the narrow []Slot view (bool=available).
 	Slots func() ([]metrics.Slot, bool)
 
+	// Units lists the inference units on the Models rail, the primary first, with
+	// each unit's own per-model reads (#460). nil renders an empty rail. It is called
+	// once per /api/metrics request, so the live wiring answers from the config as it
+	// is now.
+	Units func() []Unit
+
 	// --- GPU & Memory seams --------------------------------------
 	// Memory-first headline + best-effort busy%, each a typed value so the panel
 	// degrades to "unavailable" rather than a fabricated number.
@@ -174,6 +180,7 @@ type Server struct {
 	// Server still degrades honestly (every panel → "unavailable") rather than panicking.
 	scrapeMetrics func() (metrics.PerfSnapshot, bool)
 	scrapeSlots   func() ([]metrics.Slot, bool)
+	units         func() []Unit
 	memUsed       func() detect.Bytes
 	memEnvelope   func() detect.Bytes
 	gpuBusy       func() detect.Int
@@ -267,6 +274,7 @@ func NewServer(cfg Config) (*Server, error) {
 		port:          cfg.DashboardPort,
 		scrapeMetrics: cfg.Metrics,
 		scrapeSlots:   cfg.Slots,
+		units:         cfg.Units,
 		memUsed:       cfg.MemUsed,
 		memEnvelope:   cfg.MemEnvelope,
 		gpuBusy:       cfg.GPUBusy,
