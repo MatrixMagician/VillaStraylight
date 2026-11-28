@@ -17,6 +17,14 @@
     return (m.footprint_bytes / GIB).toFixed(1) + " GiB";
   }
 
+  // fmtDraft is the row's speculative-draft acceptance, accepted over drafted tokens
+  // since the unit started. An unknown rate (speculation off, nothing drafted yet, an
+  // unread unit) is "draft Unknown"; a measured 0 is "draft 0.0%".
+  function fmtDraft(m) {
+    if (!m.draft_acceptance_known) { return "draft Unknown"; }
+    return "draft " + (m.draft_acceptance * 100).toFixed(1) + "%";
+  }
+
   // rowView folds one row into what the rail shows:
   //   dot    the state-dot class (ready | warn | down | unknown)
   //   status the state word
@@ -24,12 +32,15 @@
   //          window), "Unknown" when the unit could not be read,
   //          "" otherwise (an idle unit's gauge is a stale window, not a rate)
   //   footprint the memory figure
+  //   draft  the draft acceptance, "" for a stopped or still-loading unit (it claims
+  //          no figure), otherwise a percentage or "draft Unknown"
   function rowView(m) {
-    var v = { dot: "unknown", status: "Unknown", rate: "Unknown", footprint: fmtFootprint(m) };
+    var v = { dot: "unknown", status: "Unknown", rate: "Unknown", footprint: fmtFootprint(m), draft: fmtDraft(m) };
     if (m.state === "inactive" || m.state === "failed") {
       v.dot = "down";
       v.status = m.state;
       v.rate = "";
+      v.draft = "";
       return v;
     }
     if (!m.ready_known) { return v; }
@@ -37,6 +48,7 @@
       v.dot = "warn";
       v.status = "loading";
       v.rate = "";
+      v.draft = "";
       return v;
     }
     v.dot = "ready";

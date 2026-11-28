@@ -319,3 +319,57 @@ func TestCacheSampleRejectsNonFinite(t *testing.T) {
 		})
 	}
 }
+
+// TestDraftAcceptanceFromCapturedBody reads the draft counters out of a /metrics body
+// captured from the pinned build (b11430, speculation = ngram) after one completion:
+// 1046 drafted, 184 accepted, so the rate is 184/1046. The completion's own timings
+// said draft_n 64 / draft_n_accepted 1, the delta of the same two counters.
+func TestDraftAcceptanceFromCapturedBody(t *testing.T) {
+	body, err := os.ReadFile("testdata/metrics_b11430_ngram.txt")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	snap := ParsePerf(body)
+	if snap.DraftTokensTotal != 1046 || snap.AcceptedTokensTotal != 184 || !snap.SpecKnown {
+		t.Fatalf("spec counters = %d/%d known=%v, want 184/1046 known", snap.AcceptedTokensTotal, snap.DraftTokensTotal, snap.SpecKnown)
+	}
+	got, ok := snap.AcceptanceRate()
+	if !ok {
+		t.Fatal("AcceptanceRate not known for a body with drafted tokens")
+	}
+	if want := 184.0 / 1046.0; math.Abs(got-want) > 1e-9 {
+		t.Errorf("AcceptanceRate = %v, want %v", got, want)
+	}
+}
+
+// TestDraftAcceptanceIsUnknownNotZero guards the typed-Unknown rule: a body with no
+// draft counters (speculation off, or a build that emits none), a body with only one
+// of the pair, a body whose counters read zero drafted (speculation on, nothing
+// drafted yet) and a body that is not a count at all are all Unknown, never 0%.
+func TestDraftAcceptanceIsUnknownNotZero(t *testing.T) {
+	cases := map[string]string{
+		"absent":             "llamacpp:predicted_tokens_seconds 41.25\n",
+		"only drafted":       mDraftTokensTotal + " 10\n",
+		"only accepted":      mAcceptedTokensTotal + " 10\n",
+		"nothing drafted":    mDraftTokensTotal + " 0\n" + mAcceptedTokensTotal + " 0\n",
+		"accepted > drafted": mDraftTokensTotal + " 5\n" + mAcceptedTokensTotal + " 9\n",
+		"not finite":         mDraftTokensTotal + " +Inf\n" + mAcceptedTokensTotal + " 1\n",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			if rate, ok := ParsePerf([]byte(body)).AcceptanceRate(); ok {
+				t.Errorf("AcceptanceRate = %v known, want Unknown", rate)
+			}
+		})
+	}
+}
+
+// TestDraftAcceptanceZeroAcceptedIsARealZero separates a measured 0% from Unknown:
+// drafts were made and none were accepted, which is a confident 0.
+func TestDraftAcceptanceZeroAcceptedIsARealZero(t *testing.T) {
+	body := mDraftTokensTotal + " 64\n" + mAcceptedTokensTotal + " 0\n"
+	rate, ok := ParsePerf([]byte(body)).AcceptanceRate()
+	if !ok || rate != 0 {
+		t.Errorf("AcceptanceRate = %v ok=%v, want a known 0", rate, ok)
+	}
+}

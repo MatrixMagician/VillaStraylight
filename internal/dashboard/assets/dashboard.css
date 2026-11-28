@@ -498,6 +498,7 @@ body {
 .rail-row:first-child { border-top: none; }
 .rail-row .model-id-col { flex: 1 1 auto; }
 .rail-rate { min-width: 9ch; text-align: right; }
+.rail-draft { min-width: 14ch; text-align: right; color: var(--text-muted); }
 .rail-footprint { min-width: 8ch; text-align: right; color: var(--text-muted); }
 
 .model-id-col {

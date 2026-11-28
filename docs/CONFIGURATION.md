@@ -857,6 +857,16 @@ captures the prior unit verbatim, persists `config.toml` and regenerates **only*
 inference unit, restarts it, and proves the cutover. Any mutate error or a
 non-passing proof rolls back verbatim.
 
+Whether a mode pays is visible as the **draft acceptance**: accepted over drafted
+tokens since the unit started, read from llama-server's
+`spec_decode_num_accepted_tokens_total` and `spec_decode_num_draft_tokens_total`
+counters on `/metrics`. The dashboard's Models rail shows it per unit
+(`draft_acceptance` and `draft_acceptance_known` on `/api/metrics`, schema 3), and
+`villa status` shows the primary's (`draft_acceptance` in `status --json`, report
+`schema_version` 15). It is Unknown, never 0%, with speculation off, before the first
+draft, or when the scrape fails: the rail reads "draft Unknown" and `status` omits it.
+A measured 0% means drafts were made and none were accepted.
+
 ### ROCm bring-up policy
 
 The ROCm version floors, denylists, and required runtime override live as **data**

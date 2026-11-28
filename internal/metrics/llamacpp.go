@@ -39,6 +39,24 @@ type PerfSnapshot struct {
 	RequestsProcessing float64
 	// RequestsDeferred is llamacpp:requests_deferred — queue depth (informational).
 	RequestsDeferred float64
+	// DraftTokensTotal and AcceptedTokensTotal are the speculative-decoding counters
+	// spec_decode_num_draft_tokens_total and spec_decode_num_accepted_tokens_total,
+	// cumulative since the unit started. They are valid only when SpecKnown: both
+	// lines present and a whole count. Read the ratio through AcceptanceRate.
+	DraftTokensTotal    uint64
+	AcceptedTokensTotal uint64
+	SpecKnown           bool
+}
+
+// AcceptanceRate is the share of drafted tokens the target model accepted, since the
+// unit started. ok=false is Unknown: a body without the counters (speculation off, or
+// a build that emits none), nothing drafted yet, or counters that cannot be a ratio.
+// A measured 0 (drafts made, none accepted) is known, and is not Unknown.
+func (s PerfSnapshot) AcceptanceRate() (rate float64, ok bool) {
+	if !s.SpecKnown || s.DraftTokensTotal == 0 || s.AcceptedTokensTotal > s.DraftTokensTotal {
+		return 0, false
+	}
+	return float64(s.AcceptedTokensTotal) / float64(s.DraftTokensTotal), true
 }
 
 // mPromptTokensTotal and mPredictedTokensTotal are the two monotonic cumulative
@@ -52,6 +70,14 @@ const (
 	mPromptTokensTotal    = "llamacpp:prompt_tokens_total"
 	mPredictedTokensTotal = "llamacpp:tokens_predicted_total"
 	mPromptSecondsTotal   = "llamacpp:prompt_seconds_total"
+)
+
+// The speculative-decoding counter names (b11430). The server log's "draft acceptance"
+// line and each completion's timings carry the same figures, but only /metrics is
+// cumulative and read the way the rest of this package reads it.
+const (
+	mDraftTokensTotal    = "llamacpp:spec_decode_num_draft_tokens_total"
+	mAcceptedTokensTotal = "llamacpp:spec_decode_num_accepted_tokens_total"
 )
 
 // mCacheTokensTotal and mPromptCacheTokensTotal are the cache-effectiveness counter
@@ -224,11 +250,16 @@ func parsePromText(body string) map[string]float64 {
 // IsGenerating.
 func ParsePerf(body []byte) PerfSnapshot {
 	m := parsePromText(string(body))
+	drafted, draftedKnown := counterFromMap(m, mDraftTokensTotal)
+	accepted, acceptedKnown := counterFromMap(m, mAcceptedTokensTotal)
 	return PerfSnapshot{
-		PromptTokensPerSec: m["llamacpp:prompt_tokens_seconds"],
-		GenTokensPerSec:    m["llamacpp:predicted_tokens_seconds"],
-		RequestsProcessing: m["llamacpp:requests_processing"],
-		RequestsDeferred:   m["llamacpp:requests_deferred"],
+		PromptTokensPerSec:  m["llamacpp:prompt_tokens_seconds"],
+		GenTokensPerSec:     m["llamacpp:predicted_tokens_seconds"],
+		RequestsProcessing:  m["llamacpp:requests_processing"],
+		RequestsDeferred:    m["llamacpp:requests_deferred"],
+		DraftTokensTotal:    drafted,
+		AcceptedTokensTotal: accepted,
+		SpecKnown:           draftedKnown && acceptedKnown,
 	}
 }
 
