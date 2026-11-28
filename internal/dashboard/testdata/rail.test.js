@@ -70,3 +70,28 @@ test("mid-stream with no completed window yet is measuring, never 0.0 tok/s", ()
   assert.strictEqual(v.status, "generating");
   assert.strictEqual(v.rate, "measuring");
 });
+
+test("a known draft acceptance reads as a percentage, idle or generating", () => {
+  const idle = rowView(row({ draft_acceptance: 0.17590822179732313, draft_acceptance_known: true }));
+  assert.strictEqual(idle.draft, "draft 17.6%");
+  const live = rowView(row({ generating: true, gen_tokens_per_sec: 40, draft_acceptance: 0.8, draft_acceptance_known: true }));
+  assert.strictEqual(live.draft, "draft 80.0%");
+});
+
+test("an unknown draft acceptance is Unknown, never 0%", () => {
+  // Speculation off, nothing drafted yet, or an unread unit: the number is not a reading.
+  const v = rowView(row({ draft_acceptance: 0, draft_acceptance_known: false }));
+  assert.strictEqual(v.draft, "draft Unknown");
+  assert.ok(!/0(\.0)?%/.test(v.draft));
+  const unreachable = rowView(row({ ready: false, ready_known: false, available: false, activity_known: false }));
+  assert.strictEqual(unreachable.draft, "draft Unknown");
+});
+
+test("a measured 0% stays a 0%, distinct from Unknown", () => {
+  assert.strictEqual(rowView(row({ draft_acceptance: 0, draft_acceptance_known: true })).draft, "draft 0.0%");
+});
+
+test("a stopped or still-loading unit claims no draft figure", () => {
+  assert.strictEqual(rowView(row({ state: "inactive", ready: false, ready_known: false })).draft, "");
+  assert.strictEqual(rowView(row({ ready: false })).draft, "");
+});

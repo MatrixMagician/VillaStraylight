@@ -314,16 +314,18 @@ func TestHandleMetricsShapeUnchanged(t *testing.T) {
 	// renderPerformance reads. Assert the present keys are a subset of this set (latency_ms
 	// is omitempty, so it may be absent in the unavailable view).
 	allowed := map[string]bool{
-		"gen_tokens_per_sec":    true,
-		"prompt_tokens_per_sec": true,
-		"latency_ms":            true,
-		"active_slots":          true,
-		"slots_known":           true,
-		"idle":                  true,
-		"activity_known":        true,
-		"available":             true,
-		"schema":                true,
-		"models":                true,
+		"gen_tokens_per_sec":     true,
+		"prompt_tokens_per_sec":  true,
+		"latency_ms":             true,
+		"active_slots":           true,
+		"slots_known":            true,
+		"idle":                   true,
+		"activity_known":         true,
+		"available":              true,
+		"schema":                 true,
+		"models":                 true,
+		"draft_acceptance":       true,
+		"draft_acceptance_known": true,
 	}
 	for key := range raw {
 		if !allowed[key] {

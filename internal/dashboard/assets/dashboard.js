@@ -1449,6 +1449,12 @@
       rate.textContent = v.rate;
       row.appendChild(rate);
 
+      var draft = document.createElement("span");
+      draft.className = "rail-draft metric-value";
+      draft.title = "Speculative-draft acceptance since the unit started";
+      draft.textContent = v.draft;
+      row.appendChild(draft);
+
       var foot = document.createElement("span");
       foot.className = "rail-footprint metric-value";
       foot.textContent = v.footprint;

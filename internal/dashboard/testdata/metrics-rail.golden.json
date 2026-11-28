@@ -7,7 +7,7 @@
   "idle": true,
   "activity_known": true,
   "available": true,
-  "schema": 2,
+  "schema": 3,
   "models": [
     {
       "model": "qwen3.6-35b-a3b",
@@ -24,7 +24,9 @@
       "active_slots": 0,
       "slots_known": true,
       "footprint_bytes": 25769803776,
-      "footprint_known": true
+      "footprint_known": true,
+      "draft_acceptance": 0.17590822179732313,
+      "draft_acceptance_known": true
     },
     {
       "model": "gemma-4-12b",
@@ -41,7 +43,9 @@
       "active_slots": 1,
       "slots_known": true,
       "footprint_bytes": 9663676416,
-      "footprint_known": true
+      "footprint_known": true,
+      "draft_acceptance": 0.8,
+      "draft_acceptance_known": true
     },
     {
       "model": "phi-5-mini",
@@ -58,7 +62,11 @@
       "active_slots": 0,
       "slots_known": false,
       "footprint_bytes": 0,
-      "footprint_known": false
+      "footprint_known": false,
+      "draft_acceptance": 0,
+      "draft_acceptance_known": false
     }
-  ]
+  ],
+  "draft_acceptance": 0.17590822179732313,
+  "draft_acceptance_known": true
 }

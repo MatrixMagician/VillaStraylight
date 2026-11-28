@@ -33,7 +33,10 @@ func railUnits() []Unit {
 			State:  func() string { return "active" },
 			Health: func() (int, bool) { return http.StatusOK, true },
 			Metrics: func() (metrics.PerfSnapshot, bool) {
-				return metrics.PerfSnapshot{PromptTokensPerSec: 310.5, GenTokensPerSec: 52.25, RequestsProcessing: 1}, true
+				return metrics.PerfSnapshot{
+					PromptTokensPerSec: 310.5, GenTokensPerSec: 52.25, RequestsProcessing: 1,
+					DraftTokensTotal: 300, AcceptedTokensTotal: 240, SpecKnown: true,
+				}, true
 			},
 			Slots: func() ([]metrics.Slot, bool) { return generating(), true },
 		},
@@ -52,7 +55,10 @@ func railServer(t *testing.T, units func() []Unit) *Server {
 	t.Helper()
 	cfg := metricsConfig(t)
 	cfg.Metrics = func() (metrics.PerfSnapshot, bool) {
-		return metrics.PerfSnapshot{PromptTokensPerSec: 90, GenTokensPerSec: 31}, true
+		return metrics.PerfSnapshot{
+			PromptTokensPerSec: 90, GenTokensPerSec: 31,
+			DraftTokensTotal: 1046, AcceptedTokensTotal: 184, SpecKnown: true,
+		}, true
 	}
 	cfg.Slots = func() ([]metrics.Slot, bool) { return []metrics.Slot{{ID: 0, NCtx: 65536}}, true }
 	cfg.Units = units
@@ -122,6 +128,41 @@ func TestMetricsRailUnreachableRowDoesNotTakeThePanel(t *testing.T) {
 	}
 }
 
+// TestMetricsRailDraftAcceptance pins the per-row draft acceptance: each unit reports
+// its own counters' ratio, a unit whose scrape failed is Unknown, and a unit with no
+// speculation counters (off) is Unknown on its row and at the top level, never 0.
+func TestMetricsRailDraftAcceptance(t *testing.T) {
+	var v metricsView
+	if err := json.Unmarshal(metricsBody(t, railServer(t, railUnits)), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !v.DraftAcceptanceKnown || v.DraftAcceptance != 184.0/1046.0 {
+		t.Errorf("top-level draft acceptance = %v known=%v, want the primary's 184/1046", v.DraftAcceptance, v.DraftAcceptanceKnown)
+	}
+	byModel := map[string]modelRow{}
+	for _, r := range v.Models {
+		byModel[r.Model] = r
+	}
+	if r := byModel["gemma-4-12b"]; !r.DraftAcceptanceKnown || r.DraftAcceptance != 0.8 {
+		t.Errorf("resident row draft acceptance = %v known=%v, want its own 240/300", r.DraftAcceptance, r.DraftAcceptanceKnown)
+	}
+	if r := byModel["phi-5-mini"]; r.DraftAcceptanceKnown || r.DraftAcceptance != 0 {
+		t.Errorf("unreachable row draft acceptance = %v known=%v, want Unknown", r.DraftAcceptance, r.DraftAcceptanceKnown)
+	}
+
+	off := railServer(t, railUnits)
+	off.scrapeMetrics = func() (metrics.PerfSnapshot, bool) {
+		return metrics.PerfSnapshot{GenTokensPerSec: 31}, true // speculation off: no counters
+	}
+	var o metricsView
+	if err := json.Unmarshal(metricsBody(t, off), &o); err != nil {
+		t.Fatal(err)
+	}
+	if o.DraftAcceptanceKnown || o.Models[0].DraftAcceptanceKnown {
+		t.Errorf("a primary without speculation counters read as known: top=%v row=%v", o.DraftAcceptanceKnown, o.Models[0].DraftAcceptanceKnown)
+	}
+}
+
 // TestMetricsRailPrimaryIsScrapedOnce guards the cost: the primary's /metrics and
 // /slots are read once per poll and feed both the top-level view and its rail row.
 func TestMetricsRailPrimaryIsScrapedOnce(t *testing.T) {
@@ -152,8 +193,8 @@ func TestMetricsWithoutUnitsHasAnEmptyRail(t *testing.T) {
 	if string(raw["models"]) != "[]" {
 		t.Errorf("models = %s, want []", raw["models"])
 	}
-	if string(raw["schema"]) != "2" {
-		t.Errorf("schema = %s, want 2", raw["schema"])
+	if string(raw["schema"]) != "3" {
+		t.Errorf("schema = %s, want 3", raw["schema"])
 	}
 }
 

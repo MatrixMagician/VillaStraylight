@@ -72,15 +72,22 @@ type metricsView struct {
 	// Available is false on a 404/transport-error scrape — the UI shows "unavailable"
 	// and NEVER the zero-valued fields as if they were real.
 	Available bool `json:"available"`
-	// Schema is 2 since the resident rail (#460); an unversioned body is schema 1.
+	// Schema is 3 since the draft acceptance rate (#464), 2 since the resident rail
+	// (#460); an unversioned body is schema 1.
 	Schema int `json:"schema"`
 	// Models is the rail: one row per inference unit, the primary first, each read on
 	// its own so one unreachable unit degrades only its row. Always an array.
 	Models []modelRow `json:"models"`
+	// DraftAcceptance is the primary's speculative-draft acceptance, accepted over
+	// drafted tokens since the unit started (0..1), valid only when DraftAcceptanceKnown.
+	// Unknown (false) means speculation is off, nothing has been drafted yet, or the
+	// scrape failed; it is never a stand-in 0.
+	DraftAcceptance      float64 `json:"draft_acceptance"`
+	DraftAcceptanceKnown bool    `json:"draft_acceptance_known"`
 }
 
 // metricsSchema is metricsView's schema version. Fields are added, never changed.
-const metricsSchema = 2
+const metricsSchema = 3
 
 // handleMetrics folds the metrics collector (/metrics + /slots) into the Performance
 // read-model. A failed /metrics scrape marks the panel unavailable with NO
@@ -125,6 +132,7 @@ func perfView(r unitReading) metricsView {
 		ActivityKnown:      activityKnown,
 		Available:          true,
 	}
+	view.DraftAcceptance, view.DraftAcceptanceKnown = snap.AcceptanceRate()
 	// A5 latency: prompt-eval ms/token derived from the available prompt-throughput
 	// gauge (no dedicated latency metric exists). Only meaningful when measurable.
 	if snap.PromptTokensPerSec > 0 {

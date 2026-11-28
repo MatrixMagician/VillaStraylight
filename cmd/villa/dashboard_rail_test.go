@@ -93,7 +93,7 @@ func TestRailResidentReadsGoThroughItsOwnKeyedClient(t *testing.T) {
 		case "/health":
 			w.WriteHeader(http.StatusOK)
 		case "/metrics":
-			_, _ = w.Write([]byte("llamacpp:predicted_tokens_seconds 42\n"))
+			_, _ = w.Write([]byte("llamacpp:predicted_tokens_seconds 42\nllamacpp:spec_decode_num_draft_tokens_total 100\nllamacpp:spec_decode_num_accepted_tokens_total 25\n"))
 		case "/slots":
 			_, _ = w.Write([]byte(`[{"id":0,"n_ctx":4096,"is_processing":true,"next_token":{"n_decoded":3,"n_remain":-1}}]`))
 		default:
@@ -119,6 +119,9 @@ func TestRailResidentReadsGoThroughItsOwnKeyedClient(t *testing.T) {
 	snap, ok := up.Metrics()
 	if !ok || snap.GenTokensPerSec != 42 {
 		t.Errorf("up.Metrics = %+v, %v, want gen 42", snap, ok)
+	}
+	if rate, known := snap.AcceptanceRate(); !known || rate != 0.25 {
+		t.Errorf("up draft acceptance = %v known=%v, want 0.25 from its own counters", rate, known)
 	}
 	if slots, ok := up.Slots(); !ok || len(slots) != 1 || !slots[0].IsProcessing {
 		t.Errorf("up.Slots = %+v, %v, want one processing slot", slots, ok)

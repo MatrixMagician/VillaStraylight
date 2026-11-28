@@ -62,6 +62,11 @@ type modelRow struct {
 	SlotsKnown         bool    `json:"slots_known"`
 	FootprintBytes     uint64  `json:"footprint_bytes"`
 	FootprintKnown     bool    `json:"footprint_known"`
+	// DraftAcceptance is accepted over drafted speculative tokens since the unit
+	// started (0..1), valid only when DraftAcceptanceKnown. Unknown covers speculation
+	// off, nothing drafted yet and a failed scrape.
+	DraftAcceptance      float64 `json:"draft_acceptance"`
+	DraftAcceptanceKnown bool    `json:"draft_acceptance_known"`
 }
 
 // unitReading is one unit's /metrics and /slots read, each with its own ok flag.
@@ -138,6 +143,7 @@ func rowOf(u Unit, primary unitReading) modelRow {
 	if r.metricsOK {
 		row.GenTokensPerSec = r.snap.GenTokensPerSec
 		row.PromptTokensPerSec = r.snap.PromptTokensPerSec
+		row.DraftAcceptance, row.DraftAcceptanceKnown = r.snap.AcceptanceRate()
 	}
 	return row
 }
