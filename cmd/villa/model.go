@@ -270,7 +270,8 @@ func runModelList(cmd *cobra.Command, opts listOpts, d *listDeps) int {
 // auto-pull if absent, persist config FIRST, then regenerate + restart only the
 // inference unit (MODEL-03).
 func newModelSwap() *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "swap <name>",
 		Short: "Switch the loaded model: fit-guard, auto-pull, persist config, restart inference",
 		Long: "Resolve <name> through the catalog, REFUSE it if it won't fit the usable memory envelope " +
@@ -279,11 +280,14 @@ func newModelSwap() *cobra.Command {
 			"restart ONLY the inference service. Exits 0 on success, 1 on refusal/failure.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			code := runModelSwap(cmd, args[0], liveSwapDeps(cmdContext(cmd)))
-			os.Exit(code)
+			d := liveSwapDeps(cmdContext(cmd))
+			d.Tx.Force = force
+			os.Exit(runModelSwap(cmd, args[0], d))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
+	return cmd
 }
 
 // runModelSwap performs the swap and RETURNS the exit code. The ordering-is-the-

@@ -64,6 +64,9 @@ var addressCalls = map[string]map[string]string{
 	"internal/inference.HostClient": {
 		"cmd/villa/inference.go": "the client builder",
 	},
+	"internal/inference.HostClientOnPort": {
+		"cmd/villa/inference.go": "the resident slot's client builder",
+	},
 	"internal/inference.NewClient": {
 		"cmd/villa/inference.go":        "the client builder",
 		"cmd/villa/install_hostprep.go": "install.Deps hands the readiness seam an endpoint string; /health is keyless",

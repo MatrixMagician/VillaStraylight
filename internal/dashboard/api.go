@@ -342,6 +342,18 @@ func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if res.Busy.Busy {
+		// The unit is mid-request (#461). The dashboard has no --force: the operator
+		// waits, or forces from the CLI.
+		writeJSON(w, http.StatusConflict, switchResponse{
+			Refused: true,
+			From:    res.FromModel,
+			To:      res.ToModel,
+			Reason:  res.Busy.Refusal(false) + " (or run `villa model swap --force`)",
+		})
+		return
+	}
+
 	resp := switchResponse{
 		Switched: res.Switched,
 		NoOp:     res.NoOp,

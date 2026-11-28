@@ -60,7 +60,8 @@ func newCodingMode() *cobra.Command {
 
 // newCodingModeEnter builds `villa coding-mode enter`.
 func newCodingModeEnter() *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "enter",
 		Short: "Enter coding mode transactionally (capture → cutover → prove → rollback)",
 		Long: "Enter the tool-calling coding mode on the running install: resolve the fit-guarded coder model " +
@@ -71,16 +72,20 @@ func newCodingModeEnter() *cobra.Command {
 			"refusal/error/rollback. Already in coding mode is a clean no-op.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			code := runCodingMode(cmd, codingmode.Enter, liveCodingModeDeps(cmdContext(cmd)))
-			os.Exit(code)
+			d := liveCodingModeDeps(cmdContext(cmd))
+			d.Tx.Force = force
+			os.Exit(runCodingMode(cmd, codingmode.Enter, d))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
+	return cmd
 }
 
 // newCodingModeExit builds `villa coding-mode exit`.
 func newCodingModeExit() *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "exit",
 		Short: "Exit coding mode transactionally (symmetric to enter)",
 		Long: "Exit the tool-calling coding mode on the running install: restore the chat model under the SAME " +
@@ -88,11 +93,14 @@ func newCodingModeExit() *cobra.Command {
 			"on exit/no-op, 1 on error/rollback. Already in chat mode is a clean no-op.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			code := runCodingMode(cmd, codingmode.Exit, liveCodingModeDeps(cmdContext(cmd)))
-			os.Exit(code)
+			d := liveCodingModeDeps(cmdContext(cmd))
+			d.Tx.Force = force
+			os.Exit(runCodingMode(cmd, codingmode.Exit, d))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
+	return cmd
 }
 
 // runCodingMode delegates to codingmode.Run and maps the typed Result to exit codes +
