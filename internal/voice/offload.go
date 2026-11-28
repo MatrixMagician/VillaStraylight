@@ -2,7 +2,7 @@ package voice
 
 // offload.go is where the voice proof asks where whisper ran (#332). An agreeing
 // round trip proves the pair works, not that villa-stt transcribed on the GPU: with
-// its Vulkan device lost, whisper falls back to the CPU and still hears the
+// its GPU devices lost, whisper falls back to the CPU and still hears the
 // sentence, slower. ADR-0001's rule is that such a fallback is a FAIL, so the round
 // trip is run as the drive of residency.Prove, unchanged, the way the image proof
 // runs its txt2img: GPU busy is sampled while the round trip runs, and the fold
@@ -27,8 +27,12 @@ import (
 //   - a passing round trip the fold never judged (t's deadline came first) is a
 //     Reject;
 //   - placement PASS is a Pass, FAIL (a CPU fallback) is a Fail with the
-//     remediation, and WARN is a Reject: an unreadable placement proves nothing.
-func ProveOnGPU(ctx context.Context, newDriver func(context.Context) Driver, r residency.Deps, t residency.Target) verify.Proof {
+//     remediation, and WARN is a Reject: an unreadable placement proves nothing;
+//   - a round trip that did not pass while villa-stt's last exit was a death by
+//     signal is a Fail naming the crash (#475): a crash-looping unit only ever
+//     reads as unreachable, which would otherwise be a Reject. exitStatus reads
+//     that last exit status; nil skips the check.
+func ProveOnGPU(ctx context.Context, newDriver func(context.Context) Driver, r residency.Deps, t residency.Target, exitStatus func() string) verify.Proof {
 	trips := make(chan verify.Proof, 1)
 	r.PollHealth = func(context.Context, time.Duration) detect.Bool {
 		return detect.KnownBool(true, "the round trip retries a unit that is still starting")
@@ -48,7 +52,7 @@ func ProveOnGPU(ctx context.Context, newDriver func(context.Context) Driver, r r
 	select {
 	case trip := <-trips:
 		if trip.Status != verify.Pass {
-			return trip
+			return crashed(trip, exitStatus)
 		}
 		if folded {
 			return placement(trip, v)
@@ -56,6 +60,19 @@ func ProveOnGPU(ctx context.Context, newDriver func(context.Context) Driver, r r
 	default:
 	}
 	return verify.Proof{Status: verify.Reject, Detail: fmt.Sprintf("the round trip did not finish (%s)", v.Detail) + checkSTT}
+}
+
+// crashed turns a round trip that did not pass into a Fail when villa-stt's last
+// exit was a death by signal, and returns it unchanged otherwise.
+func crashed(trip verify.Proof, exitStatus func() string) verify.Proof {
+	if exitStatus == nil {
+		return trip
+	}
+	status := exitStatus()
+	if !inference.WhisperCrashed(status) {
+		return trip
+	}
+	return verify.Proof{Status: verify.Fail, Detail: fmt.Sprintf("villa-stt crashed (exit status %s): %s", status, inference.WhisperCrashRemediation) + checkSTT}
 }
 
 // placement maps the fold's verdict over a passing round trip.

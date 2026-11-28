@@ -377,11 +377,7 @@ func Render(in RenderInput) ([]Unit, error) {
 	// sandbox network, so no existing unit moves and a voice-off render is
 	// byte-identical by construction.
 	if subsystem.VoiceOn(in.Cfg) {
-		sv, err := buildSttView(in.pinOr(ComponentWhisper, whisperImage))
-		if err != nil {
-			return nil, err
-		}
-		sttText, err := execTemplate(tmpl, "stt.container.tmpl", sv)
+		sttText, err := execTemplate(tmpl, "stt.container.tmpl", buildSttView(in.pinOr(ComponentWhisper, whisperImage)))
 		if err != nil {
 			return nil, err
 		}

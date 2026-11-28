@@ -191,8 +191,8 @@ func TestForGroupsByProofUnit(t *testing.T) {
 // a moved whisper digest as a rebuild and a moved Kokoro digest against v0.9.0.
 func TestTheVoicePinsNameWhatTheirTagsSay(t *testing.T) {
 	w, ok := Lookup(Whisper)
-	if !ok || w.Shape != RollingDigest || w.Version != "" || w.Registry != registryGHCR {
-		t.Errorf("whisper entry = %+v, want a rolling ghcr.io digest with no version", w)
+	if !ok || w.Shape != RollingDigest || w.Version != "" || w.Registry != registryLocalhost {
+		t.Errorf("whisper entry = %+v, want a villa-built localhost rolling digest with no version", w)
 	}
 	k, ok := Lookup(Kokoro)
 	if !ok || k.Shape != VersionTag || k.Version != "0.9.0" || k.Registry != registryGHCR {
@@ -212,6 +212,7 @@ func TestVillaBuiltPinsAreReproducible(t *testing.T) {
 	contexts := map[ComponentID]string{
 		SandboxImage: "sandbox",
 		ImageServer:  "sdserver",
+		Whisper:      "whisper",
 	}
 	for _, e := range Table() {
 		if e.Registry != registryLocalhost {

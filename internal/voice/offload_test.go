@@ -56,17 +56,17 @@ func TestProveOnGPUFoldsWhereWhisperRan(t *testing.T) {
 		{
 			name:      "the round trip agrees and whisper is on the GPU",
 			d:         agrees,
-			verdict:   inference.Verdict{Status: inference.StatusPass, Detail: "Vulkan0 total size 1623.92 MB on the iGPU"},
+			verdict:   inference.Verdict{Status: inference.StatusPass, Detail: "ROCm0 total size 1623.92 MB on the iGPU"},
 			status:    verify.Pass,
-			detail:    `heard "` + liveTranscript + `" (agreement 1.00); whisper on the GPU: Vulkan0 total size 1623.92 MB on the iGPU`,
+			detail:    `heard "` + liveTranscript + `" (agreement 1.00); whisper on the GPU: ROCm0 total size 1623.92 MB on the iGPU`,
 			wantFolds: 1,
 		},
 		{
 			name:      "the round trip agrees but whisper fell back to the CPU",
 			d:         agrees,
-			verdict:   inference.Verdict{Status: inference.StatusFail, Detail: "only a CPU buffer was loaded", Remediation: "check /dev/dri passthrough"},
+			verdict:   inference.Verdict{Status: inference.StatusFail, Detail: "only a CPU buffer was loaded", Remediation: "check /dev/kfd and /dev/dri"},
 			status:    verify.Fail,
-			detail:    "whisper is not running on the GPU (only a CPU buffer was loaded): check /dev/dri passthrough; check `systemctl --user status villa-stt.service`",
+			detail:    "whisper is not running on the GPU (only a CPU buffer was loaded): check /dev/kfd and /dev/dri; check `systemctl --user status villa-stt.service`",
 			wantFolds: 1,
 		},
 		{
@@ -96,7 +96,7 @@ func TestProveOnGPUFoldsWhereWhisperRan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var folded inference.RunningOffloadInput
 			folds := 0
-			got := ProveOnGPU(context.Background(), fixedDriver(tc.d), offloadDeps(tc.verdict, &folded, &folds), sttTarget())
+			got := ProveOnGPU(context.Background(), fixedDriver(tc.d), offloadDeps(tc.verdict, &folded, &folds), sttTarget(), nil)
 			if got.Status != tc.status || got.Detail != tc.detail {
 				t.Errorf("ProveOnGPU = {%v %q}\nwant          {%v %q}", got.Status, got.Detail, tc.status, tc.detail)
 			}
@@ -104,6 +104,31 @@ func TestProveOnGPUFoldsWhereWhisperRan(t *testing.T) {
 				t.Errorf("folds = %d, want %d", folds, tc.wantFolds)
 			}
 		})
+	}
+}
+
+// TestProveOnGPUNamesACrashedWhisper (#475): a villa-stt whose whisper-server died
+// on a signal crash-loops under Restart=on-failure, so the round trip only ever
+// sees an unreachable unit. That is a Fail with the device-access remediation,
+// read from the unit's last exit status, never a Reject that reads as "still
+// starting". A clean or ordinary exit leaves the round trip's own verdict.
+func TestProveOnGPUNamesACrashedWhisper(t *testing.T) {
+	unreachableSTT := Driver{Speak: speaks(wav, nil), Transcribe: hears("", unreachable("villa-stt"))}
+	for status, want := range map[string]verify.Status{"139": verify.Fail, "0": verify.Reject, "": verify.Reject} {
+		var folded inference.RunningOffloadInput
+		folds := 0
+		got := ProveOnGPU(context.Background(), fixedDriver(unreachableSTT), offloadDeps(inference.Verdict{Status: inference.StatusPass}, &folded, &folds), sttTarget(),
+			func() string { return status })
+		if got.Status != want {
+			t.Errorf("exit status %q: ProveOnGPU = %v (%s), want %v", status, got.Status, got.Detail, want)
+		}
+		if want == verify.Fail {
+			for _, s := range []string{"exit status 139", "/dev/kfd", "/dev/dri", "villa-stt.service"} {
+				if !strings.Contains(got.Detail, s) {
+					t.Errorf("crash detail %q does not name %q", got.Detail, s)
+				}
+			}
+		}
 	}
 }
 
@@ -143,7 +168,7 @@ func TestProveOnGPUSamplesBusyWhileWhisperTranscribes(t *testing.T) {
 	}
 	deps.Journal = func(service string) (string, bool) { journaled = service; return "journal", true }
 
-	if got := ProveOnGPU(context.Background(), fixedDriver(d), deps, sttTarget()); got.Status != verify.Pass {
+	if got := ProveOnGPU(context.Background(), fixedDriver(d), deps, sttTarget(), nil); got.Status != verify.Pass {
 		t.Fatalf("ProveOnGPU = %v %q, want pass", got.Status, got.Detail)
 	}
 	if !folded.GPUBusyPercent.Known || folded.GPUBusyPercent.Value != 63 {
@@ -173,7 +198,7 @@ func TestProveOnGPUDeadlineIsAReject(t *testing.T) {
 	folds := 0
 	tgt := sttTarget()
 	tgt.ReadyTimeout = 20 * time.Millisecond
-	got := ProveOnGPU(context.Background(), fixedDriver(d), offloadDeps(inference.Verdict{Status: inference.StatusPass}, &folded, &folds), tgt)
+	got := ProveOnGPU(context.Background(), fixedDriver(d), offloadDeps(inference.Verdict{Status: inference.StatusPass}, &folded, &folds), tgt, nil)
 	want := "the round trip did not finish (generation probe did not complete before timeout (possible load_tensors hang or CPU-fallback stall)); check `systemctl --user status villa-stt.service`"
 	if got.Status != verify.Reject || got.Detail != want {
 		t.Errorf("ProveOnGPU = {%v %q}\nwant          {reject %q}", got.Status, got.Detail, want)
@@ -202,7 +227,7 @@ func TestProveOnGPUDeadlineStopsTheRoundTrip(t *testing.T) {
 	folds := 0
 	tgt := sttTarget()
 	tgt.ReadyTimeout = 20 * time.Millisecond
-	got := ProveOnGPU(context.Background(), newDriver, offloadDeps(inference.Verdict{Status: inference.StatusPass}, &folded, &folds), tgt)
+	got := ProveOnGPU(context.Background(), newDriver, offloadDeps(inference.Verdict{Status: inference.StatusPass}, &folded, &folds), tgt, nil)
 
 	select {
 	case ctx := <-driverCtx:

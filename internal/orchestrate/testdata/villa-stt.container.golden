@@ -1,12 +1,13 @@
 # ~/.config/containers/systemd/villa-stt.container  (GENERATED — do not edit; source: config.toml)
 [Unit]
-Description=VillaStraylight speech-to-text (whisper-server, Vulkan)
+Description=VillaStraylight speech-to-text (whisper-server, ROCm 10.0)
 After=villa-closed-network.service
 
 [Container]
 ContainerName=villa-stt
-Image=ghcr.io/ggml-org/whisper.cpp:main-vulkan@sha256:8bbf6a98c256b67fed7664fc379755d724560bcab7714906f449b97b7bc88955
+Image=localhost/villa-stt:v1.9.6@sha256:d11f572f21762a43447de5cb277d531f9b4c8117b98765ff91669c09ea500c9a
 Network=villa-closed.network
+AddDevice=/dev/kfd
 AddDevice=/dev/dri
 Volume=villa-models:/models:ro,z
 Entrypoint=/usr/local/bin/whisper-server

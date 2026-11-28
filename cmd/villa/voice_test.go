@@ -188,17 +188,17 @@ func TestVoiceInstallProof(t *testing.T) {
 	}
 }
 
-// TestVoiceProofTargetIsWhisperOnVulkan: the placement fold reads villa-stt's own
-// journal, measures the GTT floor against the whisper model file, and uses the
-// Vulkan markers whatever the chat backend, because villa-stt is always Vulkan. The
+// TestVoiceProofTargetIsWhisperOnTheSTTRuntime: the placement fold reads villa-stt's
+// own journal, measures the GTT floor against the whisper model file, and uses the
+// markers of the runtime villa-stt runs on, which the inference seam names. The
 // deadline outlasts the round trip's own retries (ten 183 s attempts).
-func TestVoiceProofTargetIsWhisperOnVulkan(t *testing.T) {
+func TestVoiceProofTargetIsWhisperOnTheSTTRuntime(t *testing.T) {
 	tgt := voiceProofTarget()
 	if tgt.Service != "villa-stt.service" || tgt.ModelFile != "ggml-large-v3-turbo.bin" || tgt.WeightBytes != 1624555275 {
 		t.Errorf("target = %q %q %d, want villa-stt.service ggml-large-v3-turbo.bin 1624555275", tgt.Service, tgt.ModelFile, tgt.WeightBytes)
 	}
-	if tgt.Markers != inference.VulkanBackend().ResidencyProof() {
-		t.Errorf("Markers = %+v, want the Vulkan markers", tgt.Markers)
+	if tgt.Markers != inference.STTResidencyMarkers() {
+		t.Errorf("Markers = %+v, want the STT runtime's markers", tgt.Markers)
 	}
 	if tgt.ReadyTimeout < 1830*time.Second {
 		t.Errorf("ReadyTimeout = %v, want at least the round trip's 30m30s", tgt.ReadyTimeout)

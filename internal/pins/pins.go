@@ -117,7 +117,8 @@ const (
 	// its bytes come from build/sandbox/Containerfile rather than from a registry,
 	// which is why its registry host is localhost.
 	SandboxImage ComponentID = orchestrate.ComponentSandbox
-	// Whisper is the villa-stt speech-to-text image (whisper.cpp, Vulkan build).
+	// Whisper is the villa-stt speech-to-text image. It is villa-BUILT on ROCm 10.0
+	// from build/whisper/Containerfile (ADR-0052, #475).
 	Whisper ComponentID = orchestrate.ComponentWhisper
 	// Kokoro is the villa-tts text-to-speech image (Kokoro-FastAPI, CPU build).
 	Kokoro ComponentID = orchestrate.ComponentKokoro
@@ -392,9 +393,11 @@ func Table() []Entry {
 		{
 			Component: Whisper,
 			Subsystem: subsystem.Voice,
-			// `main-vulkan` is a rolling channel on whisper.cpp master: no version.
+			// villa-built, the sandbox image's shape (ADR-0052): a rebuild at the
+			// same release is a moved digest with no version to name, and no signed
+			// manifest can offer a per-host digest; `villa build voice` moves it.
 			Shape:    RollingDigest,
-			Registry: registryGHCR,
+			Registry: registryLocalhost,
 			Vetted:   func() Pin { return Pin{Ref: orchestrate.WhisperImage()} },
 		},
 		{

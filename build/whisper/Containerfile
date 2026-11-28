@@ -1,0 +1,52 @@
+# The villa-stt server: whisper.cpp whisper-server on ROCm 10.0 (HIP) for gfx1151
+# (ADR-0048, ADR-0052, #475).
+#
+# It is villa-built because no published image runs whisper-server on ROCm 10.0
+# for this chip (docs/research/rocm-image-and-stt.md). The runtime pin is the built
+# image digest, carried in pins.Table; the inputs below are what produced it. A
+# dnf build is not byte-reproducible, so a rebuild at the same inputs yields a new
+# digest, the rolling-digest shape the sandbox image has.
+#
+# BASE is the resolved backend-rocm-10.0 pin, passed by `villa build voice`. It
+# has no default, so a build cannot pick a base villa did not resolve. Both stages
+# start from it: the runtime stage is that image plus ffmpeg and one binary, so
+# whisper-server loads the ROCm libraries villa-llama already runs.
+ARG BASE
+
+FROM ${BASE} AS build
+# The base is a ROCm runtime image: hipcc and ROCm clang, but no HIP, hipBLAS or
+# rocBLAS headers, no cmake and no host compiler. The devel meta-package is pinned
+# to the runtime's own version-release, so a repository that moved on fails the
+# build instead of mixing two ROCm builds. This stage is byte-identical to
+# build/sdserver's, so podman's layer cache shares it between the two builds.
+RUN v=$(rpm -q --qf '%{VERSION}-%{RELEASE}' amdrocm-core10.0-gfx1151) \
+    && dnf -y --nodocs --setopt=install_weak_deps=False install \
+        make gcc gcc-c++ cmake ninja-build git-core rdma-core-devel \
+        "amdrocm-core-devel10.0-gfx1151-${v}" \
+    && dnf clean all && rm -rf /var/cache/dnf/*
+
+# v1.9.6 is the release the #473 research measured on gfx1151.
+ARG WHISPER_REF=v1.9.6
+ARG WHISPER_COMMIT=96ec4d9
+WORKDIR /src
+RUN git init -q . \
+    && git remote add origin https://github.com/ggml-org/whisper.cpp.git \
+    && git fetch -q --depth 1 origin tag ${WHISPER_REF} \
+    && git checkout -q FETCH_HEAD \
+    && case "$(git rev-parse HEAD)" in ${WHISPER_COMMIT}*) ;; *) echo "tag ${WHISPER_REF} moved" >&2; exit 1 ;; esac
+RUN cmake -S . -B build -G Ninja \
+        -DGGML_HIP=ON \
+        -DGPU_TARGETS=gfx1151 -DAMDGPU_TARGETS=gfx1151 \
+        -DROCM_PATH=/opt/rocm -DHIP_PLATFORM=amd \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DWHISPER_BUILD_TESTS=OFF \
+        -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --target whisper-server
+
+FROM ${BASE}
+# whisper-server --convert shells out to ffmpeg to turn the browser's webm into
+# the WAV the model needs.
+RUN microdnf -y --nodocs --setopt=install_weak_deps=0 install ffmpeg-free \
+    && microdnf clean all && rm -rf /var/cache/dnf/*
+COPY --from=build /src/build/bin/whisper-server /usr/local/bin/whisper-server
+ENTRYPOINT ["/usr/local/bin/whisper-server"]

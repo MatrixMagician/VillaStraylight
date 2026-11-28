@@ -3,9 +3,10 @@ package main
 // build.go wires `villa build <subsystem>`: the verb that builds a villa-built
 // service image on THIS host and moves the subsystem onto it (ADR-0052).
 //
-// A service image is one a long-running unit serves: villa-image's sd-server on
-// ROCm 10.0 (#474). Like the sandbox image (`villa sandbox build`) its bytes come
-// from an embedded Containerfile, and a dnf build is not byte-reproducible, so the
+// A service image is one a long-running unit serves: villa-image's sd-server
+// (#474) and villa-stt's whisper-server (#475), both on ROCm 10.0. Like the sandbox
+// image (`villa sandbox build`) its bytes come from an embedded Containerfile, and
+// a dnf build is not byte-reproducible, so the
 // digest a host builds is that host's effective pin. What differs is that a unit
 // runs it. A new digest therefore goes live only through the update transaction
 // (`updateflow`): prove the running subsystem, capture, render and restart onto
@@ -30,6 +31,7 @@ import (
 	"github.com/spf13/cobra"
 
 	sdctx "github.com/MatrixMagician/VillaStraylight/build/sdserver"
+	whisperctx "github.com/MatrixMagician/VillaStraylight/build/whisper"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/pins"
@@ -54,6 +56,7 @@ type buildTarget struct {
 // buildTargets is every service image villa builds, in subsystem order.
 func buildTargets() []buildTarget {
 	return []buildTarget{
+		{name: "voice", component: pins.Whisper, subsystem: subsystem.Voice, vetted: orchestrate.WhisperImage, context: whisperctx.Context, installFlag: "--voice"},
 		{name: "image", component: pins.ImageServer, subsystem: subsystem.Image, vetted: orchestrate.ImageServerImage, context: sdctx.Context, installFlag: "--image"},
 	}
 }
@@ -242,7 +245,7 @@ func newBuild() *cobra.Command {
 		Use:   "build <subsystem>",
 		Short: "Build a villa-built service image on this host and move the subsystem onto it",
 		Long: "Build the image a villa-built service runs, on this host, from the build context the " +
-			"binary carries. Subsystems: image (sd-server on ROCm 10.0).\n\n" +
+			"binary carries. Subsystems: voice (whisper-server) and image (sd-server), both on ROCm 10.0.\n\n" +
 			"Both build stages start from the backend-rocm-10.0 pin this host resolves, so the service " +
 			"loads the ROCm runtime villa-llama runs.\n\n" +
 			"With the subsystem on, the new image goes live the way `villa update` moves a pin: villa " +
