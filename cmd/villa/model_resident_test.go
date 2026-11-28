@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MatrixMagician/VillaStraylight/internal/busyguard"
 	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
@@ -66,6 +67,9 @@ type residentFixture struct {
 	active map[string]bool
 	// orphans are the registry units the reconcile reports as Removed.
 	orphans []orchestrate.Unit
+
+	// busyVerdict is what the busy guard reads off every slot.
+	busyVerdict busyguard.Verdict
 
 	// Failure injection.
 	saveErr    error
@@ -125,7 +129,12 @@ func (f *residentFixture) deps() (*residentDeps, *residentRecorder) {
 		fit: func(m catalog.Model, _ int) recommend.Recommendation {
 			return f.fits[m.ID]
 		},
-		primaryPort:  func() int { return 8080 },
+		primaryPort: func() int { return 8080 },
+		busy: func(_ config.VillaConfig, slot config.ResidentModel) busyguard.Verdict {
+			v := f.busyVerdict
+			v.Model = slot.Model
+			return v
+		},
 		isDownloaded: func(catalog.Model) bool { return true },
 		pull: func(m catalog.Model) error {
 			rec.pulled = append(rec.pulled, m.ID)

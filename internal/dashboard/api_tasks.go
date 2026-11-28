@@ -35,6 +35,8 @@ func (s *Server) apiRoutes() []apiRoute {
 		{http.MethodGet, "/api/gpu", s.handleGPU},
 		{http.MethodGet, "/api/models", s.handleModels},
 		{http.MethodPost, "/api/models/switch", s.handleSwitch},
+		{http.MethodPost, "/api/models/resident", s.handleResidentAdd},
+		{http.MethodPost, "/api/models/resident/{id}/remove", s.handleResidentRemove},
 		{http.MethodGet, "/api/workspaces", s.handleWorkspaces},
 		{http.MethodGet, "/api/pins", s.handlePins},
 		{http.MethodGet, "/api/journal", s.handleJournal},

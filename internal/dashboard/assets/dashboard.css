@@ -581,6 +581,8 @@ body {
 /* The in-row switch control is smaller than a dialog button: it sits inside a 36px
    row, not under a paragraph of consequence. */
 .model-switch { margin-left: var(--space-md); min-height: 34px; padding: 0 14px; }
+/* The resident-set controls (#466) sit in the same rows and share the switch's size. */
+.model-resident-add, .rail-remove { margin-left: var(--space-sm); min-height: 34px; padding: 0 14px; }
 
 /* ---- Needs attention panel ---- */
 .attention-item {
@@ -800,7 +802,7 @@ body {
   .badge { white-space: normal; }
   .model-row { flex-wrap: wrap; row-gap: 10px; }
   .rail-row { flex-wrap: wrap; row-gap: 6px; }
-  .model-switch { width: 100%; margin-left: 0; }
+  .model-switch, .model-resident-add, .rail-remove { width: 100%; margin-left: 0; }
   .pins-head, .pin-row { gap: 4px 10px; font-size: 11px; }
   .log-unit { min-width: 0; }
 }

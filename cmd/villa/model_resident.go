@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -269,73 +270,183 @@ func runResidentLs(cmd *cobra.Command, asJSON bool, d *residentDeps) int {
 	return exitPass
 }
 
+// residentKind is how a resident change ended. The CLI maps it to an exit code and the
+// dashboard to an HTTP status, so both read one outcome instead of parsing each other's
+// messages.
+type residentKind int
+
+const (
+	// resAdded: the slot was added.
+	resAdded residentKind = iota
+	// resRemoved: the slot was removed.
+	resRemoved
+	// resNoOp: an add of a model that is already resident.
+	resNoOp
+	// resUnknown: the id is not in the catalog.
+	resUnknown
+	// resRefused: a refusal that wrote nothing — admission, the primary, a model
+	// that is not a slot, or one that could not be sized.
+	resRefused
+	// resBusy: a remove of a slot that is mid-request; nothing was stopped.
+	resBusy
+	// resFailed: a step failed after the change began; the rollback's report is
+	// on errOut.
+	resFailed
+)
+
+// residentResult is what add and remove report. reason is set for a refusal and for a
+// failure that has a message of its own; a failure inside the transactional apply has
+// its report on errOut instead.
+type residentResult struct {
+	kind   residentKind
+	model  string
+	port   int
+	reason string
+	busy   busyguard.Verdict
+}
+
+// code is the CLI's exit code for the outcome.
+func (r residentResult) code() int {
+	if r.kind == resAdded || r.kind == resRemoved || r.kind == resNoOp {
+		return exitPass
+	}
+	return exitBlocked
+}
+
+// errUnknownModel marks an id the catalog does not resolve.
+var errUnknownModel = errors.New("unknown model")
+
+// residentFailer returns the reporter a verb uses for an outcome that ends it: it
+// writes "<verb>: <message>" to errOut and returns the result carrying the message.
+func residentFailer(errOut io.Writer, verb, model string) func(kind residentKind, format string, args ...any) residentResult {
+	return func(kind residentKind, format string, args ...any) residentResult {
+		msg := fmt.Sprintf(format, args...)
+		fmt.Fprintf(errOut, "%s: %s\n", verb, msg)
+		return residentResult{kind: kind, model: model, reason: msg}
+	}
+}
+
 // runResidentAdd admits a candidate and RETURNS the exit code. Everything up to and
 // including the admission decision is side-effect free, so an unknown id, an
 // unresolvable slot, or a Refusal leaves config and units untouched.
 func runResidentAdd(cmd *cobra.Command, id string, d *residentDeps) int {
-	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
-
 	// A read-modify-write of config.toml and the units: hold the stack lock
 	// (ADR-0010) from the first config read to the last restart.
 	lock, err := acquireStackLock()
 	if err != nil {
-		fmt.Fprintf(errOut, "model resident add: %v\n", err)
+		fmt.Fprintf(cmd.ErrOrStderr(), "model resident add: %v\n", err)
 		return exitBlocked
 	}
 	defer func() { _ = lock.Release() }()
 
+	return d.add(cmd.OutOrStdout(), cmd.ErrOrStderr(), id).code()
+}
+
+// add is `villa model resident add` with the stack lock already held by the caller:
+// the CLI verb and the dashboard's POST both run it.
+func (d *residentDeps) add(out, errOut io.Writer, id string) residentResult {
+	fail := residentFailer(errOut, "model resident add", id)
+
 	cfg, err := d.loadConfig()
 	if err != nil {
-		fmt.Fprintf(errOut, "model resident add: load config: %v\n", err)
-		return exitBlocked
+		return fail(resFailed, "load config: %v", err)
 	}
 
 	adm, err := d.admitResident(cfg, id)
-	if err != nil {
-		fmt.Fprintf(errOut, "model resident add: %v\n", err)
-		return exitBlocked
+	switch {
+	case errors.Is(err, errUnknownModel):
+		return fail(resUnknown, "%v", err)
+	case err != nil:
+		return fail(resRefused, "%v", err)
+	case adm.refusal.Reason != "":
+		return fail(resRefused, "refused %s (%s) — %s", adm.m.ID, adm.refusal.Reason, adm.refusal.Remediation)
 	}
 	if adm.plan.NoOp {
 		fmt.Fprintf(out, "%s is already resident — nothing to do\n", adm.m.ID)
-		return exitPass
+		return residentResult{kind: resNoOp, model: adm.m.ID}
 	}
 	return d.applyAdmitted(out, errOut, cfg, adm)
 }
 
-// residentAdmission is what `model resident add` knows once admission has said yes:
-// the catalog entry, the slot it would become and the plan Admit returned.
+// residentAdmission is what `model resident add` knows once admission has answered:
+// the catalog entry, the slot it would become, the plan Admit returned, and the
+// refusal when it refused.
 type residentAdmission struct {
 	m         catalog.Model
 	candidate residentset.Slot
 	plan      residentset.Plan
+	refusal   residentset.Refusal
+	// left is the capacity remaining once the candidate has joined; it is meaningful
+	// only for an admitted plan that adds a slot.
+	left uint64
+}
+
+// residentBase is what is resident now, sized once: the primary's port and every slot.
+// A caller admitting several candidates (the dashboard's fit preview) builds it once.
+type residentBase struct {
+	primaryPort int
+	slots       []residentset.Slot
+}
+
+// residentBase sizes the resident set. A slot whose model has left the catalog is an
+// error, never a zero-sized slot (see residentSlots).
+func (d *residentDeps) residentBase(cfg config.VillaConfig) (residentBase, error) {
+	port := d.primaryPort()
+	slots, err := d.residentSlots(cfg, port)
+	if err != nil {
+		return residentBase{}, err
+	}
+	return residentBase{primaryPort: port, slots: slots}, nil
 }
 
 // admitResident sizes the candidate, builds its slot and asks residentset.Admit. It
-// has no side effect, so every error it returns (an unknown id, an unsizable model,
-// no free port, a Refusal) leaves config and units untouched.
+// has no side effect, so every outcome (an unknown id, an unsizable model, no free
+// port, a refusal) leaves config and units untouched. A refusal is returned in the
+// admission, not as an error.
 func (d *residentDeps) admitResident(cfg config.VillaConfig, id string) (residentAdmission, error) {
 	m, rec, err := d.sizeResident(id)
 	if err != nil {
 		return residentAdmission{}, err
 	}
-	candidate, slots, err := d.residentCandidate(cfg, m, rec)
+	base, err := d.residentBase(cfg)
 	if err != nil {
 		return residentAdmission{}, err
 	}
+	return d.admitCandidate(cfg, base, m, rec)
+}
+
+// admitCandidate is the admission itself, for a candidate already sized against base.
+func (d *residentDeps) admitCandidate(cfg config.VillaConfig, base residentBase, m catalog.Model, rec recommend.Recommendation) (residentAdmission, error) {
+	port := allocResidentPort(base.primaryPort, cfg.Resident)
+	if port == 0 {
+		return residentAdmission{}, fmt.Errorf("no free host port at or above %d — remove a slot with `villa model resident rm`", residentPortBase)
+	}
+	unitName, err := orchestrate.ResidentUnitName(m.ID)
+	if err != nil {
+		return residentAdmission{}, err
+	}
+	candidate := residentset.Slot{
+		Model: m.ID,
+		Quant: m.Quant,
+		Ctx:   rec.ContextLen,
+		Port:  port,
+		Unit:  unitName,
+		Bytes: slotBytes(rec),
+	}
+
 	// Eviction is not offered: dropping a slot the user configured is their call, made
 	// explicitly with `rm`, never a side effect of an add. Headroom is carried by the
 	// Policy rather than added to every slot's Bytes, because the whole set shares one
 	// headroom reserve — counting it per slot would refuse sets that comfortably fit.
 	// The prompt cache is the opposite: one per server, so it IS in every slot's Bytes.
-	plan, refusal := residentset.Admit(
-		residentset.Set{Envelope: rec.UsableEnvelopeBytes, Slots: slots},
-		candidate,
-		residentset.Policy{HeadroomBytes: rec.HeadroomBytes},
-	)
-	if refusal.Reason != "" {
-		return residentAdmission{}, fmt.Errorf("refused %s (%s) — %s", m.ID, refusal.Reason, refusal.Remediation)
+	set := residentset.Set{Envelope: rec.UsableEnvelopeBytes, Slots: base.slots}
+	policy := residentset.Policy{HeadroomBytes: rec.HeadroomBytes}
+	plan, refusal := residentset.Admit(set, candidate, policy)
+	adm := residentAdmission{m: m, candidate: candidate, plan: plan, refusal: refusal}
+	if refusal.Reason == "" && !plan.NoOp {
+		adm.left = residentset.Free(set, policy) - candidate.Bytes
 	}
-	return residentAdmission{m: m, candidate: candidate, plan: plan}, nil
+	return adm, nil
 }
 
 // sizeResident resolves id THROUGH the catalog — an id is never a filesystem path —
@@ -343,7 +454,7 @@ func (d *residentDeps) admitResident(cfg config.VillaConfig, id string) (residen
 func (d *residentDeps) sizeResident(id string) (catalog.Model, recommend.Recommendation, error) {
 	m, ok := d.resolveCatalog(id)
 	if !ok {
-		return catalog.Model{}, recommend.Recommendation{}, fmt.Errorf("unknown model %q — run `villa model list` to see catalog names", id)
+		return catalog.Model{}, recommend.Recommendation{}, fmt.Errorf("%w %q — run `villa model list` to see catalog names", errUnknownModel, id)
 	}
 	rec := d.fit(m, 0)
 	if rec.Model == "" {
@@ -352,41 +463,14 @@ func (d *residentDeps) sizeResident(id string) (catalog.Model, recommend.Recomme
 	return m, rec, nil
 }
 
-// residentCandidate builds the slot m would occupy, plus the slots already resident:
-// the lowest free port and the unit name its model id slugs to.
-func (d *residentDeps) residentCandidate(cfg config.VillaConfig, m catalog.Model, rec recommend.Recommendation) (residentset.Slot, []residentset.Slot, error) {
-	primaryPort := d.primaryPort()
-	slots, err := d.residentSlots(cfg, primaryPort)
-	if err != nil {
-		return residentset.Slot{}, nil, err
-	}
-	port := allocResidentPort(primaryPort, cfg.Resident)
-	if port == 0 {
-		return residentset.Slot{}, nil, fmt.Errorf("no free host port at or above %d — remove a slot with `villa model resident rm`", residentPortBase)
-	}
-	unitName, err := orchestrate.ResidentUnitName(m.ID)
-	if err != nil {
-		return residentset.Slot{}, nil, err
-	}
-	return residentset.Slot{
-		Model: m.ID,
-		Quant: m.Quant,
-		Ctx:   rec.ContextLen,
-		Port:  port,
-		Unit:  unitName,
-		Bytes: slotBytes(rec),
-	}, slots, nil
-}
-
 // applyAdmitted carries out an admitted add: pull the weights if they are not on disk,
 // persist the slot and apply the unit change, and report where the slot is serving.
-func (d *residentDeps) applyAdmitted(out, errOut io.Writer, cfg config.VillaConfig, adm residentAdmission) int {
+func (d *residentDeps) applyAdmitted(out, errOut io.Writer, cfg config.VillaConfig, adm residentAdmission) residentResult {
 	m, candidate := adm.m, adm.candidate
 	if !d.isDownloaded(m) {
 		fmt.Fprintf(out, "pulling %s (not yet downloaded)...\n", m.ID)
 		if err := d.pull(m); err != nil {
-			fmt.Fprintf(errOut, "model resident add: auto-pull %s failed: %v\n", m.ID, err)
-			return exitBlocked
+			return residentFailer(errOut, "model resident add", m.ID)(resFailed, "auto-pull %s failed: %v", m.ID, err)
 		}
 	}
 
@@ -404,35 +488,41 @@ func (d *residentDeps) applyAdmitted(out, errOut io.Writer, cfg config.VillaConf
 		next:      next,
 		startUnit: candidate.Unit + ".container",
 	})
-	if code == exitPass {
-		fmt.Fprintf(out, "%s is resident on 127.0.0.1:%d (%s.service)\n", candidate.Model, candidate.Port, candidate.Unit)
+	if code != exitPass {
+		return residentResult{kind: resFailed, model: candidate.Model}
 	}
-	return code
+	fmt.Fprintf(out, "%s is resident on 127.0.0.1:%d (%s.service)\n", candidate.Model, candidate.Port, candidate.Unit)
+	return residentResult{kind: resAdded, model: candidate.Model, port: candidate.Port}
 }
 
 // runResidentRm drops a slot and RETURNS the exit code. The primary is refused before
 // anything is read or written, with the command that actually changes it.
 func runResidentRm(cmd *cobra.Command, id string, d *residentDeps) int {
-	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
-
 	// A read-modify-write of config.toml and the units: hold the stack lock
 	// (ADR-0010) from the first config read to the last restart.
 	lock, err := acquireStackLock()
 	if err != nil {
-		fmt.Fprintf(errOut, "model resident rm: %v\n", err)
+		fmt.Fprintf(cmd.ErrOrStderr(), "model resident rm: %v\n", err)
 		return exitBlocked
 	}
 	defer func() { _ = lock.Release() }()
 
+	return d.remove(cmd.OutOrStdout(), cmd.ErrOrStderr(), id).code()
+}
+
+// remove is `villa model resident rm` with the stack lock already held by the caller:
+// the CLI verb and the dashboard's POST both run it. d.force stops a slot that is
+// mid-request anyway.
+func (d *residentDeps) remove(out, errOut io.Writer, id string) residentResult {
+	fail := residentFailer(errOut, "model resident rm", id)
+
 	cfg, err := d.loadConfig()
 	if err != nil {
-		fmt.Fprintf(errOut, "model resident rm: load config: %v\n", err)
-		return exitBlocked
+		return fail(resFailed, "load config: %v", err)
 	}
 
 	if cfg.Model != "" && id == cfg.Model {
-		fmt.Fprintf(errOut, "model resident rm: %s is the primary model, not a resident slot — change it with `villa model swap <name>`\n", id)
-		return exitBlocked
+		return fail(resRefused, "%s is the primary model, not a resident slot — change it with `villa model swap <name>`", id)
 	}
 
 	next := cfg
@@ -447,14 +537,12 @@ func runResidentRm(cmd *cobra.Command, id string, d *residentDeps) int {
 		next.Resident = append(next.Resident, r)
 	}
 	if !found {
-		fmt.Fprintf(errOut, "model resident rm: %q is not a resident slot — run `villa model resident ls`\n", id)
-		return exitBlocked
+		return fail(resRefused, "%q is not a resident slot — run `villa model resident ls`", id)
 	}
 
 	unitName, err := orchestrate.ResidentUnitName(id)
 	if err != nil {
-		fmt.Fprintf(errOut, "model resident rm: %v\n", err)
-		return exitBlocked
+		return fail(resFailed, "%v", err)
 	}
 
 	// A slot that is up and mid-request loses its stream when it stops (#461); a
@@ -465,7 +553,7 @@ func runResidentRm(cmd *cobra.Command, id string, d *residentDeps) int {
 				func(msg string) { fmt.Fprintln(errOut, msg) })
 			if !proceed {
 				fmt.Fprintf(errOut, "model resident rm: refusing — %s\n", v.Refusal(true))
-				return exitBlocked
+				return residentResult{kind: resBusy, model: id, busy: v}
 			}
 		}
 	}
@@ -476,10 +564,11 @@ func runResidentRm(cmd *cobra.Command, id string, d *residentDeps) int {
 		next:   next,
 		orphan: unitName + ".container",
 	})
-	if code == exitPass {
-		fmt.Fprintf(out, "%s is no longer resident — config persisted and %s.service stopped\n", id, unitName)
+	if code != exitPass {
+		return residentResult{kind: resFailed, model: id}
 	}
-	return code
+	fmt.Fprintf(out, "%s is no longer resident — config persisted and %s.service stopped\n", id, unitName)
+	return residentResult{kind: resRemoved, model: id}
 }
 
 // applyResidentChange is the transactional half add and rm share.
@@ -868,7 +957,16 @@ func liveResidentFit(m catalog.Model, ctx int) recommend.Recommendation {
 	if err != nil {
 		return recommend.Recommendation{}
 	}
-	return recommend.Pick(detect.Probe(), cat, recommend.Overrides{Model: m.ID, Ctx: ctx}, liveLoadedReservations())
+	return residentFitFor(detect.Probe(), cat, liveLoadedReservations())(m, ctx)
+}
+
+// residentFitFor is liveResidentFit over a host profile, catalog and reservations the
+// caller already holds, so sizing many models (the dashboard's fit preview) probes the
+// host once instead of once per model.
+func residentFitFor(profile detect.HostProfile, cat catalog.Catalog, reservations []recommend.Reservation) func(m catalog.Model, ctx int) recommend.Recommendation {
+	return func(m catalog.Model, ctx int) recommend.Recommendation {
+		return recommend.Pick(profile, cat, recommend.Overrides{Model: m.ID, Ctx: ctx}, reservations)
+	}
 }
 
 // liveResidentUnits resolves every configured resident slot's catalog id to its GGUF

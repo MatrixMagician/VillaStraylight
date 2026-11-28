@@ -114,6 +114,13 @@ type Config struct {
 	// never silently fires a swap.
 	SwapDeps modelswap.Deps
 
+	// ResidentAdd and ResidentRemove are the SHARED code `villa model resident add|rm`
+	// runs (#466), bound in cmd/villa; the handlers hold the stack lock around them
+	// and add no admission or busy logic. nil → the resident routes answer 503.
+	// ResidentRemove's force stops a unit that is mid-request.
+	ResidentAdd    func(id string) ResidentResult
+	ResidentRemove func(id string, force bool) ResidentResult
+
 	// --- Cumulative usage writer seams -------------------
 	// The dashboard's /api/metrics scrape path is the SOLE, usageMu-guarded writer of
 	// usage.json: on each scrape it folds the _total counters + the configured
@@ -201,6 +208,10 @@ type Server struct {
 
 	// swapDeps is the SHARED modelswap.Deps handleSwitch folds (Plan 04 mutation).
 	swapDeps modelswap.Deps
+
+	// residentAdd and residentRemove are Config.ResidentAdd / ResidentRemove.
+	residentAdd    func(id string) ResidentResult
+	residentRemove func(id string, force bool) ResidentResult
 
 	// swapMu serializes POST /api/models/switch so two near-simultaneous swaps can never
 	// interleave the non-atomic modelswap.Run read-modify-write (LoadConfig → SaveConfig →
@@ -294,17 +305,20 @@ func NewServer(cfg Config) (*Server, error) {
 		gpuHwmon:      cfg.GPUHwmon,
 		listModels:    cfg.Models,
 		swapDeps:      cfg.SwapDeps,
-		readUsage:     cfg.ReadUsage,
-		writeUsage:    cfg.WriteUsage,
-		modelID:       cfg.ModelID,
-		counterSample: cfg.CounterSample,
-		tasks:         cfg.Tasks,
-		tasksOn:       cfg.TasksOn,
-		researchOn:    cfg.ResearchOn,
-		pins:          cfg.Pins,
-		journal:       cfg.Journal,
-		doctor:        cfg.Doctor,
-		bench:         cfg.Bench,
+
+		residentAdd:    cfg.ResidentAdd,
+		residentRemove: cfg.ResidentRemove,
+		readUsage:      cfg.ReadUsage,
+		writeUsage:     cfg.WriteUsage,
+		modelID:        cfg.ModelID,
+		counterSample:  cfg.CounterSample,
+		tasks:          cfg.Tasks,
+		tasksOn:        cfg.TasksOn,
+		researchOn:     cfg.ResearchOn,
+		pins:           cfg.Pins,
+		journal:        cfg.Journal,
+		doctor:         cfg.Doctor,
+		bench:          cfg.Bench,
 	}
 	s.doctorCache.now = time.Now
 	if s.doctor == nil {

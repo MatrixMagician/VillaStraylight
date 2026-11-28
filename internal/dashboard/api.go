@@ -264,6 +264,10 @@ type ModelView struct {
 	// FitDetail is the human fit-verdict line the confirm dialog shows (headroom at the
 	// configured context when fitting; the won't-fit reason otherwise).
 	FitDetail string `json:"fit_detail"`
+	// Admit is the resident-set fit preview (schema 2, #466): what `villa model resident
+	// add` would answer for this model against the live resident set, from the SHARED
+	// residentset.Admit. It claims nothing the add would not do.
+	Admit AdmitView `json:"admit"`
 }
 
 // handleModels serves the full catalog marked loaded/on-disk/catalog-only with a per-row
@@ -277,6 +281,7 @@ func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
 	if !ok || models == nil {
 		models = []ModelView{}
 	}
+	w.Header().Set("X-Villa-Schema", modelsSchema)
 	writeJSON(w, http.StatusOK, models)
 }
 
