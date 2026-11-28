@@ -1454,7 +1454,85 @@
       foot.textContent = v.footprint;
       row.appendChild(foot);
 
+      // A resident slot can be removed; the primary is changed by a switch, never here.
+      if (!r.primary) {
+        var rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "btn btn-secondary rail-remove";
+        rm.textContent = residentChanging === r.model ? "Removing…" : "Remove";
+        rm.disabled = residentChanging !== null;
+        rm.setAttribute("aria-label", "Remove " + r.model + " from the resident set");
+        rm.addEventListener("click", function () { removeResident(r.model, false); });
+        row.appendChild(rm);
+      }
+
       rail.appendChild(row);
+    });
+  }
+
+  // --- Resident set: add and remove (#466) ---------------------------------
+
+  // residentChanging is the model id an add or remove is in flight for, else null. One
+  // change runs at a time: the server serializes them too, and an add may download.
+  var residentChanging = null;
+
+  // postResident sends one resident change and resolves to {ok, res}; res is null when
+  // the body was not JSON, and the promise never rejects (a network error is res null).
+  function postResident(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (resp) {
+      return resp.json().catch(function () { return null; }).then(function (res) {
+        return { ok: resp.ok, res: res };
+      });
+    }).catch(function () { return { ok: false, res: null }; });
+  }
+
+  // showResidentStatus writes the outcome line under the rail (an aria-live region).
+  function showResidentStatus(text) {
+    var el = document.getElementById("resident-status");
+    if (!el) { return; }
+    el.textContent = text;
+    el.hidden = text === "";
+  }
+
+  // finishResidentChange ends the in-flight state, reports the outcome and refreshes.
+  function finishResidentChange(res) {
+    residentChanging = null;
+    showResidentStatus(window.VillaRail.changeText(res));
+    poll();
+  }
+
+  // addResident adds a catalog model to the resident set. The server runs the same
+  // admission `villa model resident add` does and refuses what does not fit.
+  function addResident(id) {
+    residentChanging = id;
+    showResidentStatus("Adding " + id + "… a model that is not downloaded is pulled first.");
+    poll();
+    postResident("/api/models/resident", { model: id }).then(function (r) {
+      finishResidentChange(r.res);
+    });
+  }
+
+  // removeResident removes a slot. A slot mid-request answers busy; the operator is asked
+  // before it is stopped anyway, and only then is the request repeated with force.
+  function removeResident(id, force) {
+    residentChanging = id;
+    showResidentStatus("Removing " + id + "…");
+    poll();
+    postResident("/api/models/resident/" + encodeURIComponent(id) + "/remove", { force: force }).then(function (r) {
+      if (r.res && r.res.outcome === "busy") {
+        residentChanging = null;
+        showResidentStatus("");
+        poll();
+        if (window.confirm(r.res.reason + "\n\nStop it anyway? The request in flight is cut.")) {
+          removeResident(id, true);
+        }
+        return;
+      }
+      finishResidentChange(r.res);
     });
   }
 
@@ -1675,14 +1753,38 @@
       }
       row.appendChild(btn);
 
-      // Inline fit note for non-fitting rows (the tooltip is mouse-only; show it inline
-      // for keyboard/AT users too).
+      // Add to the resident set (#466): enabled only where residentset.Admit says it
+      // fits, with the room it leaves shown beside the row.
+      var av = window.VillaRail.admitView(m);
+      var addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn btn-secondary model-resident-add";
+      if (residentChanging === m.id) {
+        addBtn.textContent = "Adding…";
+        addBtn.disabled = true;
+      } else {
+        addBtn.textContent = av.button;
+        addBtn.disabled = !av.canAdd || residentChanging !== null;
+        addBtn.title = av.note;
+        addBtn.setAttribute("aria-label", "Add " + m.id + " to the resident set: " + av.note);
+        addBtn.addEventListener("click", function () { addResident(m.id); });
+      }
+      row.appendChild(addBtn);
+
+      // Inline fit notes (the tooltip is mouse-only; show them inline for keyboard/AT
+      // users too): the switch's, then the resident add's.
       list.appendChild(row);
       if (!m.fits && !m.loaded && m.fit_detail) {
         var note = document.createElement("p");
         note.className = "model-fit-note muted";
         note.textContent = m.fit_detail;
         list.appendChild(note);
+      }
+      if (av.note) {
+        var admitNote = document.createElement("p");
+        admitNote.className = "model-fit-note muted";
+        admitNote.textContent = "Resident: " + av.note;
+        list.appendChild(admitNote);
       }
     });
 
