@@ -139,8 +139,12 @@
         <div class="panel-head fade-rule">
           <h2 class="panel-heading" id="models-heading">Models · Resident set</h2>
           <span class="jp" aria-hidden="true">常駐セット</span>
+          <span class="badge" id="models-ready" hidden></span>
           <span class="badge" id="models-count" hidden></span>
         </div>
+        <!-- The rail: one row per inference unit, the primary first, from the
+             models array of /api/metrics. Below it, the catalog with the Switch action. -->
+        <div id="models-rail" class="models-rail" hidden></div>
         <div id="models-body">
           <p class="muted">Loading models…</p>
         </div>
@@ -320,6 +324,7 @@
   </dialog>
 
   <script src="/journalfilter.js"></script>
+  <script src="/rail.js"></script>
   <script src="/dashboard.js"></script>
 </body>
 </html>

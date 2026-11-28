@@ -136,6 +136,9 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 		// Performance: bounded /metrics + /slots scrapes of the inference endpoint.
 		Metrics: perfRead,
 		Slots:   slotsRead,
+		// The Models rail: the primary and every resident slot, each read through its
+		// own keyed client (#460).
+		Units: liveRailUnits(ctx),
 
 		// GPU & Memory (memory-first): the GTT-used headline + the usable unified-memory
 		// envelope (from the authoritative HostProfile envelope, never MemTotal) + the

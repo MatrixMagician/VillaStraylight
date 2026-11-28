@@ -1,0 +1,72 @@
+// Run by TestRailJS via `node --test`; skipped when node is absent.
+const test = require("node:test");
+const assert = require("node:assert");
+const { rowView, readyLabel } = require("../assets/rail.js");
+
+const GiB = 1 << 30;
+const row = (o) => Object.assign({
+  model: "m", unit: "villa-llama.service", primary: false, state: "active",
+  ready: true, ready_known: true, available: true, generating: false, activity_known: true,
+  gen_tokens_per_sec: 0, prompt_tokens_per_sec: 0, active_slots: 0, slots_known: true,
+  footprint_bytes: 9 * GiB, footprint_known: true,
+}, o);
+
+test("a generating row shows its live rate", () => {
+  const v = rowView(row({ generating: true, gen_tokens_per_sec: 52.25, active_slots: 1 }));
+  assert.strictEqual(v.dot, "ready");
+  assert.strictEqual(v.status, "generating");
+  assert.strictEqual(v.rate, "52.3 tok/s");
+});
+
+test("an idle row has no rate, so the stale gauge never reads as live", () => {
+  const v = rowView(row({ gen_tokens_per_sec: 31 }));
+  assert.strictEqual(v.status, "idle");
+  assert.strictEqual(v.rate, "");
+});
+
+test("an unreachable row is Unknown, never 0 tok/s", () => {
+  const v = rowView(row({
+    ready: false, ready_known: false, available: false, activity_known: false, slots_known: false,
+    footprint_bytes: 0, footprint_known: false,
+  }));
+  assert.strictEqual(v.dot, "unknown");
+  assert.strictEqual(v.status, "Unknown");
+  assert.strictEqual(v.rate, "Unknown");
+  assert.strictEqual(v.footprint, "Unknown");
+  assert.ok(!/0(\.0)? tok\/s/.test(JSON.stringify(v)), "no zero rate anywhere in the view");
+});
+
+test("a footprint that could not be sized is Unknown, not 0 GiB", () => {
+  assert.strictEqual(rowView(row({ footprint_known: false, footprint_bytes: 0 })).footprint, "Unknown");
+  assert.strictEqual(rowView(row()).footprint, "9.0 GiB");
+});
+
+test("a unit that answered 503 is loading, a stopped one is down", () => {
+  const loading = rowView(row({ ready: false, available: false, activity_known: false }));
+  assert.strictEqual(loading.dot, "warn");
+  assert.strictEqual(loading.status, "loading");
+  const stopped = rowView(row({ state: "inactive", ready: false, ready_known: false, available: false, activity_known: false }));
+  assert.strictEqual(stopped.dot, "down");
+  assert.strictEqual(stopped.status, "inactive");
+});
+
+test("ready but activity unreadable says so instead of claiming idle", () => {
+  const v = rowView(row({ activity_known: false, slots_known: false }));
+  assert.strictEqual(v.status, "activity unknown");
+  assert.strictEqual(v.rate, "");
+});
+
+test("the heading counts ready rows and leaves an unknown one unready", () => {
+  const models = [row({}), row({ generating: true }), row({ ready: false, ready_known: false })];
+  assert.strictEqual(readyLabel(models), "2 / 3 ready");
+  assert.strictEqual(readyLabel([]), "");
+  assert.strictEqual(readyLabel(undefined), "");
+});
+
+test("mid-stream with no completed window yet is measuring, never 0.0 tok/s", () => {
+  // llama.cpp's predicted_tokens_seconds gauge stays 0 until a request completes,
+  // so a generating unit reading 0 has no rate yet, not a zero rate.
+  const v = rowView(row({ generating: true, gen_tokens_per_sec: 0, active_slots: 1 }));
+  assert.strictEqual(v.status, "generating");
+  assert.strictEqual(v.rate, "measuring");
+});

@@ -802,16 +802,7 @@ func liveResidentDeps(ctx context.Context) *residentDeps {
 			}
 			return cat.FindByID(id)
 		},
-		fit: func(m catalog.Model, ctx int) recommend.Recommendation {
-			cat, _, err := loadCatalog()
-			if err != nil {
-				return recommend.Recommendation{}
-			}
-			// The override path re-validates the named model against the detected
-			// envelope, threading the persisted memory/web-search reservations so a
-			// resident slot is sized against the same shrunken envelope the primary was.
-			return recommend.Pick(detect.Probe(), cat, recommend.Overrides{Model: m.ID, Ctx: ctx}, liveLoadedReservations())
-		},
+		fit:         liveResidentFit,
 		primaryPort: inference.ServerPort,
 		isDownloaded: func(m catalog.Model) bool {
 			_, err := os.Stat(filepath.Join(modelsDir(), m.PrimaryFile()))
@@ -865,6 +856,19 @@ func liveResidentDeps(ctx context.Context) *residentDeps {
 			return c.SyncEndpointsWithKey(ctx, token, want, apiKey)
 		},
 	}
+}
+
+// liveResidentFit is the recommend fit math for m at ctx (0 = the catalog default),
+// the one footprint estimator the resident verbs and the dashboard rail share. The
+// override path re-validates the named model against the detected envelope, threading
+// the persisted memory/web-search reservations so a resident slot is sized against the
+// same shrunken envelope the primary was. A catalog that will not load sizes nothing.
+func liveResidentFit(m catalog.Model, ctx int) recommend.Recommendation {
+	cat, _, err := loadCatalog()
+	if err != nil {
+		return recommend.Recommendation{}
+	}
+	return recommend.Pick(detect.Probe(), cat, recommend.Overrides{Model: m.ID, Ctx: ctx}, liveLoadedReservations())
 }
 
 // liveResidentUnits resolves every configured resident slot's catalog id to its GGUF

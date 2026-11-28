@@ -482,6 +482,24 @@ body {
   background: color-mix(in srgb, var(--accent-900) 45%, transparent);
 }
 
+/* The rail: one row per inference unit above the catalog (#460). Rate and footprint are
+   fixed-width tabular columns so the 2.5s poll never reflows the row. */
+.models-rail { display: flex; flex-direction: column; margin-bottom: var(--space-md); }
+.models-rail[hidden] { display: none; }
+.rail-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--hairline);
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+}
+.rail-row:first-child { border-top: none; }
+.rail-row .model-id-col { flex: 1 1 auto; }
+.rail-rate { min-width: 9ch; text-align: right; }
+.rail-footprint { min-width: 8ch; text-align: right; color: var(--text-muted); }
+
 .model-id-col {
   display: flex;
   flex-direction: column;
@@ -780,6 +798,7 @@ body {
   .health-detail { min-width: 0; }
   .badge { white-space: normal; }
   .model-row { flex-wrap: wrap; row-gap: 10px; }
+  .rail-row { flex-wrap: wrap; row-gap: 6px; }
   .model-switch { width: 100%; margin-left: 0; }
   .pins-head, .pin-row { gap: 4px 10px; font-size: 11px; }
   .log-unit { min-width: 0; }
