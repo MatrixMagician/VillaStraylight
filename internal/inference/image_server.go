@@ -34,7 +34,7 @@ type ImageRunSpec struct {
 // The preset is argv: Open WebUI's txt2img body carries no cfg_scale, so sd-server's
 // default IS the value used. --offload-to-cpu is never emitted.
 func ImageServerArgs(spec ImageRunSpec) []string {
-	dev := backendVulkan{}.ResidencyProof().DeviceToken
+	dev := VulkanMarkers().DeviceToken
 	return []string{
 		"--listen-ip", "0.0.0.0", // container-internal only; no host publish
 		"--listen-port", strconv.Itoa(spec.Port),

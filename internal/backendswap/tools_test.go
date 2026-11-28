@@ -11,7 +11,7 @@ import (
 // TestRunToolsAnswersTheGateNotTheFlag: coding mode implies tools mode, so entering
 // on a coding-mode stack is already there.
 func TestRunToolsAnswersTheGateNotTheFlag(t *testing.T) {
-	cfg := vulkan()
+	cfg := preserved()
 	cfg.CodingMode = true
 	f := newFake(cfg)
 	res := RunTools(f.deps(), true)
@@ -23,7 +23,7 @@ func TestRunToolsAnswersTheGateNotTheFlag(t *testing.T) {
 // TestRunToolsExitUnderCodingModeRefuses: a persisted false would render an
 // unchanged unit, so the exit refuses and names the flag that holds the gate on.
 func TestRunToolsExitUnderCodingModeRefuses(t *testing.T) {
-	cfg := vulkan()
+	cfg := preserved()
 	cfg.CodingMode, cfg.ToolsMode = true, true
 	f := newFake(cfg)
 	res := RunTools(f.deps(), false)
@@ -35,7 +35,7 @@ func TestRunToolsExitUnderCodingModeRefuses(t *testing.T) {
 // TestRunToolsFitGuardSeesTheTargetState: the ctx-floor guard sees tools mode on,
 // and a floor that does not fit refuses before anything is captured.
 func TestRunToolsFitGuardSeesTheTargetState(t *testing.T) {
-	f := newFake(vulkan())
+	f := newFake(preserved())
 	f.fitOK, f.fitReason = false, "tools mode serves ctx 65536: needs more"
 	res := RunTools(f.deps(), true)
 	if !res.Refused || res.Reason != f.fitReason || f.captured {
@@ -49,7 +49,7 @@ func TestRunToolsFitGuardSeesTheTargetState(t *testing.T) {
 // TestRunToolsPersistsTheFlag: enter writes true, exit writes false, nothing else.
 func TestRunToolsPersistsTheFlag(t *testing.T) {
 	for _, on := range []bool{true, false} {
-		cfg := vulkan()
+		cfg := preserved()
 		cfg.ToolsMode = !on
 		f := newFake(cfg)
 		res := RunTools(f.deps(), on)

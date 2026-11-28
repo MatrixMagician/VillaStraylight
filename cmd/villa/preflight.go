@@ -41,14 +41,18 @@ func liveMemoryGateResults(profile detect.HostProfile) []preflight.CheckResult {
 // instead of the standalone host-prep gate, from the --backend FLAG value.
 //
 // The explicit empty-string guard is LOAD-BEARING and must not be folded away into a
-// bare inference.IsROCmFamily call. Here "" means "--backend was not passed", but
-// IsROCmFamily("") is true (an unset CONFIG value resolves to the default ROCm
-// backend). Without the guard a bare `villa preflight` would silently run the ROCm
+// bare inference.BackendFor call. Here "" means "--backend was not passed", but
+// BackendFor("") resolves (an unset CONFIG value is the default ROCm backend).
+// Without the guard a bare `villa preflight` would silently run the ROCm
 // gate INSTEAD of the standalone host-prep gate, dropping the podman/linger/disk/
 // memory BLOCK checks that install depends on — a WARN-only ROCm verdict would then
 // wave through a host with no rootless podman at all.
 func preflightGatesROCm(flagValue string) bool {
-	return flagValue != "" && inference.IsROCmFamily(flagValue)
+	if flagValue == "" {
+		return false
+	}
+	_, err := inference.BackendFor(flagValue)
+	return err == nil
 }
 
 // Exit codes for `villa preflight`. These are the scriptable contract that
@@ -66,10 +70,10 @@ const (
 // command exits 0. The exit-code mapping lives ENTIRELY here — the
 // internal/preflight package never exits or prints.
 func newPreflight() *cobra.Command {
-	// backend is a LOCAL preflight flag (not a persistent root flag): when set to
-	// any ROCm-family name (rocm, rocm-10.0, rocm-7.2.4, rocm-6.4.4, rocm-6.4.4-rocwmma) it routes the gate
-	// to the reusable preflight.RunROCm verdict the Phase 8 `backend set` verb
-	// consumes, instead of the standalone host preflight (family predicate).
+	// backend is a LOCAL preflight flag (not a persistent root flag): when set to a
+	// backend name (rocm or rocm-10.0) it routes the gate to the reusable
+	// preflight.RunROCm verdict doctor also folds, instead of the standalone host
+	// preflight.
 	var backend string
 	cmd := &cobra.Command{
 		Use:   "preflight",
@@ -77,8 +81,8 @@ func newPreflight() *cobra.Command {
 		Long: "Run the host-prep gate: Vulkan ICD + iGPU enumeration, Podman rootless readiness, " +
 			"user lingering, and free disk/memory — classified BLOCK vs WARN. Exits 0 (pass), " +
 			"2 (warnings), or 1 (a BLOCK check failed). --force overrides BLOCK failures and prints " +
-			"an auditable summary of exactly what was bypassed. With --backend rocm (or rocm-10.0 / rocm-7.2.4 / " +
-			"rocm-6.4.4 / rocm-6.4.4-rocwmma) it gates ROCm bring-up instead (refuse-with-remediation on a " +
+			"an auditable summary of exactly what was bypassed. With --backend rocm (or rocm-10.0) it gates " +
+			"ROCm bring-up instead (refuse-with-remediation on a " +
 			"confident known-bad host). Read-only.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -86,9 +90,7 @@ func newPreflight() *cobra.Command {
 			var results []preflight.CheckResult
 			if preflightGatesROCm(backend) {
 				// ROCm bring-up gate: refuse only confident known-bad hosts; off-hardware
-				// every signal is Unknown → WARN → exit 2 (never a false exit 1). The
-				// family predicate routes every ROCm name (rocm, rocm-6.4.4,
-				// rocm-6.4.4-rocwmma) to the same gate, not just the literal "rocm".
+				// every signal is Unknown → WARN → exit 2 (never a false exit 1).
 				results = preflight.RunROCm(profile)
 			} else {
 				// Standalone host preflight — WARN-only, behaviorally unchanged.
@@ -104,7 +106,7 @@ func newPreflight() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&backend, "backend", "", "gate ROCm bring-up instead of the standalone host preflight (rocm, rocm-10.0, rocm-7.2.4, rocm-6.4.4, rocm-6.4.4-rocwmma)")
+	cmd.Flags().StringVar(&backend, "backend", "", "gate ROCm bring-up instead of the standalone host preflight (rocm or rocm-10.0)")
 	return cmd
 }
 

@@ -111,13 +111,13 @@ func TestRenderDerivesTheServedModelFromTheConfig(t *testing.T) {
 		wantAgent int
 	}{
 		{"chat mode serves the chat entry at the chat ctx",
-			config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "vulkan", CoderModel: "coder", CoderAgentCtx: 65536},
+			config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "rocm", CoderModel: "coder", CoderAgentCtx: 65536},
 			"chat.gguf", nil, 0},
 		{"swap residency serves the coder with its descriptor at the agent ctx",
-			config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "vulkan", CodingMode: true, CoderModel: "coder", CoderAgentCtx: 65536},
+			config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "rocm", CodingMode: true, CoderModel: "coder", CoderAgentCtx: 65536},
 			"coder.gguf", coderSpec, 65536},
 		{"shared residency serves the chat entry with ITS descriptor at the agent ctx",
-			config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "vulkan", CodingMode: true, CoderAgentCtx: 32768},
+			config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "rocm", CodingMode: true, CoderAgentCtx: 32768},
 			"chat.gguf", &inference.CodingModeSpec{}, 32768},
 	}
 	for _, tc := range cases {
@@ -136,7 +136,7 @@ func TestRenderDerivesTheServedModelFromTheConfig(t *testing.T) {
 			if in.AgentCtx != tc.wantAgent {
 				t.Errorf("AgentCtx = %d, want %d", in.AgentCtx, tc.wantAgent)
 			}
-			if in.ModelsDir != "/models-dir" || in.HostVillaPath != "/bin/villa" || in.Backend.Name() != "vulkan" {
+			if in.ModelsDir != "/models-dir" || in.HostVillaPath != "/bin/villa" || in.Backend.Name() != "rocm" {
 				t.Errorf("ModelsDir/HostVillaPath/Backend = %q/%q/%q, want the Deps values and the config's backend",
 					in.ModelsDir, in.HostVillaPath, in.Backend.Name())
 			}
@@ -151,7 +151,7 @@ func TestRenderDerivesTheServedModelFromTheConfig(t *testing.T) {
 // re-render never drops them from the chat UI's endpoint list.
 func TestRenderResolvesTheResidentSet(t *testing.T) {
 	h := &host{}
-	cfg := config.VillaConfig{Model: "chat", Backend: "vulkan", Resident: []config.ResidentModel{{Model: "slot", Ctx: 4096, Port: 8081}}}
+	cfg := config.VillaConfig{Model: "chat", Backend: "rocm", Resident: []config.ResidentModel{{Model: "slot", Ctx: 4096, Port: 8081}}}
 	if _, err := Render(h.deps(), cfg); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestRenderResolvesTheResidentSet(t *testing.T) {
 // off the field stays nil and the render is what it always was.
 func TestRenderResolvesTheImageModel(t *testing.T) {
 	h := &host{}
-	cfg := config.VillaConfig{Model: "chat", Backend: "vulkan", ImageEnabled: true, ImageModel: "z-image-turbo-q4"}
+	cfg := config.VillaConfig{Model: "chat", Backend: "rocm", ImageEnabled: true, ImageModel: "z-image-turbo-q4"}
 	if _, err := Render(h.deps(), cfg); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestRenderResolvesTheImageModel(t *testing.T) {
 	}
 
 	off := &host{}
-	if _, err := Render(off.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan", ImageModel: "z-image-turbo"}); err != nil {
+	if _, err := Render(off.deps(), config.VillaConfig{Model: "chat", Backend: "rocm", ImageModel: "z-image-turbo"}); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	if off.input.Image != nil {
@@ -206,7 +206,7 @@ func TestRenderMarksSlidingWindowModels(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &host{}
-			cfg := config.VillaConfig{Model: tc.model, Backend: "vulkan",
+			cfg := config.VillaConfig{Model: tc.model, Backend: "rocm",
 				Resident: []config.ResidentModel{{Model: tc.slot, Ctx: 4096, Port: 8081}}}
 			if _, err := Render(h.deps(), cfg); err != nil {
 				t.Fatalf("Render: %v", err)
@@ -230,10 +230,10 @@ func TestRenderRefusesWhatItCannotResolve(t *testing.T) {
 		want string
 	}{
 		"unknown backend":  {config.VillaConfig{Model: "chat", Backend: "cuda"}, "resolve backend"},
-		"unknown model":    {config.VillaConfig{Model: "ghost", Backend: "vulkan"}, "resolve model file"},
-		"unknown coder":    {config.VillaConfig{Model: "chat", Backend: "vulkan", CodingMode: true, CoderModel: "ghost"}, "resolve model file"},
-		"unknown resident": {config.VillaConfig{Model: "chat", Backend: "vulkan", Resident: []config.ResidentModel{{Model: "ghost"}}}, "resident model"},
-		"unknown image":    {config.VillaConfig{Model: "chat", Backend: "vulkan", ImageEnabled: true, ImageModel: "ghost"}, "image model"},
+		"unknown model":    {config.VillaConfig{Model: "ghost", Backend: "rocm"}, "resolve model file"},
+		"unknown coder":    {config.VillaConfig{Model: "chat", Backend: "rocm", CodingMode: true, CoderModel: "ghost"}, "resolve model file"},
+		"unknown resident": {config.VillaConfig{Model: "chat", Backend: "rocm", Resident: []config.ResidentModel{{Model: "ghost"}}}, "resident model"},
+		"unknown image":    {config.VillaConfig{Model: "chat", Backend: "rocm", ImageEnabled: true, ImageModel: "ghost"}, "image model"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -255,7 +255,7 @@ func TestRenderRefusesWhatItCannotResolve(t *testing.T) {
 // must exist before any unit is written.
 func TestApplyHealsTheSecretBeforeRendering(t *testing.T) {
 	h := &host{changed: true}
-	cfg := config.VillaConfig{Model: "chat", Backend: "vulkan"}
+	cfg := config.VillaConfig{Model: "chat", Backend: "rocm"}
 	changed, err := Apply(h.deps(), cfg)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
@@ -284,7 +284,7 @@ func TestApplyHealsTheSecretBeforeRendering(t *testing.T) {
 // and an unchanged stack is a true no-op for units and systemd.
 func TestApplyReusesTheSecretAndWritesNothingUnchanged(t *testing.T) {
 	h := &host{}
-	cfg := config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"}
+	cfg := config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"}
 	changed, err := Apply(h.deps(), cfg)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
@@ -301,7 +301,7 @@ func TestApplyReusesTheSecretAndWritesNothingUnchanged(t *testing.T) {
 // an env file villa could not write.
 func TestApplyRefusesBeforeRenderingWhenTheHealFails(t *testing.T) {
 	h := &host{changed: true, envErr: errors.New("disk full")}
-	_, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"})
+	_, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"})
 	if err == nil || !strings.Contains(err.Error(), "inference secret") {
 		t.Fatalf("Apply error = %v, want an inference-secret refusal", err)
 	}
@@ -324,7 +324,7 @@ func TestApplyHealsCrushJSONAfterTheSecret(t *testing.T) {
 			healed = append(healed, c)
 			return nil
 		}
-		if _, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "vulkan"}); err != nil {
+		if _, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "rocm"}); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
 		want := []string{"save", "env", "agent", "render", "reconcile", "write", "reload"}
@@ -340,7 +340,7 @@ func TestApplyHealsCrushJSONAfterTheSecret(t *testing.T) {
 		h := &host{changed: true}
 		d := h.deps()
 		d.HealAgentConfig = nil
-		if _, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"}); err != nil {
+		if _, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"}); err != nil {
 			t.Fatalf("Apply with no agent heal: %v", err)
 		}
 		if want := []string{"env", "render", "reconcile", "write", "reload"}; !reflect.DeepEqual(h.calls, want) {
@@ -355,7 +355,7 @@ func TestApplyHealsCrushJSONAfterTheSecret(t *testing.T) {
 			h.calls = append(h.calls, "agent")
 			return errors.New("read-only file system")
 		}
-		_, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"})
+		_, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"})
 		if err == nil || !strings.Contains(err.Error(), "heal crush.json") || !strings.Contains(err.Error(), "read-only file system") {
 			t.Fatalf("Apply error = %v, want the wrapped crush.json heal failure", err)
 		}
@@ -369,7 +369,7 @@ func TestApplyHealsCrushJSONAfterTheSecret(t *testing.T) {
 // what is already on disk.
 func TestApplyReportsWrittenUnitsWhenTheReloadFails(t *testing.T) {
 	h := &host{changed: true, reloadErr: errors.New("no manager")}
-	changed, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"})
+	changed, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"})
 	if err == nil || !strings.Contains(err.Error(), "daemon-reload") {
 		t.Fatalf("Apply error = %v, want a daemon-reload failure", err)
 	}
@@ -390,7 +390,7 @@ var orphans = []orchestrate.Unit{
 // were running are reported as stopped, so a rollback restarts exactly those.
 func TestApplyStopsRemovesAndReloadsTheUnitsItNoLongerRenders(t *testing.T) {
 	h := &host{removed: orphans, active: map[string]bool{"villa-searxng.service": true}}
-	applied, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"})
+	applied, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"})
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestApplyStopsRemovesAndReloadsTheUnitsItNoLongerRenders(t *testing.T) {
 // stop first, write, remove, then reload once.
 func TestApplyStopsBeforeItWritesAndReloadsOnce(t *testing.T) {
 	h := &host{changed: true, removed: orphans, active: map[string]bool{"villa-searxng.service": true, "villa-websafe.service": true}}
-	if _, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"}); err != nil {
+	if _, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	want := []string{"env", "render", "reconcile", "stop:villa-searxng.service", "stop:villa-websafe.service", "write", "remove", "reload"}
@@ -426,7 +426,7 @@ func TestApplyStopsBeforeItWritesAndReloadsOnce(t *testing.T) {
 // readable inactive orphan is still removed.
 func TestApplyRefusesToRemoveAUnitWhoseStateCannotBeRead(t *testing.T) {
 	h := &host{changed: true, removed: orphans, unreadable: map[string]bool{"villa-searxng.service": true}}
-	applied, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"})
+	applied, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"})
 	if err == nil {
 		t.Fatal("Apply removed a unit whose running state it could not read")
 	}
@@ -454,7 +454,7 @@ func TestApplyReportsWhatItStoppedWhenItFails(t *testing.T) {
 		"stop fails":    {removed: orphans, active: map[string]bool{"villa-searxng.service": true}, stopErr: errors.New("timeout")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			applied, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"})
+			applied, err := Apply(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"})
 			if err == nil {
 				t.Fatal("Apply swallowed the failure")
 			}
@@ -471,7 +471,7 @@ func TestApplyReportsTheChangedUnitsWhenTheWriteFails(t *testing.T) {
 	h := &host{changed: true}
 	d := h.deps()
 	d.WriteUnits = func(orchestrate.Plan, string) error { return errors.New("no space left") }
-	applied, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "vulkan", InferenceSecret: "kept"})
+	applied, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "kept"})
 	if err == nil || !strings.Contains(err.Error(), "write units") {
 		t.Fatalf("Apply error = %v, want a write failure", err)
 	}
@@ -484,7 +484,7 @@ func TestApplyReportsTheChangedUnitsWhenTheWriteFails(t *testing.T) {
 // reconcile only — no secret, no env file, no unit, no reload.
 func TestPlanWritesNothing(t *testing.T) {
 	h := &host{changed: true}
-	plan, err := Plan(h.deps(), config.VillaConfig{Model: "chat", Backend: "vulkan"})
+	plan, err := Plan(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm"})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}

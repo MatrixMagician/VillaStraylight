@@ -48,7 +48,7 @@ func (f *swapFake) deps() Deps {
 			Lock: func() (*stacklock.Lock, error) { f.calls = append(f.calls, "lock"); return nil, nil },
 			LoadConfig: func() (config.VillaConfig, error) {
 				f.calls = append(f.calls, "load")
-				return config.VillaConfig{Model: "current", Quant: "Q4_K_M", Backend: "vulkan", Vision: f.vision, Ctx: f.ctx}, nil
+				return config.VillaConfig{Model: "current", Quant: "Q4_K_M", Backend: "rocm", Vision: f.vision, Ctx: f.ctx}, nil
 			},
 			SaveConfig: func(c config.VillaConfig) error {
 				f.calls = append(f.calls, "save")
@@ -114,7 +114,7 @@ func TestSwapOrderIsTheSecurityContract(t *testing.T) {
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Errorf("calls %v, want %v", f.calls, want)
 	}
-	if s := f.saved[0]; s.Model != "target" || s.Quant != "Q8_0" || s.Backend != "vulkan" {
+	if s := f.saved[0]; s.Model != "target" || s.Quant != "Q8_0" || s.Backend != "rocm" {
 		t.Errorf("saved %+v, want the model and its quant, backend untouched", s)
 	}
 }

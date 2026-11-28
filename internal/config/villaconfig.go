@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/BurntSushi/toml"
 
@@ -129,9 +130,14 @@ type VillaConfig struct {
 	Quant string `toml:"quant"`
 	// Ctx is the chosen context length in tokens.
 	Ctx int `toml:"ctx"`
-	// Backend is the inference backend (rocm by default for gfx1151,;
-	// vulkan is the explicit opt-in fallback).
+	// Backend is the inference backend: "rocm" (the default) or "rocm-10.0", the
+	// same ROCm 10.0 image by its explicit name (ADR-0048).
 	Backend string `toml:"backend"`
+	// RemovedBackend is the removed backend name config.toml still holds, read as
+	// "rocm" in Backend (ADR-0048), or "" when there is none. It is never written
+	// as its own key: a save writes it back as the backend until the transaction
+	// frame clears it on the cutover that applies rocm.
+	RemovedBackend string `toml:"-"`
 	// CatalogPath optionally points at an external catalog override.
 	CatalogPath string `toml:"catalog_path"`
 	// DashboardPort is the host port the control dashboard listens on.
@@ -402,6 +408,12 @@ func ValidSpeculation(s string) bool {
 	return s == "" || s == SpeculationOff || s == SpeculationNgram || s == SpeculationDraft
 }
 
+// removedBackends are the backend names ADR-0048 removed. A config naming one loads
+// as the default backend with RemovedBackend set, rather than failing closed: villa
+// or a documented verb wrote the name. Any other unknown name is left for
+// inference.BackendFor to refuse.
+var removedBackends = []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"}
+
 // validateVilla rejects a parsed config carrying a value villa cannot render, so
 // an unknown mode is a refusal at the boundary rather than a silent downgrade to
 // off. It runs on every parse path, before normalizeVilla.
@@ -471,6 +483,9 @@ func defaultConfig() VillaConfig {
 // explicit choice, so it is left exactly as parsed.
 func normalizeVilla(cfg VillaConfig) VillaConfig {
 	d := defaultConfig()
+	if slices.Contains(removedBackends, cfg.Backend) {
+		cfg.RemovedBackend, cfg.Backend = cfg.Backend, d.Backend
+	}
 	if cfg.DashboardPort == 0 {
 		cfg.DashboardPort = d.DashboardPort
 	}
@@ -571,13 +586,18 @@ func LoadVilla() (VillaConfig, error) {
 // marshalVilla serializes c to TOML for persistence. It is the SINGLE marshal
 // path shared by SaveVilla and SaveVillaTo so the byte-identical guarantee
 // holds uniformly on every save-bearing command (recommend --save, model swap,
-// backend set, restore). When the memory stack is disabled (MemoryEnabled ==
+// speculation set, restore). When the memory stack is disabled (MemoryEnabled ==
 // false) the memory_* fields are zeroed on this by-value copy so the ,omitempty
 // tags drop all seven keys from the output — an existing v1.2 install therefore
 // gains NO memory keys until the user opts in. The in-memory defaults
 // are re-applied by normalizeVilla on the next load, so dropping them on disk is
 // lossless. No string interpolation (BurntSushi/toml).
 func marshalVilla(c VillaConfig) ([]byte, error) {
+	// An unapplied migration keeps the on-disk name (ADR-0048), so a rollback
+	// re-save restores the operator's bytes.
+	if c.RemovedBackend != "" {
+		c.Backend = c.RemovedBackend
+	}
 	if !c.MemoryEnabled {
 		c.EmbeddingModel = ""
 		c.EmbeddingDim = 0

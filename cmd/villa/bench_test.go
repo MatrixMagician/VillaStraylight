@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -29,7 +28,7 @@ import (
 // the few tests that drive a real temp XDG dir.
 //
 // It does the same for acquireStackLock (ADR-0010): left at its default, a
-// runBackendSet/runSpeculationSet/runToolsMode/runCodingMode/runModelSwap test
+// runSpeculationSet/runToolsMode/runCodingMode/runModelSwap test
 // would take a REAL flock on the developer's $XDG_CONFIG_HOME/villa/.stacklock —
 // touching the live stack for a test that never asked to. Defaulted to a no-op
 // here (nil lock; Release is nil-safe), a test that wants the real Acquire/
@@ -52,56 +51,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// TestBenchABSwitchWaitsForTheStackLock guards #250: `villa bench --ab` flips the
-// backend through the same swap transaction as `villa backend set`, so while another
-// stack mutation holds the lock (ADR-0010) its switch must wait rather than capture,
-// mutate and roll back underneath it.
-//
-// The lock is the real blocking flock on a temp dir, and config.toml there does not
-// parse, so a switch that does proceed stops at its first read: nothing reaches the
-// host on either the fixed or the unfixed path.
-func TestBenchABSwitchWaitsForTheStackLock(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "villa"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "villa", "config.toml"), []byte("model = [unterminated\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	lockPath := filepath.Join(dir, "villa", stacklock.FileName)
-	prev := acquireStackLock
-	acquireStackLock = func() (*stacklock.Lock, error) { return stacklock.Acquire(lockPath) }
-	t.Cleanup(func() { acquireStackLock = prev })
-
-	held, err := stacklock.Acquire(lockPath)
-	if err != nil {
-		t.Fatalf("hold the stack lock: %v", err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- runBackendSwap("vulkan") }()
-
-	select {
-	case err := <-done:
-		_ = held.Release()
-		t.Fatalf("bench --ab's switch ran while another stack mutation held the lock (returned %v)", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if err := held.Release(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("bench --ab's switch never proceeded after the lock was released")
-	}
-}
-
 // bench_test.go drives the thin `villa bench` cobra caller through a stubbed bench.Deps:
 // the Result→exit mapping (no-endpoint→exitBlocked, void-exhaustion→exitWarn, clean→
-// exitPass), the --ab original-restore wiring (the cmd passes the correct orig target and
-// --ab actually engages Switch/Restore; the core-level always-restore invariant is proven
-// in 09-02), and a frozen --json golden carrying pp/tg as TWO SEPARATE keys per side.
+// exitPass) and a frozen --json golden carrying pp/tg as TWO SEPARATE keys.
 // The reachability pre-check is the package-level benchEndpointReachable indirection,
 // overridden here so no live host is touched. The *update flag is declared in
 // detect_test.go (package-shared) — this file reuses it, does NOT re-declare it.
@@ -117,63 +69,32 @@ func benchTestCmd() (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	return cmd, &out, &errOut
 }
 
-// benchRecorder records the --ab Switch/Restore targets in call order so
-// TestBenchABRestoresOriginal asserts the final flip restores the original backend.
-type benchRecorder struct {
-	callOrder []string // each "switch:<target>" / "restore:<target>"
-}
-
-// cannedTimings is the deterministic per-side timings the stubbed Measure returns so
-// the --json golden is reproducible. ppA/tgA drive side A; ppB/tgB drive side B once a
-// Switch has fired.
+// cannedTimings is the deterministic timings the stubbed Measure returns so the
+// --json golden is reproducible.
 type cannedTimings struct {
 	pp, tg float64
 }
 
-// newBenchStub builds a stubbed *bench.Deps driving runBench without a live host. When
-// ab is false only Measure is set (single-backend path). When ab is true Switch/Restore/
-// LoadConfig are wired too; Measure returns sideB timings after a Switch fired so the
-// two --ab sides differ deterministically. resident gates whether a run counts; void
-// makes the FIRST `voidCount` measured runs non-resident to exercise void-exhaustion.
-func newBenchStub(rec *benchRecorder, ab bool, origBackend string, a, b cannedTimings, resident bool, voidCount int) *bench.Deps {
-	switched := false
+// newBenchStub builds a stubbed *bench.Deps driving runBench without a live host.
+// resident gates whether a run counts; the FIRST voidCount measured runs are
+// non-resident to exercise void-exhaustion.
+func newBenchStub(a cannedTimings, resident bool, voidCount int) *bench.Deps {
 	measured := 0
-	d := &bench.Deps{
+	return &bench.Deps{
 		Measure: func(_ context.Context) (bench.RunTimings, bool, string, error) {
 			measured++
-			t := a
-			if switched {
-				t = b
-			}
 			isResident := resident
 			if measured <= voidCount {
 				isResident = false
 			}
 			return bench.RunTimings{
-				PromptPerSec:    t.pp,
-				PredictedPerSec: t.tg,
+				PromptPerSec:    a.pp,
+				PredictedPerSec: a.tg,
 				PromptN:         16,
 				PredictedN:      128,
 			}, isResident, "", nil
 		},
 	}
-	if !ab {
-		return d
-	}
-	d.LoadConfig = func() (config.VillaConfig, error) {
-		return config.VillaConfig{Model: "qwen3", Backend: origBackend}, nil
-	}
-	d.Switch = func(_ context.Context, target string) error {
-		rec.callOrder = append(rec.callOrder, "switch:"+target)
-		switched = true
-		return nil
-	}
-	d.Restore = func(_ context.Context, original string) error {
-		rec.callOrder = append(rec.callOrder, "restore:"+original)
-		switched = false
-		return nil
-	}
-	return d
 }
 
 // withReachable overrides the package-level reachability pre-check for one test and
@@ -250,168 +171,14 @@ func TestBenchFlagValidation(t *testing.T) {
 	}
 }
 
-// TestBenchABTargetPlumbed proves the --ab-target flag is plumbed into bench.Spec.ABTarget:
-// `villa bench --ab --ab-target rocm-6.4.4` reaches runBench with spec.ABTarget ==
-// "rocm-6.4.4"; omitting --ab-target leaves spec.ABTarget == "" (the other() default).
-// It captures the spec via the benchRun seam so no os.Exit fires.
-func TestBenchABTargetPlumbed(t *testing.T) {
-	withReachable(t, true)
-	// Pin the configured backend so the same-backend --ab-target guard is deterministic:
-	// vulkan is distinct from the rocm-6.4.4 target below, so the guard never fires here.
-	withConfiguredBackend(t, "vulkan")
-	cases := []struct {
-		name   string
-		args   []string
-		wantAB string
-	}{
-		{"explicit-target", []string{"--ab", "--ab-target", "rocm-6.4.4"}, "rocm-6.4.4"},
-		{"unset-target", []string{"--ab"}, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var gotSpec bench.Spec
-			prev := benchRun
-			benchRun = func(_ *cobra.Command, spec bench.Spec, _ bool, _ bool, _ *bench.Deps) int {
-				gotSpec = spec
-				return exitPass
-			}
-			t.Cleanup(func() { benchRun = prev })
-
-			cmd := newBench()
-			cmd.SetOut(new(bytes.Buffer))
-			cmd.SetErr(new(bytes.Buffer))
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
-			cmd.SetArgs(tc.args)
-			if err := cmd.Execute(); err != nil {
-				t.Fatalf("execute %v: unexpected error %v", tc.args, err)
-			}
-			if gotSpec.ABTarget != tc.wantAB {
-				t.Errorf("spec.ABTarget = %q, want %q", gotSpec.ABTarget, tc.wantAB)
-			}
-		})
-	}
-}
-
-// TestBenchABTargetFailClosed proves an unknown --ab-target is rejected fail-closed
-// (BackendFor validation) with an actionable error BEFORE any switch is attempted — the
-// benchRun seam is NEVER reached on a bogus target (a typo is an error,
-// never a silent flip).
-func TestBenchABTargetFailClosed(t *testing.T) {
-	withReachable(t, true)
-	reached := false
-	prev := benchRun
-	benchRun = func(_ *cobra.Command, _ bench.Spec, _ bool, _ bool, _ *bench.Deps) int {
-		reached = true
-		return exitPass
-	}
-	t.Cleanup(func() { benchRun = prev })
-
-	cmd := newBench()
-	cmd.SetOut(new(bytes.Buffer))
-	cmd.SetErr(new(bytes.Buffer))
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
-	cmd.SetArgs([]string{"--ab", "--ab-target", "bogus"})
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatal("unknown --ab-target must return a fail-closed error, got nil")
-	}
-	if !strings.Contains(err.Error(), "bogus") {
-		t.Errorf("fail-closed error must name the bad target, got %q", err)
-	}
-	if reached {
-		t.Error("benchRun must NOT be reached when --ab-target is invalid (no switch on a bad target)")
-	}
-}
-
-// TestBenchABTargetRequiresAB proves --ab-target without --ab is a usage error (the
-// explicit target is only meaningful for the --ab path): the benchRun seam is never
-// reached and a clear error is returned.
-func TestBenchABTargetRequiresAB(t *testing.T) {
-	withReachable(t, true)
-	reached := false
-	prev := benchRun
-	benchRun = func(_ *cobra.Command, _ bench.Spec, _ bool, _ bool, _ *bench.Deps) int {
-		reached = true
-		return exitPass
-	}
-	t.Cleanup(func() { benchRun = prev })
-
-	cmd := newBench()
-	cmd.SetOut(new(bytes.Buffer))
-	cmd.SetErr(new(bytes.Buffer))
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
-	cmd.SetArgs([]string{"--ab-target", "rocm-6.4.4"})
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatal("--ab-target without --ab must return a usage error, got nil")
-	}
-	if !strings.Contains(err.Error(), "--ab") {
-		t.Errorf("usage error must mention --ab, got %q", err)
-	}
-	if reached {
-		t.Error("benchRun must NOT be reached when --ab-target lacks --ab")
-	}
-}
-
-// TestBenchABTargetSameAsCurrentRejected proves `--ab --ab-target <current>` is refused
-// BEFORE any switch. backendswap NoOps a same-backend flip, so without this guard side B
-// would measure the SAME backend as side A and the A/B would report From==To with a
-// meaningless ~noise delta (the v1.2 review finding). The guard compares by resolved
-// image, so a name alias ("" vs "rocm") is caught, not just an exact string match.
-func TestBenchABTargetSameAsCurrentRejected(t *testing.T) {
-	withReachable(t, true)
-	cases := []struct {
-		name       string
-		configured string
-		target     string
-	}{
-		{"identical-vulkan", "vulkan", "vulkan"},
-		{"empty-config-aliases-rocm", "", "rocm"},
-		{"identical-rocm", "rocm", "rocm"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			withConfiguredBackend(t, tc.configured)
-			reached := false
-			prev := benchRun
-			benchRun = func(_ *cobra.Command, _ bench.Spec, _ bool, _ bool, _ *bench.Deps) int {
-				reached = true
-				return exitPass
-			}
-			t.Cleanup(func() { benchRun = prev })
-
-			cmd := newBench()
-			cmd.SetOut(new(bytes.Buffer))
-			cmd.SetErr(new(bytes.Buffer))
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
-			cmd.SetArgs([]string{"--ab", "--ab-target", tc.target})
-			err := cmd.Execute()
-			if err == nil {
-				t.Fatalf("--ab-target %q == current backend %q must be rejected, got nil", tc.target, tc.configured)
-			}
-			if !strings.Contains(err.Error(), "current backend") {
-				t.Errorf("error must explain the same-backend refusal, got %q", err)
-			}
-			if reached {
-				t.Error("benchRun must NOT be reached on a same-backend --ab-target (no no-op self-comparison)")
-			}
-		})
-	}
-}
-
 // TestBenchNoEndpoint: with no reachable inference endpoint, bench refuses with
 // remediation and exits exitBlocked, firing zero Measure runs.
 func TestBenchNoEndpoint(t *testing.T) {
 	withReachable(t, false)
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{100, 40}, cannedTimings{}, true, 0)
+	d := newBenchStub(cannedTimings{100, 40}, true, 0)
 	cmd, _, errOut := benchTestCmd()
 
-	code := runBench(cmd, benchSpec(5, 1), false, false, d)
+	code := runBench(cmd, benchSpec(5, 1), false, d)
 	if code != exitBlocked {
 		t.Fatalf("no-endpoint exit = %d, want %d (exitBlocked)", code, exitBlocked)
 	}
@@ -424,12 +191,11 @@ func TestBenchNoEndpoint(t *testing.T) {
 // exhaustion WARN → exitWarn, not a confident band.
 func TestBenchVoidExhaustion(t *testing.T) {
 	withReachable(t, true)
-	rec := &benchRecorder{}
 	// Every measured run non-resident → no kept runs → void-exhaustion.
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{100, 40}, cannedTimings{}, false, 0)
+	d := newBenchStub(cannedTimings{100, 40}, false, 0)
 	cmd, _, errOut := benchTestCmd()
 
-	code := runBench(cmd, benchSpec(5, 1), false, false, d)
+	code := runBench(cmd, benchSpec(5, 1), false, d)
 	if code != exitWarn {
 		t.Fatalf("void-exhaustion exit = %d, want %d (exitWarn)", code, exitWarn)
 	}
@@ -442,11 +208,10 @@ func TestBenchVoidExhaustion(t *testing.T) {
 // exitPass.
 func TestBenchCleanPass(t *testing.T) {
 	withReachable(t, true)
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{120.5, 42.25}, cannedTimings{}, true, 0)
+	d := newBenchStub(cannedTimings{120.5, 42.25}, true, 0)
 	cmd, out, _ := benchTestCmd()
 
-	code := runBench(cmd, benchSpec(3, 1), false, false, d)
+	code := runBench(cmd, benchSpec(3, 1), false, d)
 	if code != exitPass {
 		t.Fatalf("clean single-backend exit = %d, want %d (exitPass)", code, exitPass)
 	}
@@ -467,10 +232,9 @@ func TestBenchSingleNamesBackend(t *testing.T) {
 	withConfiguredBackend(t, "vulkan")
 
 	// (1) human single mode — header names the backend, never the empty form.
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{120.5, 42.25}, cannedTimings{}, true, 0)
+	d := newBenchStub(cannedTimings{120.5, 42.25}, true, 0)
 	cmd, out, _ := benchTestCmd()
-	if code := runBench(cmd, benchSpec(3, 1), false, false, d); code != exitPass {
+	if code := runBench(cmd, benchSpec(3, 1), false, d); code != exitPass {
 		t.Fatalf("single human exit = %d, want %d (exitPass)", code, exitPass)
 	}
 	if !bytes.Contains(out.Bytes(), []byte("backend (vulkan):")) {
@@ -481,10 +245,9 @@ func TestBenchSingleNamesBackend(t *testing.T) {
 	}
 
 	// (2) --json single mode — single.backend equals the configured backend.
-	rec2 := &benchRecorder{}
-	d2 := newBenchStub(rec2, false, "vulkan", cannedTimings{120.5, 42.25}, cannedTimings{}, true, 0)
+	d2 := newBenchStub(cannedTimings{120.5, 42.25}, true, 0)
 	cmd2, out2, _ := benchTestCmd()
-	if code := runBench(cmd2, benchSpec(3, 1), false, true, d2); code != exitPass {
+	if code := runBench(cmd2, benchSpec(3, 1), true, d2); code != exitPass {
 		t.Fatalf("single --json exit = %d, want %d (exitPass)", code, exitPass)
 	}
 	var decoded struct {
@@ -500,95 +263,18 @@ func TestBenchSingleNamesBackend(t *testing.T) {
 	}
 }
 
-// TestBenchABRestoresOriginal: an --ab invocation through the stubbed Deps ends with a
-// Restore targeting the ORIGINAL backend, AND --ab actually engages Switch then Restore
-// (the cmd wiring passes the correct orig target; the core-level always-restore is
-// proven in 09-02).
-func TestBenchABRestoresOriginal(t *testing.T) {
-	withReachable(t, true)
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, true, "vulkan", cannedTimings{120, 40}, cannedTimings{150, 55}, true, 0)
-	cmd, _, _ := benchTestCmd()
-
-	code := runBench(cmd, benchSpec(3, 1), true, false, d)
-	if code != exitPass {
-		t.Fatalf("clean --ab exit = %d, want %d (exitPass)", code, exitPass)
-	}
-	if len(rec.callOrder) == 0 {
-		t.Fatalf("--ab must engage Switch/Restore, got zero recorded ops")
-	}
-	// A Switch must have fired (the flip path), and the LAST op must restore the original.
-	sawSwitch := false
-	for _, op := range rec.callOrder {
-		if op == "switch:rocm" {
-			sawSwitch = true
-		}
-	}
-	if !sawSwitch {
-		t.Errorf("--ab must Switch to the other backend, got callOrder=%v", rec.callOrder)
-	}
-	last := rec.callOrder[len(rec.callOrder)-1]
-	if last != "restore:vulkan" {
-		t.Errorf("--ab must END by restoring the ORIGINAL backend, got last op %q (callOrder=%v)", last, rec.callOrder)
-	}
-}
-
-// TestBenchABFailedRestoreWarns proves a failed restore-to-original in the live --ab
-// Restore closure is made LOUD (RESEARCH Pitfall 4): it prints a WARNING with
-// recovery guidance to stderr and propagates the error, rather than silently leaving the
-// user on the non-default backend. It drives the real liveBenchDeps Restore closure with
-// a stubbed benchBackendSwap that fails, capturing os.Stderr.
-func TestBenchABFailedRestoreWarns(t *testing.T) {
-	prev := benchBackendSwap
-	benchBackendSwap = func(target string) error {
-		return fmt.Errorf("bring-up of %s failed", target)
-	}
-	t.Cleanup(func() { benchBackendSwap = prev })
-
-	// Capture os.Stderr (the WARNING is written there, not the cobra Err buffer).
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	prevStderr := os.Stderr
-	os.Stderr = w
-	t.Cleanup(func() { os.Stderr = prevStderr })
-
-	d := liveBenchDeps(true, benchSpec(3, 1))
-	restoreErr := d.Restore(t.Context(), "vulkan")
-
-	_ = w.Close()
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-	os.Stderr = prevStderr
-
-	if restoreErr == nil {
-		t.Error("failed restore must propagate an error, got nil")
-	}
-	got := buf.String()
-	if !bytes.Contains(buf.Bytes(), []byte("failed to restore original backend")) {
-		t.Errorf("failed restore must print a LOUD WARNING, got %q", got)
-	}
-	if !bytes.Contains(buf.Bytes(), []byte("villa backend set vulkan")) {
-		t.Errorf("failed restore must print recovery guidance for the original backend, got %q", got)
-	}
-}
-
 // TestBenchJSON freezes the --json contract byte-for-byte: pp and tg tok/s are TWO
-// SEPARATE keys per side (prompt_per_sec / predicted_per_sec with their stddevs) plus
-// the per-metric delta — never a blended key (the Phase-10 read contract). Run with
-// -update to regenerate.
+// SEPARATE keys (prompt_per_sec / predicted_per_sec with their stddevs) — never a
+// blended key (the Phase-10 read contract). Run with -update to regenerate.
 func TestBenchJSON(t *testing.T) {
 	withReachable(t, true)
-	rec := &benchRecorder{}
-	// Deterministic --ab: side A vulkan, side B rocm, distinct pp/tg so the golden
-	// exercises every separate key + the deltas. reps=2/warmup=1, both sides resident.
-	d := newBenchStub(rec, true, "vulkan", cannedTimings{120, 40}, cannedTimings{150, 55}, true, 0)
+	withConfiguredBackend(t, "rocm")
+	d := newBenchStub(cannedTimings{120, 40}, true, 0)
 	cmd, out, _ := benchTestCmd()
 
-	code := runBench(cmd, benchSpec(2, 1), true, true, d)
+	code := runBench(cmd, benchSpec(2, 1), true, d)
 	if code != exitPass {
-		t.Fatalf("--json --ab exit = %d, want %d (out: %s)", code, exitPass, out.String())
+		t.Fatalf("--json exit = %d, want %d (out: %s)", code, exitPass, out.String())
 	}
 
 	golden := filepath.Join("testdata", "bench.json.golden")
@@ -684,7 +370,7 @@ func TestBenchTableAcceptanceColumn(t *testing.T) {
 	withConfiguredBackend(t, "vulkan")
 
 	cmd, out, _ := benchTestCmd()
-	code := runBench(cmd, benchSpec(2, 0), false, false, draftBenchDeps(120, 40, 200, 164))
+	code := runBench(cmd, benchSpec(2, 0), false, draftBenchDeps(120, 40, 200, 164))
 	if code != exitPass {
 		t.Fatalf("drafted run exit = %d, want %d", code, exitPass)
 	}
@@ -693,7 +379,7 @@ func TestBenchTableAcceptanceColumn(t *testing.T) {
 	}
 
 	cmd2, out2, _ := benchTestCmd()
-	code2 := runBench(cmd2, benchSpec(2, 0), false, false, draftBenchDeps(120, 40, 0, 0))
+	code2 := runBench(cmd2, benchSpec(2, 0), false, draftBenchDeps(120, 40, 0, 0))
 	if code2 != exitPass {
 		t.Fatalf("off-path run exit = %d, want %d", code2, exitPass)
 	}
@@ -710,7 +396,7 @@ func TestBenchSpeculationJSONGolden(t *testing.T) {
 	withConfiguredBackend(t, "vulkan")
 	cmd, out, _ := benchTestCmd()
 
-	code := runBench(cmd, benchSpec(2, 0), false, true, draftBenchDeps(120, 40, 200, 164))
+	code := runBench(cmd, benchSpec(2, 0), true, draftBenchDeps(120, 40, 200, 164))
 	if code != exitPass {
 		t.Fatalf("drafted --json exit = %d, want %d (out: %s)", code, exitPass, out.String())
 	}
@@ -797,44 +483,6 @@ func TestSavedSideFromStatsAcceptance(t *testing.T) {
 	}
 	if drafted.Drafted != 2 {
 		t.Errorf("Drafted = %d, want 2", drafted.Drafted)
-	}
-}
-
-// TestBenchPersistABSpeculationIdentical proves an --ab persisted report's
-// fingerprint carries ONE speculation value shared by both sides — the backend swap
-// never touches speculation, so both sides of an A/B necessarily ran under the SAME
-// persisted mode (#119b step 5). The report has exactly one Fingerprint, so this is
-// really a construction guarantee; the test pins it against regression (e.g. a future
-// per-side fingerprint split that forgets to keep them equal).
-func TestBenchPersistABSpeculationIdentical(t *testing.T) {
-	withReachable(t, true)
-	got := withBenchstoreWrite(t, nil)
-
-	cfgHome := t.TempDir()
-	villaDir := filepath.Join(cfgHome, "villa")
-	if err := os.MkdirAll(villaDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	toml := "model = \"qwen3\"\nbackend = \"vulkan\"\nspeculation = \"ngram\"\n"
-	if err := os.WriteFile(filepath.Join(villaDir, "config.toml"), []byte(toml), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_CONFIG_HOME", cfgHome)
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, true, "vulkan", cannedTimings{100, 40}, cannedTimings{150, 60}, true, 0)
-	cmd, _, _ := benchTestCmd()
-
-	if code := runBench(cmd, benchSpec(3, 1), true, false, d); code != exitPass {
-		t.Fatalf("clean ab exit = %d, want %d (exitPass)", code, exitPass)
-	}
-	if len(*got) != 1 {
-		t.Fatalf("--ab must persist ONE record, persisted %d", len(*got))
-	}
-	if (*got)[0].Fingerprint.Speculation != "ngram" {
-		t.Errorf("persisted AB fingerprint speculation = %q, want %q (the one mode both sides ran)",
-			(*got)[0].Fingerprint.Speculation, "ngram")
 	}
 }
 
@@ -1023,7 +671,7 @@ func TestBenchFingerprintHonorsKnownGuard(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
-	cfg := config.VillaConfig{Model: "qwen3", Quant: "UD-Q4_K_M", Ctx: 8192, Backend: "vulkan"}
+	cfg := config.VillaConfig{Model: "qwen3", Quant: "UD-Q4_K_M", Ctx: 8192, Backend: "rocm"}
 	fp := captureBenchFingerprint(cfg, "vulkan")
 
 	if fp.Model != "qwen3" || fp.Quant != "UD-Q4_K_M" || fp.Ctx != 8192 {
@@ -1088,11 +736,10 @@ func TestBenchWriteHookFiresSingle(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	got := withBenchstoreWrite(t, nil)
 
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{120.5, 42.25}, cannedTimings{}, true, 0)
+	d := newBenchStub(cannedTimings{120.5, 42.25}, true, 0)
 	cmd, _, _ := benchTestCmd()
 
-	if code := runBench(cmd, benchSpec(3, 1), false, false, d); code != exitPass {
+	if code := runBench(cmd, benchSpec(3, 1), false, d); code != exitPass {
 		t.Fatalf("clean single exit = %d, want %d (exitPass)", code, exitPass)
 	}
 	if len(*got) != 1 {
@@ -1122,43 +769,6 @@ func TestBenchWriteHookFiresSingle(t *testing.T) {
 	}
 }
 
-// TestBenchPersistABOneRecord proves an --ab runBench persists ONE record with mode=="ab"
-// and the AB block (From/To + per-metric deltas), NOT two records.
-func TestBenchPersistABOneRecord(t *testing.T) {
-	withReachable(t, true)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	got := withBenchstoreWrite(t, nil)
-
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, true, "vulkan", cannedTimings{100, 40}, cannedTimings{150, 60}, true, 0)
-	cmd, _, _ := benchTestCmd()
-
-	if code := runBench(cmd, benchSpec(3, 1), true, false, d); code != exitPass {
-		t.Fatalf("clean ab exit = %d, want %d (exitPass)", code, exitPass)
-	}
-	if len(*got) != 1 {
-		t.Fatalf("--ab must persist ONE record, persisted %d", len(*got))
-	}
-	r := (*got)[0]
-	if r.Mode != "ab" {
-		t.Errorf("Mode = %q, want ab", r.Mode)
-	}
-	if r.AB == nil {
-		t.Fatal("ab report must carry an AB block")
-	}
-	if r.Single != nil {
-		t.Error("ab report must not carry a Single side")
-	}
-	if r.AB.From == "" || r.AB.To == "" {
-		t.Errorf("AB block must name From/To, got %+v", r.AB)
-	}
-	// per-metric deltas (B − A) carried separately.
-	if r.AB.DeltaPromptPerSec == 0 && r.AB.DeltaPredictedPerSec == 0 {
-		t.Error("AB block must carry per-metric deltas")
-	}
-}
-
 // TestBenchWriteNonFatal proves a benchstore write error is LOUD-but-NON-FATAL: runBench
 // returns the SAME exit code it would without persistence (exitPass for a clean run) and
 // writes a WARN to stderr — the measurement exit code is unchanged (availability).
@@ -1169,11 +779,10 @@ func TestBenchWriteNonFatal(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	got := withBenchstoreWrite(t, fmt.Errorf("disk full"))
 
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{120.5, 42.25}, cannedTimings{}, true, 0)
+	d := newBenchStub(cannedTimings{120.5, 42.25}, true, 0)
 	cmd, _, errOut := benchTestCmd()
 
-	code := runBench(cmd, benchSpec(3, 1), false, false, d)
+	code := runBench(cmd, benchSpec(3, 1), false, d)
 	if code != exitPass {
 		t.Fatalf("write error must NOT change the exit code: got %d, want %d (exitPass)", code, exitPass)
 	}
@@ -1209,11 +818,10 @@ func TestBenchPersistSkipsOnConfigLoadError(t *testing.T) {
 
 	got := withBenchstoreWrite(t, nil)
 
-	rec := &benchRecorder{}
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{120.5, 42.25}, cannedTimings{}, true, 0)
+	d := newBenchStub(cannedTimings{120.5, 42.25}, true, 0)
 	cmd, _, errOut := benchTestCmd()
 
-	code := runBench(cmd, benchSpec(3, 1), false, false, d)
+	code := runBench(cmd, benchSpec(3, 1), false, d)
 	if code != exitPass {
 		t.Fatalf("a config-load error must NOT change the exit code: got %d, want %d (exitPass)", code, exitPass)
 	}
@@ -1424,23 +1032,15 @@ func TestBenchCompareNoReports(t *testing.T) {
 	}
 }
 
-// TestBenchCompareReadOnly proves runBenchCompare never touches the measurement path or
-// the backend swap: the stub Deps.AppendLine fatals if called, and benchBackendSwap is
-// spied to prove it is never invoked.
+// TestBenchCompareReadOnly proves runBenchCompare never writes the store: the stub
+// Deps.AppendLine fatals if called. The two reports carry backends ADR-0048 removed,
+// which a store written before the removal holds and --compare still reads.
 func TestBenchCompareReadOnly(t *testing.T) {
-	prevSwap := benchBackendSwap
-	swapCalled := false
-	benchBackendSwap = func(target string) error { swapCalled = true; return nil }
-	t.Cleanup(func() { benchBackendSwap = prevSwap })
-
 	a := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
 	b := comparableReport("rocm-7.2.4", "2026-06-07T11:00:00Z", 150, 55, false)
 
 	cmd, _, _ := benchTestCmd()
 	_ = runBenchCompare(cmd, false, true, false, stubBenchstoreReadAll(t, a, b))
-	if swapCalled {
-		t.Error("runBenchCompare must NOT touch the backend swap (read-only)")
-	}
 }
 
 // TestBenchCompareGolden freezes the --compare --json contract byte-for-byte: a
@@ -1524,12 +1124,11 @@ func TestBenchVoidPersist(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	got := withBenchstoreWrite(t, nil)
 
-	rec := &benchRecorder{}
 	// Every measured run non-resident → void-exhaustion → exitWarn.
-	d := newBenchStub(rec, false, "vulkan", cannedTimings{100, 40}, cannedTimings{}, false, 0)
+	d := newBenchStub(cannedTimings{100, 40}, false, 0)
 	cmd, _, _ := benchTestCmd()
 
-	if code := runBench(cmd, benchSpec(5, 1), false, false, d); code != exitWarn {
+	if code := runBench(cmd, benchSpec(5, 1), false, d); code != exitWarn {
 		t.Fatalf("void-exhaustion exit = %d, want %d (exitWarn)", code, exitWarn)
 	}
 	if len(*got) != 1 {

@@ -23,10 +23,9 @@ import (
 // Execute() fills an un-cancellable context.Background(), so before this the
 // cmd.Context() threaded through bench.Run, download.PullModel and every other
 // long-running seam could never fire — despite those call sites documenting a
-// "SIGINT-cancelled" context. A Ctrl-C during `villa bench --ab` therefore killed
-// the process outright, skipping the pure core's `defer d.Restore` and stranding
-// the stack on the OTHER inference backend with no indication. Cancelling the
-// context instead unwinds through that defer, so the original backend is restored.
+// "SIGINT-cancelled" context. A Ctrl-C during a long `villa bench` or model pull
+// therefore killed the process outright, skipping every deferred cleanup. Cancelling
+// the context instead unwinds through those defers.
 //
 // stop() is deliberately called before Execute returns rather than only deferred:
 // once the tree is done, reverting to the default disposition means a SECOND

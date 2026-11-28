@@ -128,7 +128,7 @@ func computeDeviceRemediation(source string) string {
 }
 
 // checkComputeDeviceAccess is PRE-08 (BLOCK): the invoking user must be able to
-// open /dev/kfd (ROCm-family backends only) and at least one DRM render node for
+// open /dev/kfd (the ROCm gate only) and at least one DRM render node for
 // read+write, or a container that will never see the iGPU gets installed and the
 // failure surfaces later as a unit that will not start. It reuses the detect
 // probes (KFDAccess/RenderNodeAccess) rather than re-checking the filesystem
@@ -136,7 +136,7 @@ func computeDeviceRemediation(source string) string {
 //
 // The render node is required on EVERY backend (Vulkan and ROCm both need it); a
 // confident known-absence there is always a real BLOCK fail. /dev/kfd is
-// required only when requireKFD is true (ROCm-family bring-up): on the Vulkan
+// required only when requireKFD is true (ROCm bring-up): on the Vulkan
 // fallback a denied/absent /dev/kfd is informational only, noted in the Detail.
 //
 // Degradation mirrors PRE-01: neither fact evaluable → WARN "could not verify";
@@ -169,7 +169,7 @@ func checkComputeDeviceAccess(p detect.HostProfile, requireKFD bool) CheckResult
 	}
 
 	// A confident known-false /dev/kfd is a BLOCK fail only when this backend
-	// requires it (ROCm-family bring-up); Vulkan never touches /dev/kfd.
+	// requires it (ROCm bring-up); Vulkan never touches /dev/kfd.
 	if requireKFD && kfd.Known && !kfd.Value {
 		return fail(id, name,
 			"/dev/kfd is not accessible as this user",

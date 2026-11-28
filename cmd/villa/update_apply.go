@@ -714,25 +714,16 @@ func printUpdateDryRun(w io.Writer, targets []updateflow.Target, refs map[string
 
 // pruneForecast describes what prune would do to one component's superseded image.
 //
-// Reference counting is a SAFETY property, not tidiness: the embedder and the
-// vulkan backend are the same digest today, so a per-component prune could delete an
-// image a RUNNING backend depends on. Saying "still referenced" up front is what
-// stops the no-op reading as a bug.
+// Reference counting is a SAFETY property, not tidiness: a store can name one digest
+// under two components (the embedder and the Vulkan backend ADR-0048 removed shared
+// one), so a per-component prune could delete an image something else still names.
+// Saying "still referenced" up front is what stops the no-op reading as a bug.
 func pruneForecast(id string, referenced map[string]bool) string {
 	entry, ok := pins.Lookup(pins.ComponentID(id))
 	if !ok {
 		return "nothing"
 	}
 	ref := entry.Vetted().Ref
-	shared := 0
-	for _, e := range pins.Table() {
-		if e.Vetted().Ref == ref {
-			shared++
-		}
-	}
-	if shared > 1 {
-		return "nothing — the superseded image is still referenced by another component"
-	}
 	if referenced[ref] {
 		return "nothing — the superseded image is still referenced"
 	}

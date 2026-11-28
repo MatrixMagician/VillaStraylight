@@ -861,8 +861,8 @@ func TestInstallPreservesPersistedMemoryConfig(t *testing.T) {
 
 // TestInstallPreservesPersistedROCmBackend: install (and install --coding-agent)
 // must PRESERVE whatever backend the config already carries, not silently revert it
-// to the recommendation, in BOTH directions: a persisted `rocm` stays rocm and a
-// persisted `vulkan` opt-out stays vulkan. A re-install on an unchanged plan is a
+// to the recommendation: a persisted `rocm` stays rocm and a persisted explicit
+// `rocm-10.0` stays rocm-10.0. A re-install on an unchanged plan is a
 // true no-op on the choice, and an UNSET backend falls through to the recommendation.
 func TestInstallPreservesPersistedROCmBackend(t *testing.T) {
 	persistedRocm := func() *config.VillaConfig {
@@ -928,20 +928,20 @@ func TestInstallPreservesPersistedROCmBackend(t *testing.T) {
 		}
 	})
 
-	t.Run("a persisted vulkan opt-out is preserved against the rocm recommendation", func(t *testing.T) {
+	t.Run("a persisted explicit rocm-10.0 is preserved against the rocm recommendation", func(t *testing.T) {
 		f := newFakeDeps(t, units, orchestrate.Plan{Changed: units}, passChecks())
 		c := config.DefaultVillaConfig()
-		c.Backend = "vulkan"
+		c.Backend = "rocm-10.0"
 		f.persistedConfig = &c
 
 		if code, _, _ := f.run(Opts{}); code != exitPass {
 			t.Fatalf("install exit = %d, want 0", code)
 		}
-		if got := f.renderedCfg.Backend; got != "vulkan" {
-			t.Errorf("install rendered backend %q, want \"vulkan\" opt-out preserved", got)
+		if got := f.renderedCfg.Backend; got != "rocm-10.0" {
+			t.Errorf("install rendered backend %q, want \"rocm-10.0\" preserved", got)
 		}
-		if f.savedCfg.Backend != "vulkan" {
-			t.Errorf("install reverted the persisted vulkan opt-out to %q, want \"vulkan\" preserved", f.savedCfg.Backend)
+		if f.savedCfg.Backend != "rocm-10.0" {
+			t.Errorf("install reverted the persisted rocm-10.0 to %q, want it preserved", f.savedCfg.Backend)
 		}
 	})
 

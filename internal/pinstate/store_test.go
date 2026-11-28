@@ -244,16 +244,17 @@ func TestAbsentStoreMeansRetainEverythingNotDeleteFreely(t *testing.T) {
 }
 
 // TestReferencesAreCountedOverRefValuesNotComponents is the shared-digest safety
-// property. The embedder and the vulkan backend are the same image today, so a
-// reference set keyed by component would let updating one release an image the
-// other is still running.
+// property. The embedder and the removed vulkan backend (ADR-0048) were the same
+// image, and a store written before the removal still records that backend's pin, so
+// a reference set keyed by component would let updating one release an image the
+// other still names.
 func TestReferencesAreCountedOverRefValuesNotComponents(t *testing.T) {
 	shared := "example.invalid/toolboxes@sha256:shared"
 	buf, deps := bufferDeps(nil)
 	if err := Save(deps, State{
 		Pins: map[string]Effective{
-			string(pins.Embedder):      {Ref: shared},
-			string(pins.BackendVulkan): {Ref: shared},
+			string(pins.Embedder): {Ref: shared},
+			"backend-vulkan-radv": {Ref: shared},
 		},
 		Previous: map[string]Previous{
 			subsystem.Memory.String(): {Refs: map[string]string{string(pins.Qdrant): "example.invalid/qdrant@sha256:old"}},

@@ -96,7 +96,7 @@ func inferenceUnitName() string {
 // servedUnit is an inference unit rendered without the tool-calling flag.
 const servedUnit = "[Container]\nExec=llama-server -m x --port 8080\n"
 
-// newDoctorDeps builds a fully-stubbed healthy-default run: the vulkan backend with every
+// newDoctorDeps builds a fully-stubbed healthy-default run: the rocm backend with every
 // optional subsystem off, and seams that read a benign host. Each test copies it and
 // overrides exactly one knob. Probe returns a benign typed-Unknown HostProfile
 // (off-hardware honest default), StatusReport the all-PASS report above, and the fake
@@ -104,7 +104,7 @@ const servedUnit = "[Container]\nExec=llama-server -m x --port 8080\n"
 // orphan and tools mode matches (off).
 func newDoctorDeps() *run {
 	r := &run{
-		cfg:   config.VillaConfig{Backend: "vulkan"},
+		cfg:   config.VillaConfig{Backend: "rocm"},
 		units: map[string]string{},
 	}
 	r.units[inferenceUnitName()] = servedUnit
@@ -227,9 +227,9 @@ func passVerdict() inference.Verdict {
 	return inference.Verdict{Status: inference.StatusPass, Detail: "resident under load"}
 }
 
-// rocmDoctorDeps builds a healthy-default run on the ROCm-family path:
-// newDoctorDeps() with Backend="rocm" so Aggregate runs the ROCm host-prep gate
-// (inference.IsROCmFamily("rocm")==true). The Probe stays the off-hardware
+// rocmDoctorDeps builds a healthy-default run on the ROCm path:
+// newDoctorDeps() with a gfx1151 probe, so the ROCm host-prep gate Aggregate runs
+// sees a Known-good device. The firmware/HSA signals stay the off-hardware
 // typed-Unknown HostProfile (detect.HostProfile{}), so preflight.RunROCmForImage emits
 // ROCM-PRE-firmware/-hsa as typed-Unknown WARN BY CONSTRUCTION (an unprobed firmware and
 // HSA readiness are Unknown) — exactly the structural WARNs from the live UAT
@@ -642,9 +642,9 @@ func TestDriftRendersWithTheInstalledBinaryPath(t *testing.T) {
 func websafeUnitMounting(t *testing.T, path string) string {
 	t.Helper()
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend: inference.VulkanBackend(),
+		Backend: inference.ROCmBackendForTest(),
 		Cfg: config.VillaConfig{
-			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "vulkan",
+			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm",
 			WebSearchEnabled: true,
 		},
 		ModelFile:     "qwen3-35b-a3b-moe-64.gguf",
@@ -1885,7 +1885,7 @@ func TestMemoryGateInput(t *testing.T) {
 // subsystem-gated, so every row emits the finding. An unreadable unit or a backend that
 // yields no token is a typed-Unknown WARN, never a match.
 func TestToolsDriftReadsTheServedUnit(t *testing.T) {
-	token, err := toolsFlagToken("vulkan")
+	token, err := toolsFlagToken("rocm")
 	if err != nil {
 		t.Fatalf("toolsFlagToken: %v", err)
 	}
@@ -1933,7 +1933,7 @@ func TestToolsDriftReadsTheServedUnit(t *testing.T) {
 // from the inference seam rather than being typed here: it must be exactly the one
 // argument ContainerArgs adds when RunSpec.Tools flips on, for every backend.
 func TestToolsFlagTokenIsDerivedFromTheSeam(t *testing.T) {
-	for _, name := range []string{"rocm", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} {
+	for _, name := range []string{"rocm", "rocm-10.0"} {
 		t.Run(name, func(t *testing.T) {
 			token, err := toolsFlagToken(name)
 			if err != nil {

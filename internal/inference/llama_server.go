@@ -6,18 +6,12 @@ import (
 	"strconv"
 )
 
-// This file is the BACKEND SEAM: it is the ONLY file in internal/inference allowed
-// to know the container image, the /dev/dri device passthrough, the keep-groups /
-// seccomp args, and the loopback host-publish literal. A grep gate (seam_test.go,
-// TestSeamGrepGate) asserts these imperative backend tokens appear nowhere else in
-// internal/ (outside this package and internal/detect/gpu_amd.go). A future ROCm or
-// Metal Backend slots in as a sibling file without reshaping Runner/RunSpec/Verdict.
-
-// vulkanImage is the digest-pinned kyuz0 Strix-Halo Vulkan RADV image (CLAUDE.md
-// prescribed; RESEARCH §Package Legitimacy Audit: approved, pin digest — Pitfall 12 /
-// the tag is silently rebuilt, the digest is not). Resolved on the dev box
-// 2026-06-04 via `podman pull docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv`.
-const vulkanImage = "docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd5994e73d40d9af168a81f560ebb13590c060ee0ea62262388ef3ecfc5ab"
+// llama_server.go holds what every chat llama-server run renders whatever its device
+// set: the mandatory flags, the optional render deltas, the loopback publish, and the
+// endpoint accessors. It also holds the Vulkan device access and residency markers,
+// which no chat unit uses any more (ADR-0048): villa-image and villa-stt still run
+// Vulkan images, and read them through VulkanGPUAccess and VulkanMarkers until their
+// ROCm moves land. Like backend_rocm.go it is behind the seam gate (seam_test.go).
 
 // containerModelsDir is the path the host models dir is bind-mounted at, read-only.
 const containerModelsDir = "/models"
@@ -33,20 +27,14 @@ const (
 
 // Mandatory Strix Halo llama-server runtime flags: always resident weights, -fa 1,
 // -ngl 999. -ngl 999 offloads all layers (free on unified memory), -fa 1 is
-// flash-attention (stability + KV memory), and the load flag keeps weights resident
-// in unified memory instead of memory-mapped, which is what the GTT-delta residency
-// proof measures. That flag is spelled per IMAGE, not per backend: llama.cpp
-// replaced --no-mmap with --load-mode (build 10217 deprecates the old spelling,
-// build 10906 removes it), and the four vetted images sit at three builds. Each
-// backend carries the spelling its pinned build accepts; llamaServerFlags splices it
-// in at the position --no-mmap held so the rendered unit differs in that token only.
-// The 7.2.4 default stays on its pre-10217 build deliberately: the rebuilt tag at
-// build 10217 streams a degenerate reasoning block under --spec-type ngram-mod on
-// this model (measured 2026-09-11, sane with speculation off and sane on builds
-// 10664 and 10906), so it failed vetting; see RELEASING.md § The compiled-in table.
+// flash-attention (stability + KV memory), and `--load-mode none` keeps weights
+// resident in unified memory instead of memory-mapped (no mmap, no mlock, no direct
+// I/O), which is what the GTT-delta residency proof measures. It is the spelling
+// llama.cpp replaced --no-mmap with (build 10217 deprecates the old one, build 10906
+// removes it); the pinned ROCm 10.0 build accepts only the new one.
 //
-// `-lv 4` raises the llama-server log verbosity (F-3): the kyuz0 vulkan-radv
-// image suppresses the load-bearing residency lines below its default threshold, so
+// `-lv 4` raises the llama-server log verbosity (F-3): the kyuz0 toolbox images
+// suppress the load-bearing residency lines below their default threshold, so
 // at the default verbosity only the `device_info`/`- Vulkan0` enumeration prints and
 // the running-server offload assert (cmd/villa status → inference.RunningOffloadVerdict)
 // never sees the `load_tensors: Vulkan0 model buffer size = N MiB` / `offloaded N/N`
@@ -67,10 +55,9 @@ const (
 // PromptCacheBytes per server and an image rebuild must not be able to change that
 // cost silently. Every chat llama-server run takes this path (primary and resident
 // units alike); the embedding server does not, it keeps no prompt cache.
-func llamaServerFlags(load []string) []string {
-	flags := []string{"-ngl", "999", "-fa", "1"}
-	flags = append(flags, load...)
-	return append(flags, "-lv", "4", "--metrics", "--cache-ram", strconv.Itoa(PromptCacheMiB))
+func llamaServerFlags() []string {
+	return []string{"-ngl", "999", "-fa", "1", "--load-mode", "none",
+		"-lv", "4", "--metrics", "--cache-ram", strconv.Itoa(PromptCacheMiB)}
 }
 
 // PromptCacheMiB is the llama-server `--cache-ram` cap rendered into every chat
@@ -83,19 +70,11 @@ const PromptCacheMiB = 8192
 // in host RAM as prompt cache on top of its weights and KV, the term the fit adds.
 const PromptCacheBytes uint64 = PromptCacheMiB << 20
 
-// loadResident is the resident-weights spelling for builds that carry --load-mode
-// ("none" is the former --no-mmap: no mmap, no mlock, no direct I/O). loadResidentLegacy
-// is the pre-10217 spelling the 7.2.4 default and the rocwmma image (build 7690) need.
-var (
-	loadResident       = []string{"--load-mode", "none"}
-	loadResidentLegacy = []string{"--no-mmap"}
-)
-
 // GPUAccess is the device access a rootless container needs to reach the iGPU
 // through Vulkan RADV: the DRI node, and keep-groups so the host render/video GIDs
 // survive into the container and renderD128 opens. It lives behind the seam gate so
-// a managed GPU service (villa-image) asks the seam instead of re-typing a device
-// literal; the chat unit's ContainerArgs reads the same value.
+// a managed GPU service (villa-image, villa-stt) asks the seam instead of re-typing a
+// device literal.
 type GPUAccess struct {
 	// Devices are Quadlet AddDevice= / podman --device values.
 	Devices []string
@@ -123,82 +102,6 @@ func VulkanGPUAccess() GPUAccess {
 	}
 }
 
-// deviceArgs renders a GPUAccess as podman run flags: devices, groups, then
-// security options.
-func (g GPUAccess) deviceArgs() []string {
-	var args []string
-	for _, d := range g.Devices {
-		args = append(args, "--device", d)
-	}
-	for _, grp := range g.Groups {
-		args = append(args, "--group-add", grp)
-	}
-	for _, opt := range g.SecurityOpts {
-		args = append(args, "--security-opt", opt)
-	}
-	return args
-}
-
-// backendVulkan is the Vulkan RADV Backend implementation. It is stateless.
-type backendVulkan struct{}
-
-// Compile-time assertion that backendVulkan satisfies Backend.
-var _ Backend = backendVulkan{}
-
-// VulkanBackend returns the Vulkan RADV backend (the only Phase-2 backend; ROCm is
-// admitted by the interface but not built here).
-func VulkanBackend() Backend { return backendVulkan{} }
-
-// Name identifies the backend for provenance/--json.
-func (backendVulkan) Name() string { return "vulkan" }
-
-// Image returns the digest-pinned container image.
-func (backendVulkan) Image() string { return vulkanImage }
-
-// ServesSpeculation is true: the Vulkan image's build carries --spec-type.
-func (backendVulkan) ServesSpeculation() bool { return true }
-
-// ContainerArgs renders the full `podman run` argument slice for one run. It is the
-// single assembly point for every backend literal: the /dev/dri device passthrough,
-// --group-add keep-groups (the load-bearing rootless detail that keeps the host
-// render/video GIDs inside the container so renderD128 is accessible), the
-// kyuz0-documented seccomp=unconfined minimum, the loopback host publish
-// the read-only model bind (:ro,z — z for the dedicated XDG models dir,
-// never :Z on a shared path), and the mandatory llama-server flags.
-//
-// The model name is the catalog-resolved file joined onto the container models dir;
-// it is passed as a fixed exec arg, never interpolated into a shell string.
-func (b backendVulkan) ContainerArgs(spec RunSpec) []string {
-	hostPublish := fmt.Sprintf("%s:%d:%d", hostPublishAddr, serverPort, serverPort)
-	modelBind := fmt.Sprintf("%s:%s:ro,z", spec.ModelsDir, containerModelsDir)
-	containerModelPath := filepath.Join(containerModelsDir, spec.ModelFile)
-
-	args := []string{
-		"run", "--rm",
-		"--name", spec.ContainerName,
-	}
-	args = append(args, vulkanGPUAccess.deviceArgs()...)
-	args = append(args,
-		"-p", hostPublish,
-		"-v", modelBind,
-	)
-	args = appendSecretEnvFileArgs(args, spec.SecretEnvFile)
-	args = append(args,
-		vulkanImage,
-		"llama-server",
-		"-m", containerModelPath,
-		"-c", fmt.Sprintf("%d", spec.ContextLen),
-		"--host", "0.0.0.0", // container-internal only; host side is loopback (above)
-		"--port", fmt.Sprintf("%d", serverPort),
-	)
-	args = append(args, llamaServerFlags(loadResident)...)
-	args = appendToolsArgs(args, spec)
-	args = appendSpeculationArgs(args, spec.Speculation, b.ResidencyProof().DeviceToken)
-	args = appendProjectorArgs(args, spec.Projector)
-	args = appendCtxCheckpointsArgs(args, spec.SlidingWindow)
-	return args
-}
-
 // SWACtxCheckpoints is the --ctx-checkpoints cap villa renders for a model with
 // sliding-window layers (ADR-0034). llama-server keeps up to this many checkpoints
 // of the sliding layers' cache per slot, in host memory and outside --cache-ram,
@@ -222,7 +125,7 @@ func appendCtxCheckpointsArgs(args []string, slidingWindow bool) []string {
 // UNCHANGED. This is the ONE place a transient run's LLAMA_API_KEY/OPENAI_API_KEY
 // bearer is wired in, keeping the secret VALUE off the podman command line the
 // same way every rendered Quadlet unit's EnvironmentFile= already does
-// (GHSA-qxg9, ADR-0011). Shared by both backend ContainerArgs paths.
+// (GHSA-qxg9, ADR-0011).
 func appendSecretEnvFileArgs(args []string, secretEnvFile string) []string {
 	if secretEnvFile == "" {
 		return args
@@ -283,9 +186,8 @@ func appendSpeculationArgs(args []string, sp *SpeculationSpec, deviceToken strin
 }
 
 // appendToolsArgs appends the tool-calling render delta to args, behind the backend
-// seam. It is shared by both backend ContainerArgs paths (Vulkan + ROCm) so the delta
-// stays symmetric and the --jinja / --cache-reuse / sampling flag LITERALS live in
-// exactly one place inside the seam (TestSeamGrepGate locks them here).
+// seam, so the --jinja / --cache-reuse / sampling flag LITERALS live in exactly one
+// place inside the seam (TestSeamGrepGate locks them here).
 //
 // --jinja is emitted from HERE and nowhere else, gated on spec.Tools. A non-nil
 // CodingMode implies Tools rather than requiring the caller to set both: coding mode is
@@ -324,17 +226,15 @@ func appendToolsArgs(args []string, spec RunSpec) []string {
 	return args
 }
 
-// ResidencyProof returns the Vulkan RADV log/journal markers the offload-assert keys
-// on. These values reproduce today's hardcoded literals BYTE-FOR-BYTE so
-// the descriptor refactor is a behavior no-op for the existing Vulkan tests:
+// VulkanMarkers returns the Vulkan RADV log/journal markers the offload scrapes key
+// on for the two units still on Vulkan images, villa-image and villa-stt:
 //   - DeviceToken "Vulkan0" — the load_tensors buffer-line device token.
 //   - DeviceLabel "- Vulkan" — the device_info enumeration prefix.
 //   - StartLogDevicePrefix "ggml_vulkan:" — the older single-line device-init prefix.
-//   - FaultString "" — Vulkan has no journal abort marker to scan for, so the fault
-//     scan is a no-op (keeps Vulkan byte-identical; ROCm sets a real one).
+//   - FaultString "" — Vulkan has no journal abort marker to scan for.
 //   - RejectSoftwareRenderer true — a software-renderer ICD (llvmpipe) IS a real risk
 //     on Vulkan, so the start-time scrape rejects it.
-func (backendVulkan) ResidencyProof() ResidencyMarkers {
+func VulkanMarkers() ResidencyMarkers {
 	return ResidencyMarkers{
 		DeviceToken:            "Vulkan0",
 		DeviceLabel:            "- Vulkan",

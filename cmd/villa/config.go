@@ -84,7 +84,7 @@ func newConfigSet() *cobra.Command {
 	return &cobra.Command{
 		Use:   "set key=value",
 		Short: "Set a configuration key (applies on next up/restart)",
-		Long: "Set a single config key (model, quant, ctx, backend, catalog_path) and persist it via the " +
+		Long: "Set a single config key (model, quant, ctx, catalog_path) and persist it via the " +
 			"0600 traversal-guarded writer. The change applies on the next `villa up`/`restart` (reconcile).",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -198,21 +198,6 @@ func applyConfigKey(errOut io.Writer, cfg *config.VillaConfig, key, val string) 
 		cfg.Model = val
 	case "quant":
 		cfg.Quant = val
-	case "backend":
-		// The plain writer may only persist a backend that needs NO bring-up gate, so
-		// the key cannot lie. ROCm is now the default backend, but every
-		// ROCm-family value must go through the transactional `villa backend set`
-		// (fit + ROCm preflight + prove + rollback) — persisting it here would skip
-		// those gates. Vulkan RADV is the only ungated value, so it is the only one
-		// this writer accepts; anything else is a clear error, never a silent no-op.
-		b := strings.TrimSpace(val)
-		if b != "vulkan" {
-			fmt.Fprintf(errOut, "config set: refusing to persist backend %q — only \"vulkan\" "+
-				"may be set here; switch to a ROCm backend (the default) with the "+
-				"transactional `villa backend set %s`\n", val, strings.TrimSpace(val))
-			return exitBlocked
-		}
-		cfg.Backend = b
 	case "catalog_path":
 		cfg.CatalogPath = val
 	case "ctx":
@@ -223,7 +208,7 @@ func applyConfigKey(errOut io.Writer, cfg *config.VillaConfig, key, val string) 
 		}
 		cfg.Ctx = n
 	default:
-		fmt.Fprintf(errOut, "config set: unknown key %q — valid keys: model, quant, ctx, backend, catalog_path "+
+		fmt.Fprintf(errOut, "config set: unknown key %q — valid keys: model, quant, ctx, catalog_path "+
 			"(speculation is set with `villa speculation set`)\n", key)
 		return exitBlocked
 	}

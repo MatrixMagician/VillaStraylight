@@ -11,8 +11,8 @@ package main
 // doctor is strictly READ-ONLY: it mutates nothing. Note unitDirReadOnly — the
 // quadletUnitDir twin that drops the directory-creation step — so a diagnosis never
 // creates the Quadlet dir (Pitfall 2). There is no --force and no generation probe. No backend marker
-// literal appears here (TestSeamGrepGate walks cmd/villa); ROCm is routed only via the
-// core's inference.IsROCmFamily and resolved via inference.BackendFor.
+// literal appears here (TestSeamGrepGate walks cmd/villa); the backend is resolved
+// only via inference.BackendFor.
 
 import (
 	"cmp"
@@ -410,7 +410,7 @@ func residencyTargetFor(cfg config.VillaConfig, sd *status.Deps, subject string)
 	if err != nil {
 		v := residency.Unevaluable(
 			fmt.Sprintf("could not evaluate %s — the configured backend could not be resolved (%v)", subject, err),
-			"fix the backend field in config.toml (`villa backend set`), then re-run `villa doctor`")
+			"set backend = \"rocm\" in config.toml, then re-run `villa doctor`")
 		return residency.Target{}, &v
 	}
 	modelFile, err := sd.ModelFile(cfg)

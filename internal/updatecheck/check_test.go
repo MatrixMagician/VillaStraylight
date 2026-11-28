@@ -23,7 +23,7 @@ import (
 // fullConfig turns every addon on, so a report covers every subsystem row.
 func fullConfig() config.VillaConfig {
 	return config.VillaConfig{
-		Backend:          "vulkan",
+		Backend:          "rocm",
 		MemoryEnabled:    true,
 		WebSearchEnabled: true,
 		AgentEnabled:     true,
@@ -76,14 +76,12 @@ func TestEverythingCurrentReportsNoUpdates(t *testing.T) {
 // TestARebuiltVersionTagIsNotANewVersion is the distinction the whole verb exists
 // to preserve.
 //
-// `rocm-7.2.4` moving digest means THE SAME DECLARED VERSION WAS REBUILT upstream:
-// the image villa validated on hardware is no longer the image that tag names,
-// while nothing about "ROCm 7.2.4" changed. Reporting that as a new version would
-// be false, and flattening both into "update available" is the dishonest shortcut.
+// A moved digest on `qdrant:v1.18.2-unprivileged` means THE SAME DECLARED VERSION
+// WAS REBUILT upstream: the image villa validated is no longer the image that tag
+// names, while nothing about "Qdrant 1.18.2" changed. Reporting that as a new
+// version would be false, and flattening both into "update available" is the
+// dishonest shortcut.
 func TestARebuiltVersionTagIsNotANewVersion(t *testing.T) {
-	entry, _ := pins.Lookup(pins.BackendVulkan)
-	_ = entry
-
 	// Move the Qdrant digest while keeping its declared version.
 	v := acceptedVerdict(func(d *manifest.Document) {
 		for i := range d.Components {
@@ -302,7 +300,7 @@ func TestTheRejectSerialisesSummaryAsNullNotZero(t *testing.T) {
 // FOOTPRINT, not the pin table. The row stays present so the decision is visible —
 // omitting it would hide the fact that villa deliberately did not consider it.
 func TestADisabledAddonIsSkippedWithItsReason(t *testing.T) {
-	cfg := config.VillaConfig{Backend: "vulkan"} // every addon off
+	cfg := config.VillaConfig{Backend: "rocm"} // every addon off
 	r := checkWith(cfg, acceptedVerdict(nil))
 
 	skipped := map[string]Subsystem{}
@@ -329,46 +327,14 @@ func TestADisabledAddonIsSkippedWithItsReason(t *testing.T) {
 	}
 }
 
-// TestOnlyTheActiveBackendIsARow: proving a non-active backend would require
-// swapping to it, so four backends would mean four swaps and four residency proofs
-// in one run — and freshening the vulkan landing spot unproven would degrade the
-// very thing rollback depends on.
-func TestOnlyTheActiveBackendIsARow(t *testing.T) {
-	cfg := fullConfig() // vulkan
-	r := checkWith(cfg, acceptedVerdict(nil))
-
-	var inference Subsystem
-	for _, s := range r.Subsystems {
-		if s.Name == "inference" {
-			inference = s
-		}
-	}
-	if len(inference.Components) != 1 {
-		t.Fatalf("inference has %d component rows, want exactly the active backend", len(inference.Components))
-	}
-	if inference.Components[0].Name != string(pins.BackendVulkan) {
-		t.Errorf("the inference row is %q, want the active backend", inference.Components[0].Name)
-	}
-
-	// Switching the active backend switches the row.
-	cfg.Backend = "rocm"
-	r = checkWith(cfg, acceptedVerdict(nil))
-	for _, s := range r.Subsystems {
-		if s.Name == "inference" && s.Components[0].Name != string(pins.BackendROCm100) {
-			t.Errorf("with backend=rocm the inference row is %q", s.Components[0].Name)
-		}
-	}
-}
-
-// TestEachROCmNameIsItsOwnRow: the explicit rocm-10.0 and rocm-7.2.4 names (ADR-0022)
-// each select their own component, so --check offers the image the host runs and
-// never the other ROCm channel's.
-func TestEachROCmNameIsItsOwnRow(t *testing.T) {
+// TestEveryBackendNameIsTheOneROCmRow: every name BackendFor resolves runs the ROCm
+// 10.0 image (ADR-0048), so the inference row is that one component whatever the
+// config spells.
+func TestEveryBackendNameIsTheOneROCmRow(t *testing.T) {
 	for backend, want := range map[string]pins.ComponentID{
-		"":           pins.BackendROCm100,
-		"rocm":       pins.BackendROCm100,
-		"rocm-10.0":  pins.BackendROCm100,
-		"rocm-7.2.4": pins.BackendROCm724,
+		"":          pins.BackendROCm100,
+		"rocm":      pins.BackendROCm100,
+		"rocm-10.0": pins.BackendROCm100,
 	} {
 		cfg := fullConfig()
 		cfg.Backend = backend

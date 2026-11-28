@@ -28,7 +28,7 @@ func whisperInput(journalText string, busy int) RunningOffloadInput {
 		JournalText:    journalText,
 		GTTUsedBytes:   detect.KnownBytes(30908923904, "mem_info_gtt_used"),
 		WeightBytes:    whisperWeightBytes,
-		Markers:        VulkanBackend().ResidencyProof(),
+		Markers:        VulkanMarkers(),
 		GPUBusyPercent: detect.KnownInt(busy, "gpu_busy_percent"),
 	}
 }

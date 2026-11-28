@@ -97,7 +97,7 @@ func signedManifest(t *testing.T, mutate func(*manifest.Document)) (updatefetch.
 // invisible in every other test, since a Reject with cheerful wording still exits 1.
 func TestCheckWithNoManifestIsARejectThatCannotReadAsUpToDate(t *testing.T) {
 	var h updateHarness
-	code := h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{},
+	code := h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{},
 		updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
 
 	if code != exitBlocked {
@@ -120,7 +120,7 @@ func TestCheckWithNoManifestIsARejectThatCannotReadAsUpToDate(t *testing.T) {
 // exactly the user about to reach for the opt-in.
 func TestARejectStatesTheFromRegistriesCostAtThePointOfUse(t *testing.T) {
 	var h updateHarness
-	h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
+	h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
 
 	got := h.text()
 	if !strings.Contains(got, "--from-registries") {
@@ -136,8 +136,8 @@ func TestARejectStatesTheFromRegistriesCostAtThePointOfUse(t *testing.T) {
 // staleness. Printing a blank timestamp for the first would be worse than either.
 func TestNeverCheckedIsItsOwnStateInTheReject(t *testing.T) {
 	var never, stale updateHarness
-	never.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
-	stale.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{CheckedAt: "2026-04-02T09:12:44Z"},
+	never.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
+	stale.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{CheckedAt: "2026-04-02T09:12:44Z"},
 		updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
 
 	if !strings.Contains(never.text(), "never completed an update check") {
@@ -156,7 +156,7 @@ func TestNeverCheckedIsItsOwnStateInTheReject(t *testing.T) {
 // are up to date" wearing a different hat.
 func TestARejectRecordsNoCheck(t *testing.T) {
 	var h updateHarness
-	h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
+	h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
 	if h.saved != nil {
 		t.Errorf("a failed check recorded CheckedAt = %q; status would then report freshness villa does not have", h.saved.CheckedAt)
 	}
@@ -167,7 +167,7 @@ func TestARejectRecordsNoCheck(t *testing.T) {
 // either.
 func TestANetworkFailureIsARejectNotACrash(t *testing.T) {
 	var h updateHarness
-	code := h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{},
+	code := h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{},
 		updatefetch.Fetched{}, context.DeadlineExceeded, nil, updateFlags{check: true})
 
 	if code != exitBlocked {
@@ -185,7 +185,7 @@ func TestABuildWithNoKeyRefusesRatherThanReportingCurrent(t *testing.T) {
 	fetched, _ := signedManifest(t, nil)
 
 	var h updateHarness
-	code := h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, fetched, nil, nil, updateFlags{check: true})
+	code := h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, fetched, nil, nil, updateFlags{check: true})
 
 	if code == exitPass {
 		t.Fatal("a manifest villa cannot verify was reported as 'you are current'")
@@ -204,7 +204,7 @@ func TestABuildWithNoKeyRefusesRatherThanReportingCurrent(t *testing.T) {
 // like "nothing to do".
 func TestApplyWithNoManifestTakesTheSameRejectPath(t *testing.T) {
 	var h updateHarness
-	code := h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{})
+	code := h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{})
 
 	if code != exitBlocked {
 		t.Errorf("exit = %d, want %d", code, exitBlocked)
@@ -219,7 +219,7 @@ func TestApplyWithNoManifestTakesTheSameRejectPath(t *testing.T) {
 // not to.
 func TestFromRegistriesStatesItsCostEvenWhenUnimplemented(t *testing.T) {
 	var h updateHarness
-	h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil,
+	h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil,
 		updateFlags{check: true, fromRegistries: true})
 
 	if !strings.Contains(h.text(), "which addons you have enabled") {
@@ -250,7 +250,7 @@ func TestCheckWorksAgainstAStoppedStack(t *testing.T) {
 	// check path reached for a running service it could not compile, let alone
 	// pass — which is the property, expressed structurally.
 	var h updateHarness
-	code := h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
+	code := h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
 	if code != exitBlocked {
 		t.Errorf("exit = %d; the check ran to a verdict without a running stack, which is the point", code)
 	}
@@ -270,7 +270,7 @@ func cmdLongText(t *testing.T) string {
 // sibling — not just that the word was wrong.
 func TestUnknownSubsystemTeachesTheModel(t *testing.T) {
 	var h updateHarness
-	code := h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil,
+	code := h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil,
 		[]string{"qdrant"}, updateFlags{check: true})
 
 	if code != exitBlocked {
@@ -292,7 +292,7 @@ func TestUnknownSubsystemTeachesTheModel(t *testing.T) {
 func TestAVoiceUnitNameTeachesTheVoiceSubsystem(t *testing.T) {
 	for _, arg := range []string{"whisper", "kokoro", "stt", "tts", "villa-stt", "villa-tts"} {
 		var h updateHarness
-		h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{}, updatefetch.Fetched{}, nil,
+		h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{}, updatefetch.Fetched{}, nil,
 			[]string{arg}, updateFlags{check: true})
 		got := h.text()
 		for _, want := range []string{"part of the voice subsystem", "verify voice proves speech-to-text and text-to-speech together", "villa update voice"} {
@@ -453,7 +453,7 @@ func TestPrintRejectNamesDivergedPins(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var h updateHarness
-			h.run(t, config.VillaConfig{Backend: "vulkan"}, tc.state, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
+			h.run(t, config.VillaConfig{Backend: "rocm"}, tc.state, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
 			if got := h.text(); got != tc.want {
 				t.Errorf("output =\n%q\nwant\n%q", got, tc.want)
 			}
@@ -462,7 +462,7 @@ func TestPrintRejectNamesDivergedPins(t *testing.T) {
 
 	t.Run("a diverged effective pin is named with both short refs", func(t *testing.T) {
 		var h updateHarness
-		h.run(t, config.VillaConfig{Backend: "vulkan"}, pinstate.State{Pins: map[string]pinstate.Effective{
+		h.run(t, config.VillaConfig{Backend: "rocm"}, pinstate.State{Pins: map[string]pinstate.Effective{
 			string(pins.OpenWebUI): {Ref: "ghcr.io/open-webui/open-webui:main@sha256:deadbeef00112233445566778899aabbccddeeff00112233445566778899aa"},
 		}}, updatefetch.Fetched{}, nil, nil, updateFlags{check: true})
 

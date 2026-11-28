@@ -57,7 +57,7 @@ func newFakeLifecycleDeps(t *testing.T, units []orchestrate.Unit, plan orchestra
 	f := &fakeLifecycleDeps{inferenceSecret: "test-inference-secret"}
 	d := &lifecycleDeps{
 		loadConfig: func() (config.VillaConfig, error) {
-			return config.VillaConfig{Model: "qwen3.5-0.8b", Quant: "Q4", Ctx: 4096, Backend: "vulkan", InferenceSecret: f.inferenceSecret}, nil
+			return config.VillaConfig{Model: "qwen3.5-0.8b", Quant: "Q4", Ctx: 4096, Backend: "rocm", InferenceSecret: f.inferenceSecret}, nil
 		},
 		stack: stackapply.Deps{
 			Catalog: func() (catalog.Catalog, error) {
@@ -137,6 +137,51 @@ func TestLifecycleUpReconcilesAndStartsWholeStack(t *testing.T) {
 	}
 	if !bytes.Contains(out.Bytes(), []byte("villa-llama.service")) {
 		t.Errorf("up should report what it started, got %q", out.String())
+	}
+}
+
+// TestLifecycleRemovedBackendMigratesBeforeTheApply guards ADR-0048 on the two
+// lifecycle verbs: a removed backend name is applied in its own transaction before
+// the verb's own apply, a switched migration says what it replaced and the verb goes
+// on, and a rolled-back one stops the verb before it writes anything.
+func TestLifecycleRemovedBackendMigratesBeforeTheApply(t *testing.T) {
+	verbs := map[string]func(*cobra.Command, *lifecycleDeps) int{
+		"up":      func(c *cobra.Command, d *lifecycleDeps) int { return runUp(c, upOpts{}, nil, d) },
+		"restart": func(c *cobra.Command, d *lifecycleDeps) int { return runRestart(c, nil, d) },
+	}
+	for verb, run := range verbs {
+		t.Run(verb+" switched", func(t *testing.T) {
+			units := twoUnitStack()
+			f := newFakeLifecycleDeps(t, units, orchestrate.Plan{Unchanged: units})
+			f.migrateBackend = func() (string, stackapply.Outcome) {
+				return "vulkan", stackapply.Outcome{Switched: true}
+			}
+			cmd, out, _ := lifecycleTestCmd()
+			if code := run(cmd, f.lifecycleDeps); code != exitPass {
+				t.Fatalf("%s exit = %d, want 0", verb, code)
+			}
+			if !strings.Contains(out.String(), `backend "vulkan" was removed`) {
+				t.Errorf("%s did not report the migration: %q", verb, out.String())
+			}
+		})
+		t.Run(verb+" rolled back", func(t *testing.T) {
+			units := twoUnitStack()
+			f := newFakeLifecycleDeps(t, units, orchestrate.Plan{Changed: units})
+			f.migrateBackend = func() (string, stackapply.Outcome) {
+				return "vulkan", stackapply.Outcome{RolledBack: true, FailedStep: "prove", Reason: "not resident"}
+			}
+			cmd, _, errOut := lifecycleTestCmd()
+			if code := run(cmd, f.lifecycleDeps); code != exitBlocked {
+				t.Fatalf("%s exit = %d, want %d", verb, code, exitBlocked)
+			}
+			if f.writeCalls != 0 || len(f.startCalls)+len(f.restartCalls) != 0 {
+				t.Errorf("%s went on after a rolled-back migration: writes=%d starts=%v restarts=%v",
+					verb, f.writeCalls, f.startCalls, f.restartCalls)
+			}
+			if !strings.Contains(errOut.String(), "rolled back, config.toml unchanged") {
+				t.Errorf("%s did not report the rollback: %q", verb, errOut.String())
+			}
+		})
 	}
 }
 

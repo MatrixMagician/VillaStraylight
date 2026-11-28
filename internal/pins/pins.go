@@ -84,24 +84,15 @@ const (
 type ComponentID string
 
 const (
-	// BackendROCm724 is the former default ROCm 7.2.4 image, selected by name.
-	BackendROCm724 ComponentID = "backend-rocm-7.2.4"
-	// BackendROCm100 is the ROCm 10.0 backend image, the default (ADR-0022).
+	// BackendROCm100 is the ROCm 10.0 backend image, the one inference runtime
+	// (ADR-0022, ADR-0048).
 	BackendROCm100 ComponentID = "backend-rocm-10.0"
-	// BackendROCm644 is the TG-tuned ROCm 6.4.4 backend image.
-	BackendROCm644 ComponentID = "backend-rocm-6.4.4"
-	// BackendROCm644WMMA is the rocWMMA variant of the 6.4.4 backend image.
-	BackendROCm644WMMA ComponentID = "backend-rocm-6.4.4-rocwmma"
-	// BackendVulkan is the Vulkan RADV backend image — the fallback, and the
-	// rollback landing spot.
-	BackendVulkan ComponentID = "backend-vulkan-radv"
 	// OpenWebUI is the chat UI image.
 	OpenWebUI ComponentID = orchestrate.ComponentOpenWebUI
 	// Qdrant is the vector store image.
 	Qdrant ComponentID = orchestrate.ComponentQdrant
-	// Embedder is the image villa-embed serves the embeddings llama-server from.
-	// Its pin is byte-identical to BackendVulkan's today and is deliberately a
-	// separate component: one image, two roles, and the roles may diverge.
+	// Embedder is the image villa-embed serves the embeddings llama-server from: the
+	// vulkan-radv toolbox, run on the CPU with no device.
 	Embedder ComponentID = orchestrate.ComponentEmbedder
 	// Extractor is the Apache Tika image villa-extract serves document
 	// extraction from (ADR-0033).
@@ -271,17 +262,6 @@ func Table() []Entry {
 
 	return []Entry{
 		{
-			Component: BackendROCm724,
-			Subsystem: subsystem.Inference,
-			// A version tag: `rocm-7.2.4` names a ROCm release, so a moved digest
-			// means that release was rebuilt, not that a new one exists.
-			Shape:    VersionTag,
-			Registry: registryDockerIO,
-			Version:  "7.2.4",
-			Floors:   rocmFloors,
-			Vetted:   func() Pin { return backendPin("rocm-7.2.4") },
-		},
-		{
 			Component: BackendROCm100,
 			Subsystem: subsystem.Inference,
 			// A rolling channel, not a version tag (ADR-0022): upstream rebuilds
@@ -291,34 +271,6 @@ func Table() []Entry {
 			Registry: registryDockerIO,
 			Floors:   rocmFloors,
 			Vetted:   func() Pin { return backendPin("rocm-10.0") },
-		},
-		{
-			Component: BackendROCm644,
-			Subsystem: subsystem.Inference,
-			Shape:     VersionTag,
-			Registry:  registryDockerIO,
-			Version:   "6.4.4",
-			Floors:    rocmFloors,
-			Vetted:    func() Pin { return backendPin("rocm-6.4.4") },
-		},
-		{
-			Component: BackendROCm644WMMA,
-			Subsystem: subsystem.Inference,
-			Shape:     VersionTag,
-			Registry:  registryDockerIO,
-			Version:   "6.4.4-rocwmma",
-			Floors:    rocmFloors,
-			Vetted:    func() Pin { return backendPin("rocm-6.4.4-rocwmma") },
-		},
-		{
-			Component: BackendVulkan,
-			Subsystem: subsystem.Inference,
-			// A rolling tag: `vulkan-radv` names no version, so a moved digest is a
-			// rebuild with nothing to call it. No floors — the Vulkan path is the
-			// fallback precisely because it demands less of the host than ROCm.
-			Shape:    RollingDigest,
-			Registry: registryDockerIO,
-			Vetted:   func() Pin { return backendPin("vulkan") },
 		},
 		{
 			Component: OpenWebUI,

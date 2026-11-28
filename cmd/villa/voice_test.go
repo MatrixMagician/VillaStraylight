@@ -197,7 +197,7 @@ func TestVoiceProofTargetIsWhisperOnVulkan(t *testing.T) {
 	if tgt.Service != "villa-stt.service" || tgt.ModelFile != "ggml-large-v3-turbo.bin" || tgt.WeightBytes != 1624555275 {
 		t.Errorf("target = %q %q %d, want villa-stt.service ggml-large-v3-turbo.bin 1624555275", tgt.Service, tgt.ModelFile, tgt.WeightBytes)
 	}
-	if tgt.Markers != inference.VulkanBackend().ResidencyProof() {
+	if tgt.Markers != inference.VulkanMarkers() {
 		t.Errorf("Markers = %+v, want the Vulkan markers", tgt.Markers)
 	}
 	if tgt.ReadyTimeout < 1830*time.Second {

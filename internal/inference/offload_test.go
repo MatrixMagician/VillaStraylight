@@ -61,7 +61,7 @@ func TestOffloadLogScrape(t *testing.T) {
 		{"partial offload 1/65 fail (0<N<M)", "radv_partial_fail.stderr", StatusFail},
 		{"loading/empty unknown", "loading_503.stderr", StatusWarn},
 	}
-	markers := VulkanBackend().ResidencyProof()
+	markers := VulkanMarkers()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := scrapeOffloadLog(readFixture(t, tc.fixture), markers, false)
@@ -108,7 +108,7 @@ func TestROCmOffloadLogScrape(t *testing.T) {
 // parse yields no total) still PASSes — only an explicit offloaded line with 0<N<M
 // FAILs.
 func TestScrapeOffloadPartialGating(t *testing.T) {
-	markers := VulkanBackend().ResidencyProof()
+	markers := VulkanMarkers()
 
 	// Auto-fit: device_info enumeration, no offloaded line → still PASS (the gating proof).
 	if r := scrapeOffloadLog(readFixture(t, "radv_devinfo_pass.stderr"), markers, false); r.Status != StatusPass {
@@ -222,7 +222,7 @@ func TestScrapeOffloadLogDraftExpected(t *testing.T) {
 // FAIL) → WARN.
 func TestOffloadVerdict(t *testing.T) {
 	before := readSysfsBytes(t, "gtt_before")
-	markers := VulkanBackend().ResidencyProof()
+	markers := VulkanMarkers()
 	logPass := scrapeOffloadLog(readFixture(t, "radv_pass.stderr"), markers, false)
 	logFail := scrapeOffloadLog(readFixture(t, "llvmpipe_fail.stderr"), markers, false)
 	logUnknown := scrapeOffloadLog(readFixture(t, "loading_503.stderr"), markers, false)

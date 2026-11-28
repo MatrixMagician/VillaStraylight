@@ -3,7 +3,7 @@ package main
 // speculation.go is the cmd-tier `villa speculation` noun: show the persisted
 // speculative-decoding mode, or swap it transactionally (ADR-0006).
 //
-// It drives the SAME internal/backendswap frame `villa backend set` does, through the
+// It drives the internal/backendswap frame `villa tools-mode` also uses, through the
 // same liveBackendSwapDeps wiring, because a mode change is a re-render and a restart
 // of the inference unit and must roll back the same way. No llama-server flag literal
 // appears here; the mode is a config value and the flag lives behind the inference

@@ -330,23 +330,10 @@ func capRaw(s string) string {
 	return s
 }
 
-// rocmStableImage is the pinned, stable ROCm image tag the v1.1 backend uses on
-// gfx1151. It mirrors internal/inference's digest-pinned rocm-7.2.4 image; detect
-// cannot import inference (that would be a cycle), so the readiness compute reads
-// the resolved image through this seam helper. The literal lives HERE (the backend
-// seam) so backend-neutral files (readiness_rocm.go) stay tag-free and the
-// inference TestSeamGrepGate stays green.
-const rocmStableImageTag = "rocm-7.2.4"
-
-// rocm644ImageTag is the v1.2 alternate stable ROCm tag (and its rocWMMA superset:
-// the "rocm-6.4.4" substring also matches "rocm-6.4.4-rocwmma"). It is pinned-stable
-// for the pin policy, NOT denied. The tag literal lives HERE (gpu_amd.go is the ONE
-// allowed non-inference seam file per seam_test.go isSeam) so the inference
-// TestSeamGrepGate stays green and readiness_rocm.go stays tag-free.
-const rocm644ImageTag = "rocm-6.4.4"
-
-// rocm100ImageTag is kyuz0's ROCm 10.0 channel (ADR-0022): pinned by digest like the
-// others and stable for the pin policy. It is not the nightlies build the policy denies.
+// rocm100ImageTag is kyuz0's ROCm 10.0 channel (ADR-0022), the one inference image
+// (ADR-0048): pinned by digest and stable for the pin policy. It is not the nightlies
+// build the policy denies. The literal lives HERE (gpu_amd.go is the ONE allowed
+// non-inference seam file per seam_test.go isSeam) so readiness_rocm.go stays tag-free.
 const rocm100ImageTag = "rocm-10.0"
 
 // rocmNightlyDenyTag is the ROCm image tag the pin policy refuses: the nightlies
@@ -360,17 +347,14 @@ const rocmNightlyDenyTag = "rocm7-nightlies"
 func resolvedROCmImage() string { return rocm100ImageTag }
 
 // rocmImagePolicyOK scores a resolved ROCm image string against the pin policy:
-// the stable rocm-7.2.4 image and the v1.2 rocm-6.4.4 images (incl. -rocwmma) are
-// KnownBool(true); a rocm7-nightlies tag is a confident KnownBool(false) (64 GB
-// cap). This is the seam home for the image-tag literals so readiness_rocm.go
+// the rocm-10.0 image is KnownBool(true); a rocm7-nightlies tag is a confident
+// KnownBool(false) (64 GB cap). This is the seam home for the image-tag literals so readiness_rocm.go
 // (backend-neutral) carries none.
 func rocmImagePolicyOK(image string) Bool {
 	switch {
 	case strings.Contains(image, rocmNightlyDenyTag):
 		return KnownBool(false, "denied ROCm nightly image (64 GB allocation cap)")
-	case strings.Contains(image, rocmStableImageTag),
-		strings.Contains(image, rocm100ImageTag),
-		strings.Contains(image, rocm644ImageTag):
+	case strings.Contains(image, rocm100ImageTag):
 		return KnownBool(true, "pinned stable ROCm image")
 	default:
 		return UnknownBool("resolved ROCm image not recognized by pin policy", image)

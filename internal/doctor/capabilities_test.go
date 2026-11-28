@@ -17,7 +17,7 @@ func TestCapabilityFindingsCrossCheckTheServedModel(t *testing.T) {
 		return func() *inference.PropsInfo { return &inference.PropsInfo{Vision: v, ToolsSupported: tl} }
 	}
 	unreadable := func() *inference.PropsInfo { return nil }
-	token, err := toolsFlagToken("vulkan")
+	token, err := toolsFlagToken("rocm")
 	if err != nil {
 		t.Fatal(err)
 	}

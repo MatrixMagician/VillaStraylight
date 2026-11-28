@@ -348,7 +348,7 @@ func TestRunSearchResidencyUnderLoadPreconditionGate(t *testing.T) {
 		// BEFORE any podman drive runs (off-hardware safe).
 		IsActive: func(string) (string, error) { return "inactive", nil },
 	}
-	v := runSearchResidencyUnderLoad(t.Context(), config.VillaConfig{Backend: "vulkan", WebSearchEnabled: true}, sd)
+	v := runSearchResidencyUnderLoad(t.Context(), config.VillaConfig{Backend: "rocm", WebSearchEnabled: true}, sd)
 	if v.Status != inference.StatusWarn {
 		t.Fatalf("Status = %v, want StatusWarn (typed-Unknown when the served unit is not active — never a fabricated FAIL)", v.Status)
 	}
@@ -376,7 +376,7 @@ func TestSearchResidencyDriveSendsInferenceBearer(t *testing.T) {
 		t.Fatalf("status.StubDeps: %v", err)
 	}
 	cfg := config.VillaConfig{
-		Backend: "vulkan", Model: "qwen3", Ctx: 131072,
+		Backend: "rocm", Model: "qwen3", Ctx: 131072,
 		WebSearchEnabled: true, InferenceSecret: secret,
 	}
 	_ = runSearchResidencyUnderLoad(t.Context(), cfg, &sd)
@@ -451,7 +451,7 @@ func TestDoctorTakesOneHostReading(t *testing.T) {
 		var weighed detect.HostProfile
 		sd.WeightBytes = func(_ config.VillaConfig, h detect.HostProfile) uint64 { weighed = h; return 7 }
 
-		target, unevaluable := residencyTargetFor(config.VillaConfig{Backend: "vulkan", Model: "qwen3", Ctx: 131072}, &sd, "residency under test load")
+		target, unevaluable := residencyTargetFor(config.VillaConfig{Backend: "rocm", Model: "qwen3", Ctx: 131072}, &sd, "residency under test load")
 		if unevaluable != nil {
 			t.Fatalf("residencyTargetFor = unevaluable %q", unevaluable.Detail)
 		}
@@ -565,7 +565,7 @@ func inferenceUnit() string {
 	return units[0]
 }
 
-const doctorHostBaseTOML = "model = \"qwen3.6-35b-a3b\"\nquant = \"UD-Q4_K_XL\"\nctx = 131072\nbackend = \"vulkan\"\n"
+const doctorHostBaseTOML = "model = \"qwen3.6-35b-a3b\"\nquant = \"UD-Q4_K_XL\"\nctx = 131072\nbackend = \"rocm\"\n"
 
 // TestDoctorGatesEachSubsystemOnItsConfig pins that a subsystem's findings exist iff the
 // config the run loaded turns that subsystem on: each row is one subsystem off, then on.

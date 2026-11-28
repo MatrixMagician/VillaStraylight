@@ -122,7 +122,7 @@ func TestImageProofTargetIsTheEntryOnVulkan(t *testing.T) {
 	if tgt.ModelID != m.ID || tgt.ModelFile != m.Diffusion.Filename || tgt.WeightBytes != m.WeightBytes {
 		t.Errorf("target = %+v, want the entry's id, diffusion file and weight", tgt)
 	}
-	if tgt.Markers != inference.VulkanBackend().ResidencyProof() {
+	if tgt.Markers != inference.VulkanMarkers() {
 		t.Errorf("Markers = %+v, want the Vulkan markers", tgt.Markers)
 	}
 	if tgt.ReadyTimeout <= 0 {

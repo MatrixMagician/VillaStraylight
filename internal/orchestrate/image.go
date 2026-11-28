@@ -70,10 +70,12 @@ type imageView struct {
 }
 
 // buildImageView assembles the view. image is the RESOLVED pin; the device access
-// is the seam's; the models mount is the embedder's read-only one, shared rather
+// is the seam's Vulkan set (ADR-0048 scopes it to this unit and villa-stt); the
+// models mount is the embedder's read-only one, shared rather
 // than re-declared; the container-DNS name and port are config's constants so the
 // unit, Open WebUI's env and the proof's probe target cannot diverge.
-func buildImageView(image string, s ImageServe, gpu inference.GPUAccess, addr string, port int) imageView {
+func buildImageView(image string, s ImageServe, addr string, port int) imageView {
+	gpu := inference.VulkanGPUAccess()
 	var podmanArgs []string
 	for _, opt := range gpu.SecurityOpts {
 		podmanArgs = append(podmanArgs, "--security-opt", opt)

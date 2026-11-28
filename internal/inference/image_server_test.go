@@ -6,25 +6,14 @@ import (
 	"testing"
 )
 
-// TestVulkanGPUAccessIsWhatTheChatUnitRenders: the device access a managed GPU
-// service reads from the seam is byte-for-byte the pair the Vulkan chat unit's
-// ContainerArgs emits, so villa-image and villa-llama cannot drift apart on the
-// DRI node or the keep-groups detail that makes renderD128 openable rootless.
-func TestVulkanGPUAccessIsWhatTheChatUnitRenders(t *testing.T) {
+// TestVulkanGPUAccessIsTheDRINodeAndKeepGroups pins the device access villa-image
+// and villa-stt read from the seam: the DRI node and the keep-groups detail that
+// makes renderD128 openable rootless, and nothing else (#343 measured the security
+// option unnecessary). No chat unit reads it since ADR-0048.
+func TestVulkanGPUAccessIsTheDRINodeAndKeepGroups(t *testing.T) {
 	gpu := VulkanGPUAccess()
-	args := VulkanBackend().ContainerArgs(RunSpec{ContainerName: "x", ModelFile: "m.gguf", ModelsDir: "/m", ContextLen: 8})
-	for _, dev := range gpu.Devices {
-		if !slices.Contains(args, dev) {
-			t.Errorf("device %q is not in the chat unit's args", dev)
-		}
-	}
-	for _, g := range gpu.Groups {
-		if !slices.Contains(args, g) {
-			t.Errorf("group %q is not in the chat unit's args", g)
-		}
-	}
-	if len(gpu.Devices) != 1 || len(gpu.Groups) != 1 {
-		t.Errorf("GPUAccess = %+v, want one device and one group", gpu)
+	if !slices.Equal(gpu.Devices, []string{"/dev/dri"}) || !slices.Equal(gpu.Groups, []string{"keep-groups"}) || len(gpu.SecurityOpts) != 0 {
+		t.Errorf("GPUAccess = %+v, want /dev/dri, keep-groups and no security option", gpu)
 	}
 }
 
@@ -43,7 +32,7 @@ func TestImageServerArgsPlaceExplicitlyOnTheDevice(t *testing.T) {
 	if got != want {
 		t.Errorf("ImageServerArgs =\n %s\nwant\n %s", got, want)
 	}
-	token := VulkanBackend().ResidencyProof().DeviceToken
+	token := VulkanMarkers().DeviceToken
 	for _, flag := range []string{"--backend", "--params-backend"} {
 		i := slices.Index(args, flag)
 		if i < 0 || i+1 >= len(args) || args[i+1] != token {

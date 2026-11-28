@@ -143,7 +143,7 @@ func TestRunBackupWritesArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(cfgDir, "config.toml")
-	if err := os.WriteFile(cfgPath, []byte("model = \"qwen3-30b\"\nbackend = \"vulkan\"\nctx = 8192\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("model = \"qwen3-30b\"\nbackend = \"rocm\"\nctx = 8192\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -218,7 +218,7 @@ func TestBackupFailurePreservesPriorArchive(t *testing.T) {
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("model = \"m\"\nbackend = \"vulkan\"\nctx = 8192\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("model = \"m\"\nbackend = \"rocm\"\nctx = 8192\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -279,7 +279,7 @@ func TestBackupMemoryOffOmitsLeftoverRecallState(t *testing.T) {
 	}
 	cfgPath := filepath.Join(cfgDir, "config.toml")
 	// memory_enabled defaults to false — a memory-OFF config.
-	if err := os.WriteFile(cfgPath, []byte("model = \"m\"\nbackend = \"vulkan\"\nctx = 8192\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("model = \"m\"\nbackend = \"rocm\"\nctx = 8192\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

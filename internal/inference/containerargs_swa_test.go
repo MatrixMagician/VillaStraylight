@@ -19,7 +19,7 @@ func TestContainerArgsLeaveSWASizingToDefaults(t *testing.T) {
 		"--swa-full",
 		"-ctxcp", "--swa-checkpoints",
 	}
-	names := []string{"", "rocm", "rocm-10.0", "rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"}
+	names := []string{"", "rocm", "rocm-10.0"}
 	for _, name := range names {
 		t.Run("backend="+name, func(t *testing.T) {
 			b, err := BackendFor(name)

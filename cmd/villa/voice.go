@@ -155,7 +155,7 @@ func voiceProofTarget() residency.Target {
 		Service:      unitServiceName(orchestrate.STTContainerUnitName()),
 		ModelFile:    install.WhisperModelShard.Filename,
 		WeightBytes:  install.WhisperModelShard.SizeBytes,
-		Markers:      inference.VulkanBackend().ResidencyProof(),
+		Markers:      inference.VulkanMarkers(),
 		ReadyTimeout: voiceProofTimeout,
 	}
 }

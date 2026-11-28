@@ -5,16 +5,14 @@ import (
 	"math"
 	"strings"
 	"testing"
-
-	"github.com/MatrixMagician/VillaStraylight/internal/config"
 )
 
 // bench_test.go drives the pure benchmarking core through a fake Deps recorder
 // with no live host. It mirrors the backendswap swapRecorder + callOrder
-// discipline ([08-01]): every host-touching seam (Measure / Switch / Restore)
-// is a closure that appends to callOrder and returns knob-driven values, so the
-// methodology invariants (warmup discard, residency void-gate, void-exhaustion
-// WARN, identical --ab spec, always-restore) are asserted off-hardware.
+// discipline ([08-01]): the host-touching seam (Measure) is a closure that appends
+// to callOrder and returns knob-driven values, so the methodology invariants
+// (warmup discard, residency void-gate, void-exhaustion WARN) are asserted
+// off-hardware.
 
 func approx(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
@@ -145,32 +143,6 @@ func TestAcceptanceStats(t *testing.T) {
 	}
 }
 
-// TestABDeltaAcceptance proves ABResult.DeltaAcceptance is computed ONLY when BOTH
-// sides drafted at least one run; a side that never drafted makes the comparison
-// meaningless, so AcceptanceComparable is false and the delta stays zero rather
-// than fabricating a number from an undrafted side (#119).
-func TestABDeltaAcceptance(t *testing.T) {
-	drafted := Stats{MedianAcceptance: 0.9, Drafted: 3}
-	otherDrafted := Stats{MedianAcceptance: 0.6, Drafted: 5}
-	neverDrafted := Stats{MedianAcceptance: 0, Drafted: 0}
-
-	both := abResult("vulkan", "rocm", drafted, otherDrafted)
-	if !both.AcceptanceComparable {
-		t.Fatalf("both sides drafted: AcceptanceComparable = false, want true")
-	}
-	if !approx(both.DeltaAcceptance, 0.6-0.9) {
-		t.Errorf("DeltaAcceptance = %v, want %v (B-A)", both.DeltaAcceptance, 0.6-0.9)
-	}
-
-	oneSide := abResult("vulkan", "rocm", drafted, neverDrafted)
-	if oneSide.AcceptanceComparable {
-		t.Errorf("one side never drafted: AcceptanceComparable = true, want false")
-	}
-	if oneSide.DeltaAcceptance != 0 {
-		t.Errorf("one side never drafted: DeltaAcceptance = %v, want 0 (never fabricated)", oneSide.DeltaAcceptance)
-	}
-}
-
 // --- Task 2: the Run state-machine via a fake-Deps recorder -------------------
 
 // measureVerdict is one canned Measure outcome the recorder replays in order.
@@ -181,17 +153,13 @@ type measureVerdict struct {
 }
 
 // benchRecorder records each side-effecting seam call so the tests can assert
-// warmup-discard counts, void-run exclusion, and the --ab always-restore final
-// op. It clones the backendswap swapRecorder/callOrder discipline.
+// warmup-discard counts and void-run exclusion.
 type benchRecorder struct {
 	callOrder    []string
 	measureCalls int
-	specs        []Spec // the spec each benchN side received (--ab identical-spec)
 
 	verdicts []measureVerdict // replayed in order across ALL measured (non-warmup) runs
 	vIdx     int
-
-	currentBE string // backend in the loaded config (orig for --ab restore)
 }
 
 // next pops the next canned verdict; once exhausted it repeats the last one so a
@@ -207,11 +175,8 @@ func (r *benchRecorder) next() measureVerdict {
 	return v
 }
 
-// newBenchStub builds a single-backend Deps (Switch/Restore nil) wired to rec.
+// newBenchStub builds a Deps wired to rec.
 func newBenchStub(rec *benchRecorder) Deps {
-	if rec.currentBE == "" {
-		rec.currentBE = "vulkan"
-	}
 	return Deps{
 		Measure: func(_ context.Context) (RunTimings, bool, string, error) {
 			rec.measureCalls++
@@ -219,55 +184,7 @@ func newBenchStub(rec *benchRecorder) Deps {
 			v := rec.next()
 			return v.t, v.resident, "", v.err
 		},
-		LoadConfig: func() (config.VillaConfig, error) {
-			return config.VillaConfig{Model: "preserved-model", Backend: rec.currentBE}, nil
-		},
 	}
-}
-
-// newBenchABStub builds an --ab Deps: Switch/Restore record their target onto
-// callOrder so TestBenchABRestoresOriginal can assert the final op restores orig.
-func newBenchABStub(rec *benchRecorder, switchErr error) Deps {
-	d := newBenchStub(rec)
-	d.Measure = func(_ context.Context) (RunTimings, bool, string, error) {
-		rec.measureCalls++
-		rec.callOrder = append(rec.callOrder, "measure")
-		v := rec.next()
-		return v.t, v.resident, "", v.err
-	}
-	d.OnSideStart = func(side string, spec Spec) {
-		rec.callOrder = append(rec.callOrder, "side:"+side)
-		rec.specs = append(rec.specs, spec)
-	}
-	d.Switch = func(_ context.Context, target string) error {
-		rec.callOrder = append(rec.callOrder, "switch:"+target)
-		return switchErr
-	}
-	d.Restore = func(_ context.Context, original string) error {
-		rec.callOrder = append(rec.callOrder, "restore:"+original)
-		return nil
-	}
-	return d
-}
-
-func lastOp(order []string, prefix string) string {
-	last := ""
-	for _, c := range order {
-		if strings.HasPrefix(c, prefix) {
-			last = c
-		}
-	}
-	return last
-}
-
-func countOp(order []string, op string) int {
-	n := 0
-	for _, c := range order {
-		if c == op {
-			n++
-		}
-	}
-	return n
 }
 
 // TestWarmupDiscarded: with Warmup=1, Reps=3 (all resident), the recorder shows
@@ -339,129 +256,6 @@ func TestVoidExhaustionWarn(t *testing.T) {
 	attemptBudget := 2*3 + 0
 	if rec.measureCalls > attemptBudget {
 		t.Errorf("measured runs %d exceeded the attempt cap %d (must be bounded)", rec.measureCalls, attemptBudget)
-	}
-}
-
-// TestIdenticalSpecBothSides: in --ab mode the recorder captures the Spec
-// passed to each side; both sides receive a byte-identical spec.
-func TestIdenticalSpecBothSides(t *testing.T) {
-	rec := &benchRecorder{currentBE: "vulkan"}
-	d := newBenchABStub(rec, nil)
-	// record the spec each side received by wrapping Measure-free: capture in benchN
-	// via a Switch boundary. Instead, assert through the recorder's specs slice,
-	// which Run fills per side.
-	spec := Spec{Reps: 2, Warmup: 1, Prompt: "hello", NPredict: 16, Seed: 7, Temp: 0.0, MinResident: 1}
-	res := Run(t.Context(), d, spec)
-	if res.AB == nil {
-		t.Fatalf("--ab Run must produce an ABResult, got %+v", res)
-	}
-	if len(rec.specs) != 2 {
-		t.Fatalf("expected both sides to record their spec, got %d", len(rec.specs))
-	}
-	if rec.specs[0] != rec.specs[1] {
-		t.Errorf("both --ab sides must receive an identical spec: A=%+v B=%+v", rec.specs[0], rec.specs[1])
-	}
-}
-
-// TestBenchABUnsetTargetPreservesOther: with spec.ABTarget == "" and an original
-// backend "vulkan", the --ab flip is the v1.1 other() 2-value swap — Run flips
-// d.Switch to "rocm" and ABResult.To == "rocm" (back-compat, the existing golden
-// semantics). This is the unset default that MUST NOT change.
-func TestBenchABUnsetTargetPreservesOther(t *testing.T) {
-	rec := &benchRecorder{currentBE: "vulkan", verdicts: []measureVerdict{
-		{t: RunTimings{PromptPerSec: 100, PredictedPerSec: 10}, resident: true},
-	}}
-	d := newBenchABStub(rec, nil)
-	res := Run(t.Context(), d, Spec{Reps: 1, Warmup: 0, MinResident: 1}) // ABTarget unset
-	if res.AB == nil {
-		t.Fatalf("--ab Run must produce an ABResult, got %+v", res)
-	}
-	if res.AB.From != "vulkan" {
-		t.Errorf("ABResult.From = %q, want %q (the loaded original)", res.AB.From, "vulkan")
-	}
-	if res.AB.To != "rocm" {
-		t.Errorf("unset ABTarget: ABResult.To = %q, want %q (other(orig) default)", res.AB.To, "rocm")
-	}
-	if got := lastOp(rec.callOrder, "switch:"); got != "switch:rocm" {
-		t.Errorf("unset ABTarget must flip to other(orig)=rocm, got switch op %q (order=%v)", got, rec.callOrder)
-	}
-}
-
-// TestBenchABExplicitTarget: with spec.ABTarget set to an arbitrary named backend
-// and an original that is NOT its other() opposite, Run flips d.Switch to the NAMED
-// target and ABResult.To equals that target (arbitrary-pair A/B — the capability
-// the v1.1 other() 2-value swap cannot express). From always equals the loaded original.
-func TestBenchABExplicitTarget(t *testing.T) {
-	rec := &benchRecorder{currentBE: "rocm-6.4.4", verdicts: []measureVerdict{
-		{t: RunTimings{PromptPerSec: 100, PredictedPerSec: 10}, resident: true},
-	}}
-	d := newBenchABStub(rec, nil)
-	res := Run(t.Context(), d, Spec{Reps: 1, Warmup: 0, MinResident: 1, ABTarget: "rocm-7.2.4"})
-	if res.AB == nil {
-		t.Fatalf("--ab Run must produce an ABResult, got %+v", res)
-	}
-	if res.AB.From != "rocm-6.4.4" {
-		t.Errorf("ABResult.From = %q, want %q (the loaded original)", res.AB.From, "rocm-6.4.4")
-	}
-	if res.AB.To != "rocm-7.2.4" {
-		t.Errorf("explicit ABTarget: ABResult.To = %q, want %q (the named target, NOT other(orig))", res.AB.To, "rocm-7.2.4")
-	}
-	if got := lastOp(rec.callOrder, "switch:"); got != "switch:rocm-7.2.4" {
-		t.Errorf("explicit ABTarget must flip to the NAMED target, got switch op %q (order=%v)", got, rec.callOrder)
-	}
-}
-
-// TestBenchABDeltasNeverBlended: with an explicit target, DeltaPP/DeltaTG are still
-// computed B−A per metric (never blended), and From is always the loaded original.
-func TestBenchABDeltasNeverBlended(t *testing.T) {
-	rec := &benchRecorder{currentBE: "rocm-6.4.4", verdicts: []measureVerdict{
-		{t: RunTimings{PromptPerSec: 100, PredictedPerSec: 10}, resident: true}, // side A
-		{t: RunTimings{PromptPerSec: 150, PredictedPerSec: 25}, resident: true}, // side B (after switch)
-	}}
-	d := newBenchABStub(rec, nil)
-	res := Run(t.Context(), d, Spec{Reps: 1, Warmup: 0, MinResident: 1, ABTarget: "rocm-7.2.4"})
-	if res.AB == nil {
-		t.Fatalf("--ab Run must produce an ABResult, got %+v", res)
-	}
-	if !approx(res.AB.DeltaPP, 50) {
-		t.Errorf("DeltaPP = %v, want 50 (B−A pp, never blended)", res.AB.DeltaPP)
-	}
-	if !approx(res.AB.DeltaTG, 15) {
-		t.Errorf("DeltaTG = %v, want 15 (B−A tg, never blended)", res.AB.DeltaTG)
-	}
-}
-
-// TestBenchABRestoresOriginal: an --ab run that ERRORS mid-way (second-side
-// Measure errors) still calls Restore(orig) exactly once as its FINAL backend op.
-func TestBenchABRestoresOriginal(t *testing.T) {
-	rec := &benchRecorder{currentBE: "vulkan", verdicts: []measureVerdict{
-		// side A: one resident run, then side B errors
-		{t: RunTimings{PromptPerSec: 100, PredictedPerSec: 10}, resident: true},
-		{t: RunTimings{}, resident: false, err: context.DeadlineExceeded},
-	}}
-	d := newBenchABStub(rec, nil)
-	res := Run(t.Context(), d, Spec{Reps: 1, Warmup: 0, MinResident: 1})
-	_ = res
-	last := lastOp(rec.callOrder, "restore:")
-	if last != "restore:vulkan" {
-		t.Fatalf("final backend op must be Restore(orig=vulkan), got order %v", rec.callOrder)
-	}
-	if countOp(rec.callOrder, "restore:vulkan") != 1 {
-		t.Errorf("Restore(orig) must fire exactly once, got order %v", rec.callOrder)
-	}
-	// And it must come AFTER the switch to the other backend.
-	switchIdx, restoreIdx := -1, -1
-	for i, c := range rec.callOrder {
-		if strings.HasPrefix(c, "switch:") {
-			switchIdx = i
-		}
-		if c == "restore:vulkan" {
-			restoreIdx = i
-		}
-	}
-	restoreAfterSwitch := switchIdx >= 0 && restoreIdx >= 0 && switchIdx < restoreIdx
-	if !restoreAfterSwitch {
-		t.Errorf("Restore(orig) must follow the Switch(other), got order %v", rec.callOrder)
 	}
 }
 

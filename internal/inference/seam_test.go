@@ -36,7 +36,7 @@ import (
 // covering the two optional render deltas.
 // The --jinja / --cache-reuse / sampling literals are the
 // same seam class as the existing llamaServerFlags: they MUST live ONLY in
-// backend_vulkan.go / backend_rocm.go (the appendCodingModeArgs helper). This regex
+// llama_server.go / backend_rocm.go (the appendToolsArgs helper). This regex
 // forbids them in any non-seam internal/* file AND in cmd/villa. It anchors on the
 // distinctive --jinja / --cache-reuse / --repeat-penalty tokens; --temp / --top-p /
 // --top-k are deliberately NOT anchored (too generic to match safely without false
@@ -78,25 +78,21 @@ func TestSeamGrepGate(t *testing.T) {
 		// sampling MUST stay behind the inference seam (appendCodingModeArgs). A leak into
 		// any non-seam internal/* file fails CI. Added in the SAME commit as the literals.
 		"coding-mode and speculation llama-server flags": seamFlagPattern(),
-		// kyuz0|docker.io/ already bind BOTH the Vulkan and the ROCm image tokens (the
-		// rocm image is docker.io/kyuz0/…:rocm-7.2.4@sha256:…). The rocm tag alternatives
-		// are added for EXPLICIT intent — a ROCm image tag leaking outside the seam must
-		// fail CI.
+		// kyuz0|docker.io/ already bind the ROCm image token (docker.io/kyuz0/…:rocm-10.0@
+		// sha256:…). The rocm tag alternatives are added for EXPLICIT intent — a ROCm
+		// image tag leaking outside the seam must fail CI.
 		//
 		// Image-CONTEXT anchoring (12-02): the ROCm tag alternatives are anchored to a
 		// `:` tag-separator prefix and/or an `@sha256` digest suffix so they match a real
-		// container IMAGE literal (`…:rocm-6.4.4@sha256:…`) but NOT a bare backend NAME
-		// config-VALUE (e.g. `case "rocm-6.4.4":` in render.go / a `--backend` help line).
-		// A config-value name is the same seam-clean class as bench.go's `vulkan`/`rocm`
-		// consts — it carries no image/device imperative. `rocm-6\.4\.4` covers BOTH the
-		// plain tag and the rocm-6.4.4-rocwmma suffix superset. The new image digest
-		// literals still land ONLY in the seam (backend_rocm.go), and the regex extended
-		// in the SAME commit; the kyuz0|docker.io/ alternatives remain
-		// an un-anchored backstop that catches any image string regardless of tag.
+		// container IMAGE literal (`…:rocm-10.0@sha256:…`) but NOT a bare backend NAME
+		// config-VALUE (e.g. `case "rocm-10.0":` / a `--backend` help line), which
+		// carries no image/device imperative. The kyuz0|docker.io/ alternatives remain
+		// an un-anchored backstop that catches any image string regardless of tag. The
+		// tags of the backends ADR-0048 removed left the list with them.
 		// leejet|stable-diffusion\.cpp (#312): the sd-server image literal may live
 		// only in orchestrate/image.go (allowlisted below, the managed-service
 		// precedent) or in the seam. Added in the SAME commit as the literal.
-		"container image literal": regexp.MustCompile(`kyuz0|docker\.io/|server-vulkan|:rocm-7\.2\.4|rocm-7\.2\.4@|:rocm-10\.0|rocm-10\.0@|:rocm-6\.4\.4|rocm-6\.4\.4@|rocm7-nightlies|leejet|stable-diffusion\.cpp`),
+		"container image literal": regexp.MustCompile(`kyuz0|docker\.io/|server-vulkan|:rocm-10\.0|rocm-10\.0@|rocm7-nightlies|leejet|stable-diffusion\.cpp`),
 		"container device args":   regexp.MustCompile(`--device\s+/dev/dri|--group-add|keep-groups`),
 		"podman invocation":       regexp.MustCompile(`exec\.Command\(\s*"podman"|"podman".*\b(run|stop|logs)\b`),
 	}
@@ -289,6 +285,46 @@ func TestROCmMarkerPresence(t *testing.T) {
 	for _, want := range []string{"ROCm0", "HSA_OVERRIDE_GFX_VERSION", "/dev/kfd"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("backend_rocm.go is missing required ROCm marker %q (the seam must hold it)", want)
+		}
+	}
+}
+
+// TestVulkanAccessOnlyInImageAndSTT guards ADR-0048's scope for what is left of
+// Vulkan: no chat unit runs it any more, so the Vulkan device set and markers are
+// reached only from the files that render or prove villa-image and villa-stt, until
+// their ROCm moves land. A new caller elsewhere is a Vulkan path coming back.
+func TestVulkanAccessOnlyInImageAndSTT(t *testing.T) {
+	allowed := map[string]bool{
+		"cmd/villa/install_image.go":    true,
+		"cmd/villa/voice.go":            true,
+		"internal/orchestrate/image.go": true,
+		"internal/orchestrate/voice.go": true,
+	}
+	accessor := regexp.MustCompile(`inference\.Vulkan(GPUAccess|Markers)\(`)
+	for _, dir := range []string{"../../cmd/villa", "../../internal"} {
+		err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			rel, err := filepath.Rel("../..", path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if strings.HasPrefix(rel, "internal/inference/") || allowed[rel] {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if accessor.Match(data) {
+				t.Errorf("%s reaches the Vulkan device set or markers; only the image and STT paths may (ADR-0048)", rel)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

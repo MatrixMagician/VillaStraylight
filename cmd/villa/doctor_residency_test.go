@@ -74,7 +74,7 @@ func stubSleepingPodman(t *testing.T, seconds string) {
 // finishes before the settle is joined unsampled and degrades to the typed-Unknown
 // WARN, never an idle-sampled verdict.
 func TestSearchResidencySamplesARoundThatOutlastsTheSettle(t *testing.T) {
-	cfg := config.VillaConfig{Backend: "vulkan", Model: "qwen3", Ctx: 131072, WebSearchEnabled: true}
+	cfg := config.VillaConfig{Backend: "rocm", Model: "qwen3", Ctx: 131072, WebSearchEnabled: true}
 
 	t.Run("a round outlasting the settle is sampled", func(t *testing.T) {
 		stubSleepingPodman(t, "1.5")

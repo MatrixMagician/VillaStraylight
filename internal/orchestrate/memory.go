@@ -33,19 +33,11 @@ const qdrantImage = "docker.io/qdrant/qdrant:v1.18.2-unprivileged@sha256:b79aaa4
 // orchestrate managed-service seam, mirroring OpenWebUIImage.
 func QdrantImage() string { return qdrantImage }
 
-// embedImage is the digest-pinned image villa-embed serves the embeddings llama-server
-// from. It is a DELIBERATELY INDEPENDENT const: the literal is byte-identical to
-// the kyuz0 Strix-Halo Vulkan RADV `vulkanImage` in internal/inference/backend_vulkan.go,
-// but it is NOT a reference into the inference backend seam — keeping it a separate
-// managed-service const keeps TestSeamGrepGate semantics clean (a managed-service image,
-// not a GPU-backend token).
-//
-// ENFORCEMENT: that equality is asserted by TestEmbedderAndVulkanShareOneVettedPin in
-// internal/pins/drift_test.go, which compares both VETTED pins through the table's
-// accessors. It used to be a bare `// == vulkanImage` line, which nothing checked —
-// advancing one literal and not the other silently made the claim false. If the two
-// roles legitimately diverge, delete that test; a deleted test is visible in a diff
-// in a way an unenforced comment never was.
+// embedImage is the digest-pinned image villa-embed (and villa-rerank) serve the
+// embeddings llama-server from: the kyuz0 Strix-Halo vulkan-radv toolbox, run on the
+// CPU with no device. It is a managed-service const, not a GPU-backend token, which
+// keeps TestSeamGrepGate semantics clean. It was the same digest as the Vulkan
+// inference backend until ADR-0048 removed that backend.
 const embedImage = "docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd5994e73d40d9af168a81f560ebb13590c060ee0ea62262388ef3ecfc5ab"
 
 // EmbedImage returns the digest-pinned villa-embed image (mirrors QdrantImage()/

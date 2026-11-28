@@ -129,39 +129,24 @@ func TestRenderVoiceUnitsAfterInferproxyBeforeSandboxNetwork(t *testing.T) {
 	}
 }
 
-// TestSTTDeviceLinesAreTheInferenceUnitsOwn: villa-stt's device passthrough is read
-// out of the Vulkan inference seam, so it equals the Vulkan inference unit's
-// AddDevice lines and stays Vulkan's when the chat model runs on ROCm. No device,
-// group or security literal may be typed into the voice render path itself.
-func TestSTTDeviceLinesAreTheInferenceUnitsOwn(t *testing.T) {
-	vulkan, err := Render(voiceFixtureInput())
+// TestSTTDeviceLinesAreTheVulkanSet: villa-stt's device passthrough is read out of
+// the seam's Vulkan set (ADR-0048 scopes it to villa-image and villa-stt), so it is
+// Vulkan's devices while the chat model runs on ROCm. No device, group or security
+// literal may be typed into the voice render path itself.
+func TestSTTDeviceLinesAreTheVulkanSet(t *testing.T) {
+	units, err := Render(voiceFixtureInput())
 	if err != nil {
-		t.Fatalf("Render(vulkan): %v", err)
+		t.Fatalf("Render: %v", err)
 	}
-	want := lines(unitByName(t, vulkan, "villa-llama.container").Text, "AddDevice=")
-	if len(want) == 0 {
-		t.Fatal("the Vulkan inference unit renders no AddDevice line; nothing to compare")
+	var want []string
+	for _, d := range inference.VulkanGPUAccess().Devices {
+		want = append(want, "AddDevice="+d)
 	}
-	if got := lines(unitByName(t, vulkan, "villa-stt.container").Text, "AddDevice="); !slices.Equal(got, want) {
-		t.Errorf("villa-stt AddDevice = %q, want the Vulkan inference unit's %q", got, want)
+	if got := lines(unitByName(t, units, "villa-stt.container").Text, "AddDevice="); !slices.Equal(got, want) {
+		t.Errorf("villa-stt AddDevice = %q, want the Vulkan set %q", got, want)
 	}
 
-	rocmIn := voiceFixtureInput()
-	rocm, err := inference.BackendFor("rocm")
-	if err != nil {
-		t.Fatalf("BackendFor(rocm): %v", err)
-	}
-	rocmIn.Backend = rocm
-	rocmIn.Cfg.Backend = "rocm"
-	rocmUnits, err := Render(rocmIn)
-	if err != nil {
-		t.Fatalf("Render(rocm): %v", err)
-	}
-	if got := lines(unitByName(t, rocmUnits, "villa-stt.container").Text, "AddDevice="); !slices.Equal(got, want) {
-		t.Errorf("with ROCm chat, villa-stt AddDevice = %q, want Vulkan's %q", got, want)
-	}
-
-	stt := unitByName(t, vulkan, "villa-stt.container").Text
+	stt := unitByName(t, units, "villa-stt.container").Text
 	for _, key := range []string{"GroupAdd=", "PodmanArgs=", "PublishPort="} {
 		if strings.Contains(stt, key) {
 			t.Errorf("villa-stt carries %q; it needs the device and nothing more:\n%s", key, stt)

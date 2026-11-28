@@ -83,7 +83,7 @@ func (h *toolHost) deps() Deps {
 // bearer yet, the state `villa install --tool-server` or a hand edit leaves behind.
 func toolCfg() config.VillaConfig {
 	return config.VillaConfig{
-		Model: "chat", Quant: "q", Ctx: 8192, Backend: "vulkan",
+		Model: "chat", Quant: "q", Ctx: 8192, Backend: "rocm",
 		MemoryEnabled: true, EmbeddingModel: "nomic-embed-text-v1.5", EmbeddingDim: 768,
 		WebSearchEnabled: true,
 		ToolServer:       true,
@@ -330,7 +330,7 @@ func TestRenderHandsTheRecallScopeDirToTheRenderer(t *testing.T) {
 	h := &host{}
 	d := h.deps()
 	d.RecallScopeDir = func() string { return "/data/recall-scope" }
-	if _, err := Render(d, config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "vulkan"}); err != nil {
+	if _, err := Render(d, config.VillaConfig{Model: "chat", Ctx: 8192, Backend: "rocm"}); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	if h.input.RecallScopeDir != "/data/recall-scope" {

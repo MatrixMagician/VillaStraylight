@@ -65,22 +65,32 @@ func TestRenderImageUnit(t *testing.T) {
 	}
 }
 
-// TestRenderImageUnitSharesTheChatUnitsDeviceAccess: the image unit's AddDevice,
-// GroupAdd and PodmanArgs lines are the chat unit's own, so the two GPU consumers
-// cannot drift apart on the rootless device contract.
-func TestRenderImageUnitSharesTheChatUnitsDeviceAccess(t *testing.T) {
+// TestRenderImageUnitCarriesTheVulkanDeviceAccess: the image unit's AddDevice,
+// GroupAdd and PodmanArgs lines are exactly the seam's Vulkan set (ADR-0048 scopes it
+// to villa-image and villa-stt), never the chat unit's ROCm set: no /dev/kfd and no
+// security option.
+func TestRenderImageUnitCarriesTheVulkanDeviceAccess(t *testing.T) {
 	units, err := Render(imageFixtureInput())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	img := unitByName(t, units, "villa-image.container").Text
-	chat := unitByName(t, units, "villa-llama.container").Text
-	for _, line := range strings.Split(chat, "\n") {
-		if strings.HasPrefix(line, "AddDevice=") || strings.HasPrefix(line, "GroupAdd=") || strings.HasPrefix(line, "PodmanArgs=") {
-			if !strings.Contains(img, line+"\n") {
-				t.Errorf("chat unit line %q is absent from the image unit", line)
-			}
-		}
+	img := unitByName(t, units, "villa-image.container")
+	gpu := inference.VulkanGPUAccess()
+	var wantDev, wantGroup []string
+	for _, d := range gpu.Devices {
+		wantDev = append(wantDev, "AddDevice="+d)
+	}
+	for _, g := range gpu.Groups {
+		wantGroup = append(wantGroup, "GroupAdd="+g)
+	}
+	if got := lines(img.Text, "AddDevice="); !slices.Equal(got, wantDev) {
+		t.Errorf("image AddDevice = %q, want the Vulkan set %q", got, wantDev)
+	}
+	if got := lines(img.Text, "GroupAdd="); !slices.Equal(got, wantGroup) {
+		t.Errorf("image GroupAdd = %q, want the Vulkan set %q", got, wantGroup)
+	}
+	if got := lines(img.Text, "PodmanArgs="); len(got) != 0 {
+		t.Errorf("image unit renders %q; the Vulkan set carries no security option", got)
 	}
 }
 

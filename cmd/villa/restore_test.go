@@ -78,7 +78,7 @@ func writeTestArchive(t *testing.T, path string, m backup.ManifestInput, cfgTOML
 func fakeRestoreDeps(verdict prove.Verdict) backup.RestoreDeps {
 	return backup.RestoreDeps{
 		OpenWebUIServiceName: openWebUIServiceName,
-		LoadConfig:           func() (config.VillaConfig, error) { return config.VillaConfig{Backend: "vulkan", Model: "m"}, nil },
+		LoadConfig:           func() (config.VillaConfig, error) { return config.VillaConfig{Backend: "rocm", Model: "m"}, nil },
 		SaveConfig:           func(config.VillaConfig) error { return nil },
 		VolumeExport:         func(_, _ string) error { return nil },
 		VolumeImport:         func(_, _ string) error { return nil },
@@ -142,7 +142,7 @@ func baseRestoreInput(t *testing.T, path string) backup.RestoreInput {
 	}
 }
 
-var restoreCfgTOML = []byte("model = \"m\"\nbackend = \"vulkan\"\nctx = 4096\n")
+var restoreCfgTOML = []byte("model = \"m\"\nbackend = \"rocm\"\nctx = 4096\n")
 
 // TestRestoreRequiresPositionalArchive asserts the command requires exactly one
 // positional archive arg.
@@ -338,7 +338,7 @@ func TestRestoreOutputMemoryNotPresent(t *testing.T) {
 func TestRestoreOutputMemoryRestored(t *testing.T) {
 	dir := t.TempDir()
 	arch := filepath.Join(dir, "b.tar")
-	memTOML := []byte("model = \"m\"\nbackend = \"vulkan\"\nctx = 4096\nmemory_enabled = true\n")
+	memTOML := []byte("model = \"m\"\nbackend = \"rocm\"\nctx = 4096\nmemory_enabled = true\n")
 	writeTestArchiveMem(t, arch, matchingManifestInput(), memTOML, []byte("owui"), []byte("qdrant"), []byte("recall"))
 
 	in := baseRestoreInput(t, arch)
@@ -460,7 +460,7 @@ func stubPodmanVolume(t *testing.T, fn func(args []string) (string, error)) {
 // ones the current (agent-off, web-search-off) install wires, and whose qdrant
 // existence is the tri-state check's answer.
 func TestLiveRestoreAssemblesTheInput(t *testing.T) {
-	scratchVillaHome(t, "backend = \"vulkan\"\n")
+	scratchVillaHome(t, "backend = \"rocm\"\n")
 	stubPodmanVolume(t, func([]string) (string, error) { return "", nil }) // volume exists
 	arch := filepath.Join(t.TempDir(), "b.tar")
 	if err := os.WriteFile(arch, []byte("x"), 0o600); err != nil {
@@ -658,7 +658,7 @@ func TestBackupRestoreRoundTripsEvalBaselines(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			scratchVillaHome(t, "backend = \"vulkan\"\n")
+			scratchVillaHome(t, "backend = \"rocm\"\n")
 			stubPodmanVolume(t, func([]string) (string, error) { return "", nil })
 			store := evalstore.Path()
 			if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
@@ -758,7 +758,7 @@ func newerEvalDoc(t *testing.T) []byte {
 // proof), whose confirmation records each prompt and answers with answer.
 func evalRestoreOverCurrent(t *testing.T, current []byte, bypass, answer bool, prompts *[]string) (string, func() (int, string, string)) {
 	t.Helper()
-	scratchVillaHome(t, "backend = \"vulkan\"\n")
+	scratchVillaHome(t, "backend = \"rocm\"\n")
 	stubPodmanVolume(t, func([]string) (string, error) { return "", nil })
 	store := evalstore.Path()
 	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {

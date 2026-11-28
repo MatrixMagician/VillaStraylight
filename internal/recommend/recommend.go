@@ -25,28 +25,9 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/voice"
 )
 
-// defaultBackend is the inference backend recommended for gfx1151. ROCm
-// is the default; Vulkan RADV remains selectable as an explicit opt-in fallback.
+// defaultBackend is the inference backend recommended for gfx1151: ROCm 10.0, the
+// one runtime villa ships (ADR-0048).
 const defaultBackend = "rocm"
-
-// fallbackBackend is the backend recommended INSTEAD of the ROCm default when the
-// host is confidently not ROCm-ready (finalizeRecommendation). Vulkan RADV has the
-// widest hardware/driver compatibility, so it is the safe landing spot.
-const fallbackBackend = "vulkan"
-
-// IsROCmFamily reports whether a recommended/persisted backend name is ROCm-family.
-// It deliberately mirrors inference.IsROCmFamily rather than importing it: recommend
-// is a pure fit-math package with no dependency on the inference seam, and the two
-// enumerate the same NAME strings (never an image literal). The empty string counts
-// because it resolves to the default ROCm backend.
-func IsROCmFamily(name string) bool {
-	switch name {
-	case "", "rocm", "rocm-10.0", "rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma":
-		return true
-	default:
-		return false
-	}
-}
 
 // Web-search reservation constants (31-RESEARCH Assumption A6). The
 // reservation is deliberately CONSERVATIVE — over-reserving keeps the chat model
@@ -125,17 +106,14 @@ const (
 	ROCmAdviceVerifyBench ROCmAdvice = "verify-with-bench"
 )
 
-// rocmAdviceNote is the LOCKED honesty-safe Note copy (RESEARCH Pattern 4).
-// It points the user at `villa bench --ab` and deliberately contains none of
-// "faster"/"guaranteed"/"speed-up" — ROCm's win is prompt-processing-weighted and
-// token generation may regress (on-hardware UAT Δtg −11.15). Since ROCm is the
-// DEFAULT backend, the copy describes the selected pick rather than pitching an
-// opt-in, and still refuses to claim a win: the honest answer is to measure. Tested.
-const rocmAdviceNote = "ROCm: this host looks ROCm-ready, so the default rocm backend is selected. It is prompt-processing-weighted — token generation may not improve (and can regress vs vulkan). Verify on your model with: villa bench --ab"
+// rocmAdviceNote is the LOCKED honesty-safe Note copy (RESEARCH Pattern 4). It
+// deliberately contains none of "faster"/"guaranteed"/"speed-up": it describes the
+// pick and points at a measurement rather than claiming a throughput. Tested.
+const rocmAdviceNote = "ROCm: this host looks ROCm-ready; ROCm 10.0 is the inference backend. Verify its throughput on your model with: villa bench"
 
 // rocmVerifyNote is the verify-with-bench Note: same honesty discipline, but it
 // makes no readiness claim because at least one signal is unevaluable.
-const rocmVerifyNote = "ROCm: readiness could not be fully evaluated on this host, so the default rocm backend is kept (an unproven signal is not treated as a failure). If inference misbehaves, fall back with: villa backend set vulkan. Compare the two with: villa bench --ab"
+const rocmVerifyNote = "ROCm: readiness could not be fully evaluated on this host, so ROCm 10.0 is kept (an unproven signal is not treated as a failure). Check it with: villa preflight --backend rocm, then measure with: villa bench"
 
 // Recommendation is the result of Pick — and the --json / Phase-5 dashboard
 // contract. A golden-file test guards its shape. Every fit term is
@@ -554,16 +532,9 @@ func webSearchReservation(web webSearchInputs) (uint64, []string) {
 // Backend is set. It performs no I/O: the advice is folded from p.ROCmReadiness
 // already in hand.
 //
-// It reassigns rec.Backend in EXACTLY ONE direction: the safe fallback off the ROCm
-// default onto Vulkan RADV when the host is CONFIDENTLY not ROCm-ready (every
-// readiness signal Known and at least one Known-bad — the same withheld-advice
-// condition deriveROCmAdvice reports, whose Note names the blocker). Since ROCm is
-// now the default backend, recommending it to a host that provably cannot run it
-// would hand the user a broken first install. It NEVER goes the other way: no
-// readiness fold can auto-select ROCm over an explicit choice, and an unevaluable
-// signal (the off-hardware default) never triggers the fallback — unknown must not
-// silently downgrade a working ROCm host (no-false-red, mirroring the no-false-green
-// discipline in deriveROCmAdvice). EVERY Pick return path
+// It never reassigns rec.Backend: there is no other runtime to fall back to
+// (ADR-0048), so a host that is confidently not ROCm-ready keeps rocm and the Note
+// names the blocker. EVERY Pick return path
 // including the no-envelope refusal — flows through here, so the memory
 // fields and the coder block are stamped unconditionally (the refusal path
 // passes the conservative-floor block: fits:false / residency:"shared").
@@ -584,13 +555,6 @@ func finalizeRecommendation(rec Recommendation, p detect.HostProfile, res []Rese
 	rec.ROCmAdvice = advice
 	if note != "" {
 		rec.ROCmNote = note
-	}
-	// Confidently-not-ROCm-ready → fall back to Vulkan RADV (see the doc comment).
-	// deriveROCmAdvice withholds advice ("") ONLY in that all-Known-with-a-blocker
-	// case, so the empty advice is the precise, single-sourced signal here; the
-	// accompanying Note already names the blocker for the user.
-	if advice == "" && IsROCmFamily(rec.Backend) {
-		rec.Backend = fallbackBackend
 	}
 	return rec
 }
@@ -631,7 +595,7 @@ func deriveROCmAdvice(r detect.ROCmReadiness) (ROCmAdvice, string) {
 	// Unknown wins over not-ready (no false-green): only withhold-with-blocker when
 	// every signal is Known and at least one is bad.
 	if !sawUnknown && blocker != "" {
-		return "", fmt.Sprintf("ROCm: not ready on this host — blocked by %s. Falling back to the vulkan backend; re-check after resolving it (run villa status).", blocker)
+		return "", fmt.Sprintf("ROCm: not ready on this host — blocked by %s. ROCm 10.0 is the only inference backend (ADR-0048): resolve it before installing (run villa preflight --backend rocm).", blocker)
 	}
 	if sawUnknown {
 		return ROCmAdviceVerifyBench, rocmVerifyNote

@@ -328,7 +328,7 @@ func TestDashboardURLNonZeroFromZeroedConfig(t *testing.T) {
 	zeroed := `model = "qwen3-35b-a3b-moe-64"
 quant = "UD-Q4_K_M"
 ctx = 131072
-backend = "vulkan"
+backend = "rocm"
 dashboard_addr = ""
 dashboard_port = 0
 chat_port = 0
@@ -367,15 +367,14 @@ func runRecommend(t *testing.T, args []string) {
 	}
 }
 
-// TestRenderRecommendWithheldAdviceExplainsBackendFallback guards the human-render
-// branch for the ONE case where readiness changes the recommended backend: a
-// confidently-not-ROCm-ready host is recommended vulkan instead of the rocm default,
-// and reports advice "" plus a Note naming the blocker. Gating that Note behind a
-// non-empty advice (the shape that was correct while ROCm was opt-in) would print
-// nothing at all and silently move the user off the default backend with no reason.
-func TestRenderRecommendWithheldAdviceExplainsBackendFallback(t *testing.T) {
+// TestRenderRecommendWithheldAdviceNamesTheBlocker guards the human-render branch
+// for a confidently-not-ROCm-ready host: it reports advice "" plus a Note naming the
+// blocker, and keeps rocm, the one runtime (ADR-0048). Gating that Note behind a
+// non-empty advice would print nothing at all, and the user would install onto a host
+// villa already knew could not run it.
+func TestRenderRecommendWithheldAdviceNamesTheBlocker(t *testing.T) {
 	rec := fixtureRecommendation()
-	rec.Backend = "vulkan"
+	rec.Backend = "rocm"
 	rec.ROCmAdvice = "" // withheld: confidently not ROCm-ready
 	rec.ROCmNote = "ROCm: not ready on this host — blocked by kernel floor."
 
@@ -387,8 +386,8 @@ func TestRenderRecommendWithheldAdviceExplainsBackendFallback(t *testing.T) {
 	if !strings.Contains(out, "blocked by kernel floor") {
 		t.Errorf("withheld advice must still surface the blocker Note, got:\n%s", out)
 	}
-	if !strings.Contains(out, "vulkan") {
-		t.Errorf("the fallback render must name the recommended backend, got:\n%s", out)
+	if !strings.Contains(out, "backend rocm") {
+		t.Errorf("the render must name the recommended backend, got:\n%s", out)
 	}
 }
 

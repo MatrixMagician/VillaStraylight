@@ -15,7 +15,6 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
-	"github.com/MatrixMagician/VillaStraylight/internal/preflight"
 	"github.com/MatrixMagician/VillaStraylight/internal/prove"
 	"github.com/MatrixMagician/VillaStraylight/internal/recommend"
 	"github.com/MatrixMagician/VillaStraylight/internal/residency"
@@ -121,10 +120,10 @@ func captureUnits(stack stackapply.Deps) func(config.VillaConfig) (map[string]st
 	}
 }
 
-// backend.go is the cmd-tier `villa backend` noun: the live host wiring that drives
-// the pure internal/backendswap transactional core (Plan 08-01). It holds the ONE
-// genuinely new composition — liveProve — plus the cobra surface (set/show/--dry-run),
-// the Result→exit mapping, and liveBackendSwapDeps (Task 08-02-02).
+// backend.go is the cmd-tier `villa backend` noun and the live host wiring of the
+// swap transaction frame: liveTxDeps, liveProve, and liveBackendSwapDeps, which drive
+// the internal/backendswap cores (speculation set, tools-mode). `villa backend set`
+// is gone (ADR-0048): ROCm 10.0 is the one runtime, so `show` is all the noun keeps.
 //
 // CRITICAL — backend-marker discipline (T-8-11): this file must stay LITERAL-FREE of
 // backend marker tokens (the per-backend residency device token, the HSA override env
@@ -181,7 +180,7 @@ func liveProve(ctx context.Context, target string) prove.Verdict {
 		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
 	}
 
-	// liveProve is the SHARED cutover gate — backend set, model swap, `villa
+	// liveProve is the SHARED cutover gate — speculation set, model swap, `villa
 	// update`'s proveInference, tools-mode and restore all route through this ONE
 	// call, so the authenticated client bound here covers all of them at once.
 	return residency.ProveCutover(ctx, liveResidencyDeps(inferenceClient(cfg)), proven)
@@ -222,28 +221,16 @@ func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.
 	}, nil
 }
 
-// ---------------------------------------------------------------------------
-// backend noun (BSET-01/02/03): `villa backend set <rocm|rocm-10.0|rocm-7.2.4|rocm-6.4.4|rocm-6.4.4-rocwmma|vulkan> [--dry-run]` and
-// `villa backend show`. Cloned from the model.go swap noun: RunE returns the mapped
-// exit code (body RETURNS the int so tests assert output+code without a subprocess),
-// the Result→exit mapping mirrors runModelSwap, and the live Deps wire every host
-// seam to the proven in-repo primitives.
-// ---------------------------------------------------------------------------
-
-// newBackend builds the `villa backend` noun and its show/set subcommands. The noun
-// name does not collide with the Phase-3 lifecycle verbs.
+// newBackend builds the `villa backend` noun. Its one subcommand reports the backend;
+// there is nothing to switch to since ADR-0048.
 func newBackend() *cobra.Command {
 	backend := &cobra.Command{
 		Use:   "backend",
-		Short: "Inspect and switch the inference GPU backend (vulkan/rocm)",
-		Long: "Show the active inference backend or switch it with a transactional cutover: `set <backend>` " +
-			"swaps ONLY the villa-llama unit (model/quant/context preserved), refuses-with-remediation on a " +
-			"fit or ROCm-preflight failure, and rolls back verbatim if the new backend does not prove healthy " +
-			"(a real generation probe + GPU-residency proof within a bounded timeout). --dry-run previews the " +
-			"target/fit/preflight without mutating anything.",
-		Args: cobra.NoArgs,
+		Short: "Show the inference GPU backend (ROCm 10.0)",
+		Long:  "Show the active inference backend and its pinned image. ROCm 10.0 is the one GPU runtime villa ships (ADR-0048).",
+		Args:  cobra.NoArgs,
 	}
-	backend.AddCommand(newBackendShow(), newBackendSet())
+	backend.AddCommand(newBackendShow())
 	return backend
 }
 
@@ -310,121 +297,9 @@ func runBackendShow(cmd *cobra.Command, asJSON bool) int {
 	return exitPass
 }
 
-// newBackendSet builds `villa backend set <rocm|rocm-10.0|rocm-7.2.4|rocm-6.4.4|rocm-6.4.4-rocwmma|vulkan> [--dry-run]`: the
-// transactional cutover. RunE returns the mapped exit code via os.Exit; the body of
-// runBackendSet returns the int so tests drive it without a subprocess.
-func newBackendSet() *cobra.Command {
-	var dryRun, force bool
-	cmd := &cobra.Command{
-		Use:   "set <backend>",
-		Short: "Switch the inference backend transactionally (capture → mutate → prove → rollback)",
-		Long: "Switch the inference backend (rocm — the default, rocm-10.0, rocm-7.2.4, rocm-6.4.4, rocm-6.4.4-rocwmma, or the " +
-			"vulkan fallback) on the running install: re-check the PRESERVED " +
-			"model against the target envelope (refuse-with-remediation if it no longer fits), run the ROCm " +
-			"preflight for any ROCm-family target, capture the prior unit verbatim, persist config + regenerate ONLY the " +
-			"villa-llama unit + restart it, and PROVE the cutover (real generation probe + GPU-residency proof " +
-			"within a bounded timeout). Any mutate error or a non-pass proof rolls back verbatim — a failed " +
-			"switch is a no-op to the running stack. Exits 0 on switch/no-op, 1 on refusal/error/rollback. " +
-			"--dry-run previews target/fit/preflight and mutates nothing.",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			d := liveBackendSwapDeps()
-			d.Tx.Force = force
-			os.Exit(runBackendSet(cmd, args[0], dryRun, d))
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview target/fit/preflight without persisting, regenerating, or restarting anything")
-	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
-	return cmd
-}
-
-// runBackendSet performs the dry-run preview OR the transactional switch and RETURNS
-// the exit code. The dry-run branch is FIRST and side-effect-free; the real branch
-// delegates to backendswap.Run and maps the typed Result to exit codes + messages
-// (clone of runModelSwap). The body returns the int (no os.Exit) so tests assert
-// output+code.
-func runBackendSet(cmd *cobra.Command, target string, dryRun bool, d *backendswap.Deps) int {
-	out := cmd.OutOrStdout()
-	errOut := cmd.ErrOrStderr()
-
-	// DRY-RUN FIRST: load config, compute the fit + (rocm) preflight verdicts, print
-	// {target, fit, preflight}, and write NOTHING (no SaveConfig/ReconcileAndWrite/
-	// Restart/CaptureUnits). A dry run has zero side effects (BSET-03).
-	if dryRun {
-		cfg, err := d.Tx.LoadConfig()
-		if err != nil {
-			fmt.Fprintf(errOut, "backend set: load config: %v\n", err)
-			return exitBlocked
-		}
-		fmt.Fprintf(out, "dry-run: would switch backend %s -> %s (model %q preserved)\n", cfg.Backend, target, cfg.Model)
-
-		fitOK, fitReason := d.FitsModel(cfg)
-		if fitOK {
-			fmt.Fprintf(out, "  fit:       PASS — %q fits the target envelope\n", cfg.Model)
-		} else {
-			fmt.Fprintf(out, "  fit:       FAIL — %s\n", fitReason)
-		}
-
-		// PreflightROCm is meaningful only for a rocm target; the live seam short-circuits
-		// ok=true otherwise. Report it against the would-be target backend.
-		cfgTarget := cfg
-		cfgTarget.Backend = target
-		preOK, preReason := d.PreflightROCm(cfgTarget)
-		if preOK {
-			fmt.Fprintf(out, "  preflight: PASS\n")
-		} else {
-			fmt.Fprintf(out, "  preflight: FAIL — %s\n", preReason)
-		}
-		fmt.Fprintf(out, "dry-run: nothing written (no config persisted, no units regenerated, no restart)\n")
-		return exitPass
-	}
-
-	// REAL switch: the typed Result drives the exit mapping. The transaction frame
-	// holds the stack lock (ADR-0010) from its first config read to its rollback.
-	res := backendswap.Run(*d, target)
-	switch {
-	case res.Refused:
-		// A clean policy rejection (fit/preflight/capture) with zero side effects.
-		if res.Reason != "" {
-			fmt.Fprintf(errOut, "backend set: refusing to switch to %s — %s\n", target, res.Reason)
-		} else if res.Err != nil {
-			fmt.Fprintf(errOut, "backend set: refusing to switch to %s — %s failed: %v\n", target, res.FailedStep, res.Err)
-		} else {
-			fmt.Fprintf(errOut, "backend set: refusing to switch to %s\n", target)
-		}
-		return exitBlocked
-	case res.RolledBack:
-		// A mutate error or a non-pass prove verdict rolled back verbatim. Reason already
-		// folds in an honest rollback-incomplete message when the restore did not fully
-		// complete (Pitfall 5).
-		fmt.Fprintf(errOut, "backend set: switch to %s failed at %q — rolled back; prior backend (%s) restored\n",
-			target, res.FailedStep, res.From)
-		if res.Reason != "" {
-			fmt.Fprintf(errOut, "  detail: %s\n", res.Reason)
-		}
-		if res.Err != nil {
-			fmt.Fprintf(errOut, "  error:  %v\n", res.Err)
-		}
-		return exitBlocked
-	case res.Err != nil:
-		// A non-rollback failure path (defensive; Run rolls back mutate errors).
-		fmt.Fprintf(errOut, "backend set: switch to %s failed at %q: %v\n", target, res.FailedStep, res.Err)
-		return exitBlocked
-	case res.NoOp:
-		fmt.Fprintf(out, "already on %s — no change\n", target)
-		return exitPass
-	default: // Switched
-		fmt.Fprintf(out, "switched backend %s -> %s — config persisted, %s regenerated and restarted, cutover proven\n",
-			res.From, res.To, installServiceName)
-		return exitPass
-	}
-}
-
 // liveBackendSwapDeps wires the swap guards to the real host — the recommend
-// fit-math against the PRESERVED model and the ROCm preflight gate — over the live
-// transaction frame, whose lock blocks (acquireStackLock) and whose proof is
-// liveProve. bench --ab enters through the same deps.
+// fit-math against the PRESERVED model — over the live transaction frame, whose lock
+// blocks (acquireStackLock) and whose proof is liveProve.
 func liveBackendSwapDeps() *backendswap.Deps {
 	return &backendswap.Deps{
 		Tx: liveTxDeps(acquireStackLock),
@@ -437,7 +312,7 @@ func liveBackendSwapDeps() *backendswap.Deps {
 				return false, "catalog load failed"
 			}
 			// Memory inputs from the PRESERVED config threaded into the closure
-			// the backend-swap fit gate sees the same shrunken envelope.
+			// the swap fit gate sees the same shrunken envelope.
 			// The speculation mode is threaded from the SAME config, so
 			// `speculation set` gets ResolveSpeculation's refusal for an unqualified
 			// entry back through this gate as a non-fit with the note as the reason.
@@ -454,27 +329,6 @@ func liveBackendSwapDeps() *backendswap.Deps {
 				}
 			}
 			return false, fmt.Sprintf("needs %d bytes vs %d usable", rec.TotalBytes, rec.UsableEnvelopeBytes)
-		},
-		// PreflightROCm: meaningful only for a ROCm-family target. For any non-ROCm
-		// backend this short-circuits ok=true (zero side effects). For a ROCm-family backend
-		// it resolves the target image and runs the ROCm preflight against the REAL digest,
-		// refusing on the FIRST StatusFail with that check's Detail as the remediation.
-		PreflightROCm: func(cfg config.VillaConfig) (bool, string) {
-			if !inference.IsROCmFamily(cfg.Backend) {
-				return true, ""
-			}
-			// Resolve the target backend so the policy gate evaluates the ACTUAL
-			// digest against imageDeny. Fail-closed on an unknown name.
-			b, err := inference.BackendFor(cfg.Backend)
-			if err != nil {
-				return false, err.Error()
-			}
-			for _, c := range preflight.RunROCmForImage(detect.Probe(), b.Image()) {
-				if c.Status == preflight.StatusFail {
-					return false, c.Detail
-				}
-			}
-			return true, ""
 		},
 	}
 }

@@ -35,7 +35,7 @@ func swapCoder() CoderTarget {
 }
 
 func newModeFake(coding bool) *modeFake {
-	cfg := config.VillaConfig{Model: "chat-model", Ctx: 8192, Backend: "vulkan"}
+	cfg := config.VillaConfig{Model: "chat-model", Ctx: 8192, Backend: "rocm"}
 	if coding {
 		cfg.CodingMode, cfg.CoderModel, cfg.CoderQuant, cfg.CoderAgentCtx = true, "coder-30b", "Q4_K_M", 65536
 	}

@@ -20,7 +20,7 @@ import (
 // pass vacuously — a loop that denied everything would satisfy every other case
 // here, and that case proves consent is still reachable when actually given.
 func TestNoAccidentalConsent(t *testing.T) {
-	backend, _ := inference.BackendFor("vulkan")
+	backend, _ := inference.BackendFor("rocm")
 	in := wizardInput{
 		rec:     recommend.Recommendation{Model: "m", Quant: "q", ContextLen: 1},
 		backend: backend,

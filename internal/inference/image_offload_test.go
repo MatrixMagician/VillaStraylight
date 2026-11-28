@@ -42,7 +42,7 @@ func imageInput(journalText string, weight uint64) RunningOffloadInput {
 		JournalText:    journalText,
 		GTTUsedBytes:   detect.KnownBytes(42<<30, "mem_info_gtt_used"),
 		WeightBytes:    weight,
-		Markers:        VulkanBackend().ResidencyProof(),
+		Markers:        VulkanMarkers(),
 		GPUBusyPercent: detect.KnownInt(100, "gpu_busy_percent"),
 	}
 }
@@ -140,7 +140,7 @@ func TestRunningOffloadVerdictUnchangedByTheSharedFold(t *testing.T) {
 		JournalText:  readFixture(t, "load_tensors_vulkan.txt"),
 		GTTUsedBytes: detect.KnownBytes(23068672000, "mem_info_gtt_used"),
 		WeightBytes:  testWeightBytes,
-		Markers:      VulkanBackend().ResidencyProof(),
+		Markers:      VulkanMarkers(),
 	})
 	if v.Status != StatusPass {
 		t.Fatalf("status = %s (%s)", v.Status, v.Detail)

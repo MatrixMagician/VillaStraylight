@@ -5,15 +5,14 @@ package orchestrate
 // Kokoro-FastAPI on the CPU. Like memory.go and searxng.go, neither is an inference
 // Backend; each is a digest-pinned OSS service with its own template and view.
 //
-// villa-stt needs the GPU, so its device passthrough is READ from the Vulkan
-// inference backend through the same parser the inference unit uses, and only the
-// AddDevice values are kept: measured on the host, whisper-server transcribes on
-// Vulkan with the device alone, and a service that accepts uploads gets the least
-// privilege that works. No device literal is typed in this file or in the two
+// villa-stt needs the GPU, so its device passthrough is READ from the seam's Vulkan
+// device set (inference.VulkanGPUAccess), and only the devices are kept: measured on
+// the host, whisper-server transcribes on Vulkan with the device alone, and a service
+// that accepts uploads gets the least privilege that works. It is one of the two units
+// that still runs a Vulkan image (ADR-0048). No device literal is typed in this file or in the two
 // templates, and neither image literal matches the seam gate's image regex.
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -103,41 +102,17 @@ type ttsView struct {
 	Env           []envPair
 }
 
-// vulkanDeviceSet returns the Vulkan backend's AddDevice values. The RunSpec only
-// has to satisfy parseContainerArgs' all-fields-present check; everything else it
-// maps is discarded.
-func vulkanDeviceSet() ([]string, error) {
-	b, err := inference.BackendFor("vulkan")
-	if err != nil {
-		return nil, fmt.Errorf("orchestrate: villa-stt device set: %w", err)
-	}
-	cv, err := parseContainerArgs(b.Image(), b.ContainerArgs(inference.RunSpec{
-		ContainerName: voice.STT.Host,
-		ModelFile:     whisperModelFilename,
-		ModelsDir:     "/x",
-	}))
-	if err != nil {
-		return nil, fmt.Errorf("orchestrate: villa-stt device set: %w", err)
-	}
-	return cv.AddDevice, nil
-}
-
-// buildSttView assembles the villa-stt view from the resolved pin. It returns an
-// error, unlike the other managed views, because the device set is parsed.
-func buildSttView(image string) (sttView, error) {
-	devices, err := vulkanDeviceSet()
-	if err != nil {
-		return sttView{}, err
-	}
+// buildSttView assembles the villa-stt view from the resolved pin.
+func buildSttView(image string) sttView {
 	return sttView{
 		ContainerName: voice.STT.Host,
 		Image:         image,
 		Network:       closedNetworkAttach,
-		AddDevice:     devices,
+		AddDevice:     inference.VulkanGPUAccess().Devices,
 		Volume:        embedModelMount,
 		Entrypoint:    sttEntrypoint,
 		Exec:          buildSttExec(whisperModelFilename),
-	}, nil
+	}
 }
 
 // buildSttExec assembles whisper-server's arguments from fixed tokens. The port and

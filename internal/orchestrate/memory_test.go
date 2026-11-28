@@ -16,9 +16,9 @@ import (
 // never hand-typed in the test.
 func memoryFixtureInput() RenderInput {
 	return RenderInput{
-		Backend: inference.VulkanBackend(),
+		Backend: inference.ROCmBackendForTest(),
 		Cfg: config.VillaConfig{
-			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "vulkan",
+			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm",
 			MemoryEnabled:  true,
 			EmbeddingModel: "nomic-embed-text-v1.5",
 			EmbeddingDim:   768,

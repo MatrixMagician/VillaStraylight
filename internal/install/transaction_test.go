@@ -131,7 +131,7 @@ func TestCleanHostRollsBackToNothing(t *testing.T) {
 // TestReinstallRestoresThePriorStack: a failed upgrade must leave the working
 // install running, not a broken one.
 func TestReinstallRestoresThePriorStack(t *testing.T) {
-	priorCfg := config.VillaConfig{Model: "old-model", Backend: "vulkan"}
+	priorCfg := config.VillaConfig{Model: "old-model", Backend: "rocm"}
 	prior := CapturePrior(priorCfg, true,
 		map[string]string{"villa-llama.container": "[Container]\nImage=old\n"},
 		map[string]bool{"villa-llama.service": true},

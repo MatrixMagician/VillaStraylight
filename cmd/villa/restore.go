@@ -623,8 +623,8 @@ func liveRestoreWriteFile(path string, data []byte) error {
 }
 
 // liveRestoreProve is the offload-asserting restore-cutover gate (backup.RestoreDeps.Prove).
-// It adds the ONE thing restore proves that the other cutovers do not: a ROCm-family
-// target must still satisfy the ROCm preflight gate against the resolved image digest,
+// It adds the ONE thing restore proves that the other cutovers do not: the target
+// must still satisfy the ROCm preflight gate against the resolved image digest,
 // because the restored config may describe a host-prep state this host no longer has.
 // A BLOCK there is a prove FAIL -> rollback.
 //
@@ -635,26 +635,24 @@ func liveRestoreWriteFile(path string, data []byte) error {
 // core rolls back. All backend markers stay behind the inference seam. It adds NO new
 // outbound (status no_telemetry preserved).
 func liveRestoreProve(target string) prove.Verdict {
-	// (preflight) For a ROCm-family target, the restored host must still pass the ROCm
-	// preflight against the resolved image digest; a BLOCK is a prove FAIL.
-	if inference.IsROCmFamily(target) {
-		be, err := inference.BackendFor(target)
-		if err != nil {
-			return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
-		}
-		for _, c := range preflight.RunROCmForImage(detect.Probe(), be.Image()) {
-			// Fail the prove on the BLOCK tier using the EXACT canonical predicate
-			// `villa preflight`/install gates an install on (renderPreflight,
-			// cmd/villa/preflight.go: r.Status == StatusFail && r.Tier == TierBlock).
-			// In the preflight enum (internal/preflight/preflight.go) BLOCK is a TIER,
-			// not a distinct Status: StatusFail is "a confident known-bad" and is
-			// "only meaningful on TierBlock checks" — a BLOCK-tier check that cannot be
-			// EVALUATED downgrades to StatusWarn, never StatusFail. So this pairs
-			// the two conjuncts to mirror the install gate verbatim and stay auditable;
-			// a WARN-tier or could-not-verify result is intentionally NOT a prove fail.
-			if c.Status == preflight.StatusFail && c.Tier == preflight.TierBlock {
-				return prove.Verdict{Status: prove.StatusFail, Detail: "ROCm preflight: " + c.Detail}
-			}
+	// (preflight) The restored host must still pass the ROCm preflight against the
+	// resolved image digest; a BLOCK is a prove FAIL.
+	be, err := inference.BackendFor(target)
+	if err != nil {
+		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
+	}
+	for _, c := range preflight.RunROCmForImage(detect.Probe(), be.Image()) {
+		// Fail the prove on the BLOCK tier using the EXACT canonical predicate
+		// `villa preflight`/install gates an install on (renderPreflight,
+		// cmd/villa/preflight.go: r.Status == StatusFail && r.Tier == TierBlock).
+		// In the preflight enum (internal/preflight/preflight.go) BLOCK is a TIER,
+		// not a distinct Status: StatusFail is "a confident known-bad" and is
+		// "only meaningful on TierBlock checks" — a BLOCK-tier check that cannot be
+		// EVALUATED downgrades to StatusWarn, never StatusFail. So this pairs
+		// the two conjuncts to mirror the install gate verbatim and stay auditable;
+		// a WARN-tier or could-not-verify result is intentionally NOT a prove fail.
+		if c.Status == preflight.StatusFail && c.Tier == preflight.TierBlock {
+			return prove.Verdict{Status: prove.StatusFail, Detail: "ROCm preflight: " + c.Detail}
 		}
 	}
 

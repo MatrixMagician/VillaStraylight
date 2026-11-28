@@ -286,11 +286,11 @@ func TestLiveEvalImageResolvesThroughThePinPath(t *testing.T) {
 	if _, _, err := liveEvalImage(config.VillaConfig{Backend: "no-such-backend"}); err == nil {
 		t.Fatal("an unknown backend resolved")
 	}
-	want, err := inference.BackendFor("vulkan")
+	want, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, ref, err := liveEvalImage(config.VillaConfig{Backend: "vulkan"})
+	name, ref, err := liveEvalImage(config.VillaConfig{Backend: "rocm"})
 	if err != nil || name != want.Name() || ref != want.Image() {
 		t.Errorf("liveEvalImage = %q, %q, %v; want %q, %q", name, ref, err, want.Name(), want.Image())
 	}

@@ -68,26 +68,9 @@ type containerView struct {
 	Exec          string
 }
 
-// backendLabel maps a backend's seam-sourced Name() ("vulkan"/"rocm") to the human
-// Description= label this package renders. The label strings are THIS project's unit
-// documentation (not backend imperatives), but the SELECTION is keyed off Backend.Name()
-// through the seam so render.go never re-types a backend's identity. The Vulkan label
-// reproduces the historical "(Vulkan RADV)" parenthetical byte-for-byte so the Vulkan
-// golden stays unchanged (ROCM-03 additivity).
-func backendLabel(name string) string {
-	switch name {
-	case "rocm", "rocm-10.0":
-		return "ROCm 10.0 (HIP)"
-	case "rocm-7.2.4":
-		return "ROCm 7.2.4 (HIP)"
-	case "rocm-6.4.4":
-		return "ROCm 6.4.4 (HIP)"
-	case "rocm-6.4.4-rocwmma":
-		return "ROCm 6.4.4 rocWMMA (HIP)"
-	default:
-		return "Vulkan RADV"
-	}
-}
+// backendLabel is the Description= label of the inference unit: this project's unit
+// documentation, not a backend imperative. ROCm 10.0 is the one runtime (ADR-0048).
+const backendLabel = "ROCm 10.0 (HIP)"
 
 type networkView struct {
 	UnitFileName string
@@ -156,10 +139,7 @@ func Render(in RenderInput) ([]Unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Description= label is keyed off the backend's seam identity (Name()), never a
-	// literal — so the ROCm unit gets an accurate description while the Vulkan unit's
-	// Description line stays byte-identical to today's golden (ROCM-03 additivity).
-	cv.BackendLabel = backendLabel(in.Backend.Name())
+	cv.BackendLabel = backendLabel
 
 	// GHSA-gvp9 (ADR-0011): villa-llama no longer joins villa-sandbox.network. It
 	// used to (the workspace agent's tasks reaching it there directly), but that
@@ -350,7 +330,7 @@ func Render(in RenderInput) ([]Unit, error) {
 	// renderer joins them.
 	if imageOn {
 		imageContainerText, err := execTemplate(tmpl, "image.container.tmpl",
-			buildImageView(in.pinOr(ComponentImage, imageServerImage), *in.Image, inference.VulkanGPUAccess(), config.ImageAddr, config.ImagePort))
+			buildImageView(in.pinOr(ComponentImage, imageServerImage), *in.Image, config.ImageAddr, config.ImagePort))
 		if err != nil {
 			return nil, err
 		}
@@ -377,11 +357,7 @@ func Render(in RenderInput) ([]Unit, error) {
 	// sandbox network, so no existing unit moves and a voice-off render is
 	// byte-identical by construction.
 	if subsystem.VoiceOn(in.Cfg) {
-		sv, err := buildSttView(in.pinOr(ComponentWhisper, whisperImage))
-		if err != nil {
-			return nil, err
-		}
-		sttText, err := execTemplate(tmpl, "stt.container.tmpl", sv)
+		sttText, err := execTemplate(tmpl, "stt.container.tmpl", buildSttView(in.pinOr(ComponentWhisper, whisperImage)))
 		if err != nil {
 			return nil, err
 		}

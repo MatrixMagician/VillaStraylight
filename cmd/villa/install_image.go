@@ -107,7 +107,7 @@ func imageProofTarget(m catalog.ImageModel) residency.Target {
 		ModelID:      m.ID,
 		ModelFile:    m.Diffusion.Filename,
 		WeightBytes:  m.WeightBytes,
-		Markers:      inference.VulkanBackend().ResidencyProof(),
+		Markers:      inference.VulkanMarkers(),
 		ReadyTimeout: imageReadyTimeout,
 	}
 }

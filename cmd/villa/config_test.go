@@ -37,7 +37,7 @@ func newFakeConfigDeps(loaded config.VillaConfig) *fakeConfigDeps {
 }
 
 func fixtureConfig() config.VillaConfig {
-	return config.VillaConfig{Model: "qwen3.5-0.8b", Quant: "UD-Q4_K_M", Ctx: 4096, Backend: "vulkan"}
+	return config.VillaConfig{Model: "qwen3.5-0.8b", Quant: "UD-Q4_K_M", Ctx: 4096, Backend: "rocm"}
 }
 
 // TestConfigShowPrintsEffectiveConfig: `config show` prints the loaded config in a
@@ -50,7 +50,7 @@ func TestConfigShowPrintsEffectiveConfig(t *testing.T) {
 		t.Fatalf("config show exit = %d, want 0", code)
 	}
 	s := out.String()
-	if !strings.Contains(s, "qwen3.5-0.8b") || !strings.Contains(s, "4096") || !strings.Contains(s, "vulkan") {
+	if !strings.Contains(s, "qwen3.5-0.8b") || !strings.Contains(s, "4096") || !strings.Contains(s, "rocm") {
 		t.Errorf("config show must print the effective config values, got %q", s)
 	}
 }
@@ -85,7 +85,7 @@ func TestConfigSetValidKeyWritesViaSave(t *testing.T) {
 		t.Errorf("config set should persist model=llama-3.1-8b, saved=%+v", f.saved)
 	}
 	// Other fields must be preserved.
-	if f.saved.Ctx != 4096 || f.saved.Backend != "vulkan" {
+	if f.saved.Ctx != 4096 || f.saved.Backend != "rocm" {
 		t.Errorf("config set must preserve untouched fields, saved=%+v", f.saved)
 	}
 	if !strings.Contains(strings.ToLower(out.String()), "up") && !strings.Contains(strings.ToLower(out.String()), "restart") {
@@ -106,34 +106,21 @@ func TestConfigSetCtxParsesInt(t *testing.T) {
 	}
 }
 
-// TestConfigSetBackendValid: `config set backend=vulkan` is accepted (the only
-// supported v1 backend) and persisted.
-func TestConfigSetBackendValid(t *testing.T) {
-	f := newFakeConfigDeps(fixtureConfig())
-	cmd, _, _ := lifecycleTestCmd()
-	code := runConfigSet(cmd, "backend=vulkan", f.configDeps)
-	if code != exitPass {
-		t.Fatalf("config set backend=vulkan exit = %d, want 0", code)
-	}
-	if f.saved == nil || f.saved.Backend != "vulkan" {
-		t.Errorf("config set backend=vulkan should persist Backend=vulkan, saved=%+v", f.saved)
-	}
-}
-
-// TestConfigSetBackendUnknownBlocks: `config set backend=rocm` exits 1 and never
-// writes — the key must not lie by persisting a backend no render path honors.
-func TestConfigSetBackendUnknownBlocks(t *testing.T) {
-	f := newFakeConfigDeps(fixtureConfig())
-	cmd, _, errOut := lifecycleTestCmd()
-	code := runConfigSet(cmd, "backend=rocm", f.configDeps)
-	if code != exitBlocked {
-		t.Fatalf("config set backend=rocm exit = %d, want 1 (unsupported backend)", code)
-	}
-	if f.saveCalls != 0 {
-		t.Errorf("unsupported backend must not write, saved %d times", f.saveCalls)
-	}
-	if !strings.Contains(errOut.String(), "rocm") || !strings.Contains(strings.ToLower(errOut.String()), "backend") {
-		t.Errorf("unsupported backend should name the bad value, got %q", errOut.String())
+// TestConfigSetBackendIsNotAKey: `config set backend=...` exits 1 and never writes.
+// ROCm 10.0 is the one runtime (ADR-0048), so there is no backend to set.
+func TestConfigSetBackendIsNotAKey(t *testing.T) {
+	for _, val := range []string{"rocm", "vulkan"} {
+		f := newFakeConfigDeps(fixtureConfig())
+		cmd, _, errOut := lifecycleTestCmd()
+		if code := runConfigSet(cmd, "backend="+val, f.configDeps); code != exitBlocked {
+			t.Fatalf("config set backend=%s exit = %d, want 1", val, code)
+		}
+		if f.saveCalls != 0 {
+			t.Errorf("config set backend=%s must not write, saved %d times", val, f.saveCalls)
+		}
+		if !strings.Contains(errOut.String(), `"backend"`) {
+			t.Errorf("the refusal should name the key, got %q", errOut.String())
+		}
 	}
 }
 

@@ -7,11 +7,12 @@
 //
 // # Reference counting is a safety property, not tidiness
 //
-// Two components share one image today: `embedImage` and `vulkanImage` are
-// byte-identical digests, one image serving two roles — the inference backend and
-// the embeddings server. So when memory updates, the old embedder digest becomes
-// memory's retained previous WHILE that same digest may be the inference backend's
-// CURRENT effective pin.
+// Two components can share one image. Until ADR-0048 `embedImage` and the Vulkan
+// backend's image were byte-identical digests, one image serving two roles — the
+// inference backend and the embeddings server — and a host upgraded past it can
+// still record that backend's pin in its store. So when memory updates, the old
+// embedder digest becomes memory's retained previous WHILE that same digest may be
+// another component's CURRENT effective pin.
 //
 // A per-component prune would delete it. That is not a lost rollback; it breaks a
 // running stack.

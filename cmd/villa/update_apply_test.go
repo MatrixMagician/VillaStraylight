@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MatrixMagician/VillaStraylight/internal/pins"
 	"github.com/MatrixMagician/VillaStraylight/internal/pinstate"
 	"github.com/MatrixMagician/VillaStraylight/internal/prune"
 	"github.com/MatrixMagician/VillaStraylight/internal/subsystem"
@@ -359,19 +360,20 @@ func TestACommitFailureWarnsWithoutReadingAsAFailedUpdate(t *testing.T) {
 
 // TestTheDryRunForecastsTheReferenceCountedPrune.
 //
-// Reference counting is a SAFETY property, not tidiness: the embedder and the vulkan
-// backend are the same digest today, so a per-component prune could delete an image
-// a RUNNING backend depends on. Saying "still referenced" before it happens is what
-// stops the no-op reading as a bug.
+// Reference counting is a SAFETY property, not tidiness: a store written before
+// ADR-0048 still records the removed Vulkan backend's pin, the embedder's digest, so a
+// per-component prune could delete an image the store still names. Saying "still
+// referenced" before it happens is what stops the no-op reading as a bug.
 func TestTheDryRunForecastsTheReferenceCountedPrune(t *testing.T) {
+	embedder, _ := pins.Lookup(pins.Embedder)
 	var b bytes.Buffer
 	printUpdateDryRun(&b, []updateflow.Target{{
 		Subsystem: subsystem.Memory,
 		Pins:      map[string]string{"embedder": "example.invalid/embed@sha256:new"},
-	}}, nil, nil)
+	}}, map[string]bool{embedder.Vetted().Ref: true}, nil)
 	got := b.String()
 
-	if !strings.Contains(got, "still referenced by another component") {
+	if !strings.Contains(got, "the superseded image is still referenced") {
 		t.Errorf("the dry run does not forecast the shared-digest retention:\n%s", got)
 	}
 	if !strings.Contains(got, "the proof runs twice") {

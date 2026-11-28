@@ -151,9 +151,8 @@ func TestInferenceUnitsCarryNoFetchFlag(t *testing.T) {
 	inputs := map[string]RenderInput{
 		"minimal":  fixtureInput(),
 		"resident": residentStatefulInput(),
-		"draft":    draftFixtureInput(t, "vulkan"),
-		"rocm":     rocmFixtureInput(t),
-		"vision":   visionFixtureInput(t, "vulkan"),
+		"draft":    draftFixtureInput(),
+		"vision":   visionFixtureInput(),
 	}
 	for name, in := range inputs {
 		units, err := Render(in)

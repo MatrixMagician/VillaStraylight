@@ -317,16 +317,9 @@ func TestPickROCmAdviceDerivation(t *testing.T) {
 				t.Errorf("ROCmAdvice = %q, want %q", rec.ROCmAdvice, c.wantAdvice)
 			}
 
-			// The recommended backend follows the advice fold in exactly one direction:
-			// a CONFIDENTLY-not-ready host (advice withheld) falls back off the ROCm
-			// default onto vulkan; every other outcome — including any unevaluable
-			// signal — keeps the rocm default. Advice can never auto-select ROCm.
-			wantBackend := "rocm"
-			if c.wantAdvice == "" {
-				wantBackend = "vulkan"
-			}
-			if rec.Backend != wantBackend {
-				t.Errorf("Backend = %q, want %q (advice %q)", rec.Backend, wantBackend, c.wantAdvice)
+			// No advice moves the pick off rocm, the one runtime (ADR-0048).
+			if rec.Backend != "rocm" {
+				t.Errorf("Backend = %q, want rocm (advice %q)", rec.Backend, c.wantAdvice)
 			}
 
 			if c.wantNoteSub != "" && !strings.Contains(rec.ROCmNote, c.wantNoteSub) {
@@ -377,7 +370,7 @@ func TestPickROCmAdviceNoteHonorsHonesty(t *testing.T) {
 // TestPickROCmAdviceEmptyWhenReadinessUnset asserts that off-hardware (all
 // readiness signals unset → any-unknown) the advice is verify-with-bench, never a
 // fabricated worth-trying, and the Backend stays on the rocm default (an unevaluable
-// signal must NEVER trigger the confidently-not-ready vulkan fallback — no false red).
+// signal is never read as a blocker — no false red).
 func TestPickROCmAdviceEmptyWhenReadinessUnset(t *testing.T) {
 	p := profileWithEnvelope(64 << 30) // default ROCmReadiness: all fields zero/unset
 	rec := Pick(p, testCatalog(), Overrides{}, nil)
@@ -695,14 +688,11 @@ func hasNote(notes []string, substr string) bool {
 	return false
 }
 
-// TestPickFallsBackToVulkanWhenConfidentlyNotROCmReady guards the one direction in
-// which finalizeRecommendation may reassign rec.Backend. ROCm 7.2.4 is the default
-// backend, so a host that PROVABLY cannot run it (every readiness signal Known, at
-// least one Known-bad) must be recommended the Vulkan RADV fallback instead — handing
-// that host the ROCm default would mean a broken first install. The fallback must NOT
-// fire on any unevaluable signal (no false red: unknown must never downgrade a working
-// ROCm host), and it must never run the other way (advice can never auto-select ROCm).
-func TestPickFallsBackToVulkanWhenConfidentlyNotROCmReady(t *testing.T) {
+// TestPickNeverLeavesROCm: ROCm 10.0 is the only inference backend (ADR-0048), so
+// no readiness fold moves the pick off it. A host that PROVABLY cannot run it (every
+// readiness signal Known, at least one Known-bad) keeps rocm and gets a Note naming
+// the blocker, so the user learns what to fix before installing.
+func TestPickNeverLeavesROCm(t *testing.T) {
 	bad := detect.KnownBool(false, "test")
 	unset := detect.UnknownBool("not probed", "")
 
@@ -713,30 +703,26 @@ func TestPickFallsBackToVulkanWhenConfidentlyNotROCmReady(t *testing.T) {
 	badPlusUnknown.RocminfoGfx1151 = bad
 	badPlusUnknown.KernelFloorOK = unset
 
-	cases := []struct {
-		name        string
-		readiness   detect.ROCmReadiness
-		wantBackend string
-	}{
-		{"all-known-good stays on the rocm default", readinessAllGood(), "rocm"},
-		{"confidently not-ready falls back to vulkan", confidentlyBad, "vulkan"},
-		{"a bad signal PLUS an unknown one must NOT fall back (no false red)", badPlusUnknown, "rocm"},
-		{"all-unset (off-hardware) stays on the rocm default", detect.ROCmReadiness{}, "rocm"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+	for name, readiness := range map[string]detect.ROCmReadiness{
+		"all known good":           readinessAllGood(),
+		"confidently not ready":    confidentlyBad,
+		"a bad and an unknown":     badPlusUnknown,
+		"all unset (off-hardware)": {},
+	} {
+		t.Run(name, func(t *testing.T) {
 			p := profileWithEnvelope(64 << 30)
-			p.ROCmReadiness = c.readiness
+			p.ROCmReadiness = readiness
 			rec := Pick(p, testCatalog(), Overrides{}, nil)
-			if rec.Backend != c.wantBackend {
-				t.Errorf("Backend = %q, want %q", rec.Backend, c.wantBackend)
-			}
-			// The fallback must explain itself: the withheld-advice path carries a Note
-			// naming the blocker, so the user is never silently moved off the default.
-			if c.wantBackend == "vulkan" && rec.ROCmNote == "" {
-				t.Error("a backend fallback must carry a Note naming the blocker, got empty")
+			if rec.Backend != "rocm" {
+				t.Errorf("Backend = %q, want rocm", rec.Backend)
 			}
 		})
+	}
+
+	p := profileWithEnvelope(64 << 30)
+	p.ROCmReadiness = confidentlyBad
+	if note := Pick(p, testCatalog(), Overrides{}, nil).ROCmNote; !strings.Contains(note, "rocminfo gfx1151") {
+		t.Errorf("a confidently not-ready host must get a Note naming the blocker, got %q", note)
 	}
 }
 

@@ -29,7 +29,7 @@ func TestLiveStackApplyHealsTheInferenceSecretBeforeRendering(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 
 	cfg := config.VillaConfig{
-		Model: "qwen3.5-2b", Quant: "Q4_K_M", Ctx: 8192, Backend: "vulkan",
+		Model: "qwen3.5-2b", Quant: "Q4_K_M", Ctx: 8192, Backend: "rocm",
 		Resident: []config.ResidentModel{{Model: "qwen3.5-0.8b", Ctx: 4096, Port: 8081}},
 	}
 	if err := config.SaveVilla(cfg); err != nil {

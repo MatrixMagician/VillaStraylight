@@ -43,6 +43,55 @@ type lifecycleDeps struct {
 
 	journalText   func(service string) (string, bool)
 	followJournal func(service string) error
+
+	// migrateBackend applies a removed backend name's move to rocm under the swap
+	// transaction frame (ADR-0048), returning the name it replaced. nil skips it.
+	migrateBackend func() (removed string, o stackapply.Outcome)
+}
+
+// liveMigrateBackend runs stackapply.MigrateRemovedBackend through the live frame,
+// which takes the stack lock itself, so up and restart call it before taking theirs.
+func liveMigrateBackend() (string, stackapply.Outcome) {
+	var removed string
+	o := stackapply.Transact(liveTxDeps(acquireStackLock), func(cfg config.VillaConfig) (config.VillaConfig, *stackapply.Outcome) {
+		removed = cfg.RemovedBackend
+		return stackapply.MigrateRemovedBackend(cfg)
+	})
+	return removed, o
+}
+
+// applyRemovedBackend narrates the migration and reports whether verb may go on: a
+// refused or rolled-back migration stops it, with config.toml as it was.
+func (d *lifecycleDeps) applyRemovedBackend(out, errOut io.Writer, verb string) bool {
+	if d.migrateBackend == nil {
+		return true
+	}
+	removed, o := d.migrateBackend()
+	switch {
+	case o.Switched:
+		fmt.Fprintf(out, "backend %q was removed (ADR-0048): applied backend = \"rocm\", %s restarted, residency proven\n",
+			removed, installServiceName)
+		return true
+	case o.NoOp:
+		return true
+	}
+	fmt.Fprintf(errOut, "%s: applying backend = \"rocm\" in place of the removed %q failed at %q", verb, removed, o.FailedStep)
+	if o.RolledBack {
+		fmt.Fprint(errOut, " — rolled back, config.toml unchanged")
+	}
+	fmt.Fprintln(errOut)
+	switch {
+	case o.Busy.Busy:
+		// The frame words a busy refusal for the swap verbs' --force, which up and
+		// restart do not have.
+		fmt.Fprintf(errOut, "  detail: %s\n", o.Busy.Refusal(false))
+	case o.Reason != "":
+		fmt.Fprintf(errOut, "  detail: %s\n", o.Reason)
+	}
+	if o.Err != nil {
+		fmt.Fprintf(errOut, "  error:  %v\n", o.Err)
+	}
+	return false
 }
 
 // liveStackDeps is the ONE live adapter every unit-writing verb applies the stack
@@ -227,6 +276,8 @@ func liveLifecycleDeps() *lifecycleDeps {
 
 		journalText:   sys.JournalText,
 		followJournal: followJournalLive,
+
+		migrateBackend: liveMigrateBackend,
 	}
 }
 

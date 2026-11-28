@@ -32,7 +32,7 @@ func pinnedFixtureConfig() config.VillaConfig {
 		Model:            "qwen3-30b",
 		Quant:            "Q4_K_M",
 		Ctx:              8192,
-		Backend:          "vulkan",
+		Backend:          "rocm",
 		MemoryEnabled:    true,
 		Extractor:        true,
 		EmbeddingModel:   "nomic-embed-text-v1.5",
@@ -102,10 +102,8 @@ func TestAnEmptyStoreRendersTheVettedPins(t *testing.T) {
 			continue // the Crush binary renders no unit
 		}
 		ref := e.Vetted().Ref
-		// The non-active ROCm backends render nothing, and the sandbox image is a
-		// per-task run with no unit, so only assert the ones that appear.
-		switch e.Component {
-		case pins.BackendROCm724, pins.BackendROCm100, pins.BackendROCm644, pins.BackendROCm644WMMA, pins.SandboxImage:
+		// The sandbox image is a per-task run with no unit.
+		if e.Component == pins.SandboxImage {
 			continue
 		}
 		if !strings.Contains(text, ref) {
@@ -122,7 +120,7 @@ func TestARecordedPinReachesTheRenderedUnit(t *testing.T) {
 		component pins.ComponentID
 		ref       string
 	}{
-		{pins.BackendVulkan, "example.invalid/backend@sha256:aaaa"},
+		{pins.BackendROCm100, "example.invalid/backend@sha256:aaaa"},
 		{pins.OpenWebUI, "example.invalid/owui@sha256:bbbb"},
 		{pins.Qdrant, "example.invalid/qdrant@sha256:cccc"},
 		{pins.Embedder, "example.invalid/embed@sha256:dddd"},
@@ -151,50 +149,10 @@ func TestARecordedPinReachesTheRenderedUnit(t *testing.T) {
 				t.Fatalf("%s is not in the table", tc.component)
 			}
 			vetted := entry.Vetted().Ref
-			// The embedder and the vulkan backend share one vetted pin today, so
-			// repinning one legitimately leaves the other still naming it.
-			if tc.component != pins.Embedder && tc.component != pins.BackendVulkan {
-				if strings.Contains(text, vetted) {
-					t.Errorf("the superseded pin %q is still rendered alongside the effective one", vetted)
-				}
+			if strings.Contains(text, vetted) {
+				t.Errorf("the superseded pin %q is still rendered alongside the effective one", vetted)
 			}
 		})
-	}
-}
-
-// TestRepinningOneOfTwoRolesLeavesTheOtherAlone is the shared-image case, and the
-// reason the embedder and the vulkan backend are two components rather than one.
-// They resolve to the same digest today, so updating memory must move the embedder
-// unit and leave the inference unit exactly as it was.
-func TestRepinningOneOfTwoRolesLeavesTheOtherAlone(t *testing.T) {
-	entry, _ := pins.Lookup(pins.Embedder)
-	shared := entry.Vetted().Ref
-	newEmbed := "example.invalid/embed@sha256:9999"
-
-	units := renderWithState(t, pinstate.State{Pins: map[string]pinstate.Effective{
-		string(pins.Embedder): {Ref: newEmbed},
-	}})
-
-	var embedUnit, llamaUnit string
-	for _, u := range units {
-		switch {
-		case strings.Contains(u.Name, "embed"):
-			embedUnit = u.Text
-		case u.Name == "villa-llama.container":
-			llamaUnit = u.Text
-		}
-	}
-	if embedUnit == "" || llamaUnit == "" {
-		t.Fatal("the fixture did not render both the embed and the inference unit")
-	}
-	if !strings.Contains(embedUnit, newEmbed) {
-		t.Error("the embedder unit did not take the recorded pin")
-	}
-	if !strings.Contains(llamaUnit, shared) {
-		t.Error("the inference unit lost the shared vetted pin; updating memory moved the backend too")
-	}
-	if strings.Contains(llamaUnit, newEmbed) {
-		t.Error("the inference unit took the embedder's pin; two roles were collapsed into one component")
 	}
 }
 
@@ -203,7 +161,7 @@ func TestRepinningOneOfTwoRolesLeavesTheOtherAlone(t *testing.T) {
 // unchanged. Substituting markers along with the image would break the residency
 // proof on exactly the runs an update most needs it to work.
 func TestRepinnedBackendKeepsEverythingButTheImage(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("BackendFor: %v", err)
 	}
@@ -243,7 +201,7 @@ func TestRepinnedBackendKeepsEverythingButTheImage(t *testing.T) {
 // backend unchanged rather than wrapping it with a blank image, which would render
 // a unit with no Image= line.
 func TestAnEmptyRefIsNotRepinned(t *testing.T) {
-	backend, _ := inference.BackendFor("vulkan")
+	backend, _ := inference.BackendFor("rocm")
 	if got := inference.Repinned(backend, ""); got.Image() != backend.Image() {
 		t.Errorf("an empty ref produced image %q, want the compiled-in pin", got.Image())
 	}
@@ -339,7 +297,7 @@ func TestEveryRenderCallGoesThroughThePinnedEntryPoint(t *testing.T) {
 // stackapply.ServedTarget rather than look up an empty coder id.
 func TestSharedResidencySpeculationResolvesTheChatModel(t *testing.T) {
 	cfg := config.VillaConfig{
-		Model: "qwen3.6-35b-a3b", Ctx: 32768, Backend: "vulkan",
+		Model: "qwen3.6-35b-a3b", Ctx: 32768, Backend: "rocm",
 		CodingMode: true, CoderAgentCtx: 16384, Speculation: config.SpeculationNgram,
 	}
 	if _, err := liveSpeculation(cfg, true); err != nil {
@@ -349,13 +307,12 @@ func TestSharedResidencySpeculationResolvesTheChatModel(t *testing.T) {
 
 // TestEveryROCmNameMapsToItsComponent: backendComponent keys a backend's Name() to
 // the pin it runs under. A name the map misses gets no effective pin at all, so a
-// recorded pin for rocm-10.0 or rocm-7.2.4 (ADR-0022) would silently never apply.
+// recorded pin for rocm-10.0 would silently never apply.
 func TestEveryROCmNameMapsToItsComponent(t *testing.T) {
 	for name, want := range map[string]pins.ComponentID{
-		"":           pins.BackendROCm100,
-		"rocm":       pins.BackendROCm100,
-		"rocm-10.0":  pins.BackendROCm100,
-		"rocm-7.2.4": pins.BackendROCm724,
+		"":          pins.BackendROCm100,
+		"rocm":      pins.BackendROCm100,
+		"rocm-10.0": pins.BackendROCm100,
 	} {
 		b, err := inference.BackendFor(name)
 		if err != nil {

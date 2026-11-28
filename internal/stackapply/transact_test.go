@@ -428,3 +428,53 @@ func TestTransactHoldsTheStackLock(t *testing.T) {
 	}
 	_ = after.Release()
 }
+
+// TestTransactAppliesARemovedBackendUnderTheProof guards ADR-0048's migration
+// commit: a config loaded from a removed backend name is saved as rocm only by a
+// transaction, which restarts and proves the served unit even when no unit file
+// changed, so the proof gates the move. Every removed name takes the same path.
+func TestTransactAppliesARemovedBackendUnderTheProof(t *testing.T) {
+	for _, name := range []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} {
+		t.Run(name, func(t *testing.T) {
+			f := newTxFake()
+			f.prior = config.VillaConfig{Model: "chat", Backend: "rocm", RemovedBackend: name}
+			f.changed = nil
+			o := Transact(f.deps(), MigrateRemovedBackend)
+			if !o.Switched {
+				t.Fatalf("Outcome = %+v, want Switched", o)
+			}
+			wantCalls(t, f, "lock", "load", "capture:rocm", "save:rocm", "apply:rocm",
+				"restart:villa-llama.service", "prove")
+			if got := f.saved[0].RemovedBackend; got != "" {
+				t.Errorf("the committed config still carries RemovedBackend %q", got)
+			}
+		})
+	}
+}
+
+// TestTransactRemovedBackendRollbackKeepsTheOldName: a failed proof re-saves the
+// prior config with RemovedBackend intact, which config writes back as the removed
+// name, so the rollback restores the operator's bytes.
+func TestTransactRemovedBackendRollbackKeepsTheOldName(t *testing.T) {
+	f := newTxFake()
+	f.prior = config.VillaConfig{Model: "chat", Backend: "rocm", RemovedBackend: "vulkan"}
+	f.proveStatus = prove.StatusFail
+	o := Transact(f.deps(), MigrateRemovedBackend)
+	if !o.RolledBack {
+		t.Fatalf("Outcome = %+v, want RolledBack", o)
+	}
+	if last := f.saved[len(f.saved)-1]; last.RemovedBackend != "vulkan" {
+		t.Errorf("rollback saved RemovedBackend %q, want vulkan", last.RemovedBackend)
+	}
+}
+
+// TestMigrateRemovedBackendIsANoOpWithoutOne: with nothing to migrate the Change
+// stops before the capture, so `villa up` on a current config runs no transaction.
+func TestMigrateRemovedBackendIsANoOpWithoutOne(t *testing.T) {
+	f := newTxFake()
+	f.prior = config.VillaConfig{Model: "chat", Backend: "rocm"}
+	if o := Transact(f.deps(), MigrateRemovedBackend); !o.NoOp {
+		t.Fatalf("Outcome = %+v, want NoOp", o)
+	}
+	wantCalls(t, f, "lock", "load")
+}

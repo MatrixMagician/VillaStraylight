@@ -160,7 +160,7 @@ func newSwapStub(rec *swapRecorder) *modelswap.Deps {
 		Tx: stackapply.TxDeps{
 			Lock: func() (*stacklock.Lock, error) { return acquireStackLock() },
 			LoadConfig: func() (config.VillaConfig, error) {
-				return config.VillaConfig{Model: "current-model", Backend: "vulkan", Vision: rec.vision, Ctx: rec.ctx}, nil
+				return config.VillaConfig{Model: "current-model", Backend: "rocm", Vision: rec.vision, Ctx: rec.ctx}, nil
 			},
 			Capture: func(config.VillaConfig) (map[string]string, error) {
 				return map[string]string{"villa-llama.container": "prior unit"}, nil

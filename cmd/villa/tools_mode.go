@@ -208,7 +208,7 @@ func runToolsMode(cmd *cobra.Command, on bool, d *backendswap.Deps) int {
 // differently: the fit guard (which must see the served ctx FLOOR, not just the
 // preserved model) and the cutover proof (which must include a real tool call on the
 // way in). Everything else — capture, save, reconcile, restore, reload, restart — is
-// the same closure `villa backend set` and `villa speculation set` run through.
+// the same closure `villa speculation set` runs through.
 func liveToolsModeDeps(on bool) *backendswap.Deps {
 	d := liveBackendSwapDeps()
 	d.FitsModel = toolsFits

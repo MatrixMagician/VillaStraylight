@@ -1,7 +1,8 @@
 // transact.go is the swap transaction frame (ADR-0015): the one capture → mutate →
 // prove → rollback a change to the RUNNING stack goes through, so a failed or
-// unproven change is a no-op to it. `backend set`, `speculation set`, `tools-mode`,
-// `coding-mode` and `model swap` (CLI and dashboard) each supply only a Change: read
+// unproven change is a no-op to it. `speculation set`, `tools-mode`, `coding-mode`,
+// `model swap` (CLI and dashboard) and a removed backend name's migration (ADR-0048)
+// each supply only a Change: read
 // the locked config, refuse or return the target. The frame owns the rest:
 //
 //   - the stack lock (ADR-0010), taken before the config is read, so a Change and
@@ -99,6 +100,15 @@ type Outcome struct {
 // pull).
 type Change func(cfg config.VillaConfig) (next config.VillaConfig, stop *Outcome)
 
+// MigrateRemovedBackend is the Change that applies a removed backend name's
+// migration to rocm (ADR-0048), and a NoOp when the config names none.
+func MigrateRemovedBackend(cfg config.VillaConfig) (config.VillaConfig, *Outcome) {
+	if cfg.RemovedBackend == "" {
+		return cfg, &Outcome{NoOp: true}
+	}
+	return cfg, nil
+}
+
 // Transact runs change as one transaction under the stack lock:
 //
 //	(1) Lock, then LoadConfig; change decides the target or stops.
@@ -162,6 +172,9 @@ func Transact(d TxDeps, change Change) Outcome {
 		return o
 	}
 
+	// Every transaction commits a pending backend migration (ADR-0048): the target is
+	// saved as rocm, and the proof below gates it.
+	next.RemovedBackend = ""
 	if err := d.SaveConfig(next); err != nil {
 		return rollback("save", "", err, prove.Verdict{})
 	}
@@ -171,8 +184,8 @@ func Transact(d TxDeps, change Change) Outcome {
 		return rollback("write", "", err, prove.Verdict{})
 	}
 	// A removal alone changes nothing the proof drives: it is housekeeping the
-	// config already demanded.
-	if len(applied.Changed) == 0 {
+	// config already demanded. A migration is proven even with no unit changed.
+	if len(applied.Changed) == 0 && prior.RemovedBackend == "" {
 		return Outcome{NoOp: true}
 	}
 	// The proven service is restarted whether or not its own unit changed or it was
