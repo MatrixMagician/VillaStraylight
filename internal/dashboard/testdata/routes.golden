@@ -1,4 +1,5 @@
 GET /api/bench
+GET /api/doctor
 GET /api/gpu
 GET /api/healthz
 GET /api/journal

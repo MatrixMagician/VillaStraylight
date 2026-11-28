@@ -513,7 +513,10 @@ second kind of job the same runner hosts, with the same record, state machine an
   through `orchestrate.Systemd.JournalTail` — one `journalctl --user -u villa-* -o json`
   exec, so journald does the merge — and reduces it with the pure `ParseJournalJSON`.
   Both are strictly on-command reads behind the same-origin guard; neither polls, and
-  neither reaches the network.
+  neither reaches the network. `GET /api/doctor` feeds the Needs attention panel: it
+  runs `doctor.Aggregate` with `Deps.SkipDrivers`, so none of the five proofs that
+  generate load and not SBX-01's microVM boot runs, keeps the non-PASS findings, and
+  caches the answer for a minute. It starts, stops and writes nothing.
 - **`pins.Table`** and **`pinstate.State`** (`internal/pins/pins.go`,
   `internal/pinstate/store.go`), the two halves of what a pin is. The VETTED pin is
   compiled in and is a build-time fact that cannot be absent; the EFFECTIVE pin is on

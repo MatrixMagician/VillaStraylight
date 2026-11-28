@@ -205,6 +205,13 @@ type Report struct {
 // and no nil-seam gate. The live wiring is liveDoctorDeps in cmd/villa; doctor_test.go
 // replaces the seams with stubs. The core never does I/O of its own.
 type Deps struct {
+	// SkipDrivers makes a run a poll: it calls none of the five proofs that generate
+	// a real workload (embed load, agent tool call, agent and search residency, image
+	// generation) and not SBX-01, which boots a microVM, and emits no finding for
+	// them. A skipped proof is absent from the report, never a default PASS; the
+	// dashboard's /api/doctor sets it so a tick cannot load the stack, and `villa
+	// doctor` leaves it false.
+	SkipDrivers bool
 	// Probe returns the host profile that feeds the preflight host-condition checks.
 	Probe func() detect.HostProfile
 	// StatusReport returns the running-stack read-model (== status.Run(liveStatusDeps)).
@@ -525,8 +532,10 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// 1d. SANDBOX NETWORK (SBX-02, issue #176): the villa-sandbox.network unit must
 	// be on disk and the inference proxy unit must be joined to it.
 	if subsystem.SandboxOn(cfg) {
-		for _, c := range d.RunSandboxChecks(profile) {
-			findings = append(findings, findingFromCheck(c))
+		if !d.SkipDrivers {
+			for _, c := range d.RunSandboxChecks(profile) {
+				findings = append(findings, findingFromCheck(c))
+			}
 		}
 		findings = append(findings, d.sandboxNetwork())
 	}
@@ -594,7 +603,7 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// false-green this phase exists to catch. Only when memory is on: the finding is
 	// never a PASS-by-default. The Verdict is consumed opaquely via the offloadFinding
 	// precedent below.
-	if subsystem.MemoryOn(cfg) {
+	if subsystem.MemoryOn(cfg) && !d.SkipDrivers {
 		findings = append(findings, residencyUnderLoadFinding(d.ResidencyUnderLoad()))
 	}
 
@@ -604,8 +613,10 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// switch, cloned below). Drift is surfaced as WARN-with-remediation, never
 	// auto-corrected.
 	if subsystem.AgentOn(cfg) {
-		findings = append(findings, agentToolCallFinding(d.AgentToolCall()))
-		findings = append(findings, agentResidencyFinding(d.AgentResidencyUnderLoad()))
+		if !d.SkipDrivers {
+			findings = append(findings, agentToolCallFinding(d.AgentToolCall()))
+			findings = append(findings, agentResidencyFinding(d.AgentResidencyUnderLoad()))
+		}
 		findings = append(findings, agentDriftFindings(d.agentDrift(cfg))...)
 	}
 
@@ -621,7 +632,9 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// (no host-side source — accepted scope limit).
 	if subsystem.WebSearchOn(cfg) {
 		findings = append(findings, searchEgressFinding(d.ReadVerifyState(), reportErr))
-		findings = append(findings, searchResidencyFinding(d.SearchResidencyUnderLoad()))
+		if !d.SkipDrivers {
+			findings = append(findings, searchResidencyFinding(d.SearchResidencyUnderLoad()))
+		}
 	}
 
 	// 2e. IMAGE FOLD (#312): the image server's own offload proof. Its health needs
@@ -629,7 +642,7 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// healthFinding loop) and its unit drift is covered by the render; what the
 	// row cannot carry is whether the params sit on the device, which only a
 	// generation can show.
-	if subsystem.ImageOn(cfg) {
+	if subsystem.ImageOn(cfg) && !d.SkipDrivers {
 		findings = append(findings, imageResidencyFinding(d.ImageResidency()))
 	}
 

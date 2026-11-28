@@ -174,6 +174,9 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 		// serviceUnits `villa logs` uses), tailed and reduced by the shared
 		// JournalTail + ParseJournalJSON pair — no hard-coded unit list.
 		Journal: liveJournalView,
+		// Doctor: doctor.Aggregate with the load-generating proofs skipped, so a
+		// poll never drives the stack; cached by the server (api_doctor.go).
+		Doctor: liveDoctorView(ctx),
 		// Bench: read-only projection of bench-reports.jsonl and
 		// eval-baselines.json (cmd/villa/dashboard_bench.go).
 		Bench: liveBenchView,

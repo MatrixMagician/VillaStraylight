@@ -563,6 +563,26 @@ body {
    row, not under a paragraph of consequence. */
 .model-switch { margin-left: var(--space-md); min-height: 34px; padding: 0 14px; }
 
+/* ---- Needs attention panel ---- */
+.attention-item {
+  padding: 10px 0;
+  border-top: 1px solid rgba(63, 66, 77, 0.55);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.attention-item:first-child { border-top: 0; }
+.attention-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.attention-id { color: var(--text-muted); }
+.attention-name { color: var(--neutral-400); }
+.attention-detail, .attention-fix, .attention-prov { margin: 6px 0 0; overflow-wrap: anywhere; }
+.attention-prov { color: var(--text-muted); font-size: 11px; }
+.attention-key {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--neutral-400);
+}
+
 /* ---- Update · Pins panel ---- */
 .lastcheck {
   display: flex;

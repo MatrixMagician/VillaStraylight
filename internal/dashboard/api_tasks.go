@@ -38,6 +38,7 @@ func (s *Server) apiRoutes() []apiRoute {
 		{http.MethodGet, "/api/workspaces", s.handleWorkspaces},
 		{http.MethodGet, "/api/pins", s.handlePins},
 		{http.MethodGet, "/api/journal", s.handleJournal},
+		{http.MethodGet, "/api/doctor", s.handleDoctor},
 		{http.MethodGet, "/api/bench", s.handleBench},
 		{http.MethodGet, "/api/tasks", s.handleTaskList},
 		{http.MethodPost, "/api/tasks", s.handleTaskSubmit},
