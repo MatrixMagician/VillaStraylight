@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/preflight"
 	"github.com/MatrixMagician/VillaStraylight/internal/recommend"
+	"github.com/MatrixMagician/VillaStraylight/internal/subsystem"
 )
 
 // flow_image_test.go drives Run through the image-generation opt-in (#312): the
@@ -206,4 +208,74 @@ func TestImageInstallPicksAgainstItsOwnRow(t *testing.T) {
 	if got := names(f.pickReservations); !slices.Equal(got, []string{"image"}) {
 		t.Errorf("the flow handed Pick %v, want [image]", got)
 	}
+}
+
+// TestInstallBuildsTheVillaBuiltImage (ADR-0052): with image generation on and
+// its villa-built image absent, install builds it once, BEFORE the render, so the
+// unit names the digest the build recorded; a present image is not rebuilt; a
+// failed build refuses before anything is written or started; a dry run says it
+// would build and builds nothing; image off never asks.
+func TestInstallBuildsTheVillaBuiltImage(t *testing.T) {
+	missing := map[subsystem.Kind]bool{subsystem.Image: true}
+
+	t.Run("absent: built once, before the render", func(t *testing.T) {
+		units, plan := imageUnits()
+		f := newFakeDeps(t, units, plan, passChecks())
+		f.imageEnabled, f.serviceImageMissing = true, missing
+		code, out, errOut := f.run(Opts{})
+		if code != exitPass {
+			t.Fatalf("exit = %d, want exitPass; stderr = %q", code, errOut.String())
+		}
+		if !slices.Equal(f.serviceBuilds, []subsystem.Kind{subsystem.Image}) || f.builtAfterRender {
+			t.Errorf("builds = %v (after render: %v), want one image build before the render", f.serviceBuilds, f.builtAfterRender)
+		}
+		if !strings.Contains(out.String(), "building it") {
+			t.Errorf("install did not say it is building:\n%s", out.String())
+		}
+	})
+
+	t.Run("present: not rebuilt", func(t *testing.T) {
+		units, plan := imageUnits()
+		f := newFakeDeps(t, units, plan, passChecks())
+		f.imageEnabled = true
+		if code, _, errOut := f.run(Opts{}); code != exitPass || len(f.serviceBuilds) != 0 {
+			t.Errorf("exit = %d, builds = %v; want exitPass and no build (stderr %q)", code, f.serviceBuilds, errOut.String())
+		}
+	})
+
+	t.Run("a failed build refuses before any mutation", func(t *testing.T) {
+		units, plan := imageUnits()
+		f := newFakeDeps(t, units, plan, passChecks())
+		f.imageEnabled, f.serviceImageMissing = true, missing
+		f.serviceBuildErr = errors.New("build the image generation image: dnf failed: run `villa build image` to retry")
+		code, _, errOut := f.run(Opts{})
+		if code != exitBlocked {
+			t.Fatalf("exit = %d, want exitBlocked", code)
+		}
+		if f.writeCalls != 0 || len(f.startOrder) != 0 || f.renderedSet {
+			t.Errorf("a failed build went on to render=%v write=%d start=%v", f.renderedSet, f.writeCalls, f.startOrder)
+		}
+		if !strings.Contains(errOut.String(), "villa build image") {
+			t.Errorf("the refusal does not carry the retry command: %q", errOut.String())
+		}
+	})
+
+	t.Run("dry run: says it would build, builds nothing", func(t *testing.T) {
+		units, plan := imageUnits()
+		f := newFakeDeps(t, units, plan, passChecks())
+		f.imageEnabled, f.serviceImageMissing = true, missing
+		_, out, _ := f.run(Opts{DryRun: true})
+		if len(f.serviceBuilds) != 0 || !strings.Contains(out.String(), "install would build it") {
+			t.Errorf("dry run built %v; stdout:\n%s", f.serviceBuilds, out.String())
+		}
+	})
+
+	t.Run("image off: never asks", func(t *testing.T) {
+		units, plan := imageUnits()
+		f := newFakeDeps(t, units, plan, passChecks())
+		f.serviceImageMissing = missing
+		if f.run(Opts{}); len(f.serviceBuilds) != 0 {
+			t.Errorf("image off built %v", f.serviceBuilds)
+		}
+	})
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/preflight"
 	"github.com/MatrixMagician/VillaStraylight/internal/recommend"
+	"github.com/MatrixMagician/VillaStraylight/internal/subsystem"
 )
 
 // fake_test.go is the one test double for Deps: every flow test drives Run through
@@ -95,6 +96,14 @@ type fakeDeps struct {
 	inferenceSecretEnvCalls int
 	inferenceSecretEnvName  string
 	inferenceSecretEnvText  string
+
+	// serviceImageMissing names the subsystems whose villa-built image is not on
+	// the host; serviceBuilds records each build and whether the render had
+	// already run when it happened.
+	serviceImageMissing map[subsystem.Kind]bool
+	serviceBuildErr     error
+	serviceBuilds       []subsystem.Kind
+	builtAfterRender    bool
 
 	imageEnabled      bool
 	imageModel        string
@@ -313,6 +322,12 @@ func newFakeDeps(t *testing.T, units []orchestrate.Unit, plan orchestrate.Plan, 
 			cfg.ImageModel = f.imageModel
 		}
 		return cfg, nil
+	}
+	d.ServiceImageBuilt = func(k subsystem.Kind) bool { return !f.serviceImageMissing[k] }
+	d.BuildServiceImage = func(_ context.Context, k subsystem.Kind) error {
+		f.serviceBuilds = append(f.serviceBuilds, k)
+		f.builtAfterRender = f.builtAfterRender || f.renderedSet
+		return f.serviceBuildErr
 	}
 	d.ImageModelPresent = func(string, catalog.ImageModel) bool {
 		f.imagePresentCalls++

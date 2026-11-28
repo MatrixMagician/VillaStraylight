@@ -271,6 +271,28 @@ func render() []string { return []string{"llama-server", "--jinja", "--cache-reu
 	if !cmdPatterns["coding-mode and speculation llama-server flags"].MatchString(cmdLeakFixture) {
 		t.Errorf("cmd-tier coding-flag guard FAILED to catch a --jinja leak in a cmd/villa fixture (SC1 regression): the cmdPatterns key is vacuous")
 	}
+
+	// --- Walk 3: the image path names no Vulkan marker (ADR-0048, #474) ----------
+	// villa-image runs on ROCm 10.0. Every file that renders, starts or proves it is
+	// listed here, and none may name a Vulkan device token, accessor, log prefix or
+	// driver, so the unit, its Exec and its proof cannot drift back to one runtime
+	// while the others moved.
+	vulkanMarker := regexp.MustCompile(`(?i)vulkan|radv`)
+	for _, rel := range []string{
+		"image_server.go",
+		"image_offload.go",
+		"../orchestrate/image.go",
+		"../orchestrate/quadlet/image.container.tmpl",
+		"../../cmd/villa/install_image.go",
+	} {
+		data, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("read image-path file %s: %v", rel, err)
+		}
+		if m := vulkanMarker.FindString(string(data)); m != "" {
+			t.Errorf("image path %s names the Vulkan marker %q: villa-image runs on ROCm 10.0 (ADR-0048)", rel, m)
+		}
+	}
 }
 
 // TestROCmMarkerPresence is the POSITIVE grep-gate: the ROCm backend's

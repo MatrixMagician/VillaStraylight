@@ -91,23 +91,10 @@ var (
 	loadResidentLegacy = []string{"--no-mmap"}
 )
 
-// GPUAccess is the device access a rootless container needs to reach the iGPU
-// through Vulkan RADV: the DRI node, and keep-groups so the host render/video GIDs
-// survive into the container and renderD128 opens. It lives behind the seam gate so
-// a managed GPU service (villa-image) asks the seam instead of re-typing a device
-// literal; the chat unit's ContainerArgs reads the same value.
-type GPUAccess struct {
-	// Devices are Quadlet AddDevice= / podman --device values.
-	Devices []string
-	// Groups are Quadlet GroupAdd= / podman --group-add values.
-	Groups []string
-	// SecurityOpts are podman --security-opt values. The Vulkan set carries none:
-	// seccomp=unconfined was measured unnecessary for the chat and image units
-	// (#343). The field stays so a backend that does need one has a home for it.
-	SecurityOpts []string
-}
-
-// vulkanGPUAccess is the one home of the Vulkan device-access set.
+// vulkanGPUAccess is the one home of the Vulkan device-access set: the DRI node,
+// and keep-groups so the host render/video GIDs survive into the container and
+// renderD128 opens. seccomp=unconfined was measured unnecessary for the chat unit
+// (#343), so the set carries no security option.
 var vulkanGPUAccess = GPUAccess{
 	Devices: []string{"/dev/dri"},
 	Groups:  []string{"keep-groups"},
@@ -115,29 +102,7 @@ var vulkanGPUAccess = GPUAccess{
 
 // VulkanGPUAccess returns the Vulkan device access, copied so a caller cannot
 // append to the seam's own slices.
-func VulkanGPUAccess() GPUAccess {
-	return GPUAccess{
-		Devices:      append([]string(nil), vulkanGPUAccess.Devices...),
-		Groups:       append([]string(nil), vulkanGPUAccess.Groups...),
-		SecurityOpts: append([]string(nil), vulkanGPUAccess.SecurityOpts...),
-	}
-}
-
-// deviceArgs renders a GPUAccess as podman run flags: devices, groups, then
-// security options.
-func (g GPUAccess) deviceArgs() []string {
-	var args []string
-	for _, d := range g.Devices {
-		args = append(args, "--device", d)
-	}
-	for _, grp := range g.Groups {
-		args = append(args, "--group-add", grp)
-	}
-	for _, opt := range g.SecurityOpts {
-		args = append(args, "--security-opt", opt)
-	}
-	return args
-}
+func VulkanGPUAccess() GPUAccess { return vulkanGPUAccess.clone() }
 
 // backendVulkan is the Vulkan RADV Backend implementation. It is stateless.
 type backendVulkan struct{}

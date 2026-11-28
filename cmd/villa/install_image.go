@@ -81,8 +81,8 @@ func liveImageHealth(config.VillaConfig) status.HealthState {
 }
 
 // liveImageProof is THE image offload proof. It is residency.Prove with the image
-// drive and the sd-server fold; villa-image is always Vulkan, whatever backend the
-// chat model runs on, so the markers are the Vulkan backend's.
+// drive and the sd-server fold, under the markers of the runtime villa-image runs
+// on, which the inference seam names.
 func liveImageProof(ctx context.Context, cfg config.VillaConfig) inference.Verdict {
 	img, ok := catalog.Image(cfg.ImageModel)
 	if !ok {
@@ -107,7 +107,7 @@ func imageProofTarget(m catalog.ImageModel) residency.Target {
 		ModelID:      m.ID,
 		ModelFile:    m.Diffusion.Filename,
 		WeightBytes:  m.WeightBytes,
-		Markers:      inference.VulkanBackend().ResidencyProof(),
+		Markers:      inference.ImageResidencyMarkers(),
 		ReadyTimeout: imageReadyTimeout,
 	}
 }

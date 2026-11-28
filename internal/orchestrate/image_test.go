@@ -23,9 +23,9 @@ func imageFixtureInput() RenderInput {
 }
 
 // TestRenderImageUnit: with image generation on, villa-image.container matches its
-// golden byte-for-byte and carries the measured Exec: explicit Vulkan placement,
-// eager load, VAE tiling, the preset as argv, the sd-server entrypoint, the device
-// access the chat unit uses, the read-only models mount and no host port.
+// golden byte-for-byte and carries the measured Exec: explicit ROCm placement,
+// eager load, VAE tiling, the preset as argv, the sd-server entrypoint, the ROCm
+// device access, the read-only models mount and no host port.
 func TestRenderImageUnit(t *testing.T) {
 	units, err := Render(imageFixtureInput())
 	if err != nil {
@@ -34,12 +34,12 @@ func TestRenderImageUnit(t *testing.T) {
 	c := unitByName(t, units, "villa-image.container")
 	goldenCompare(t, "villa-image.container.golden", c.Text)
 
-	wantExec := "Exec=--listen-ip 0.0.0.0 --listen-port 1234 --diffusion-model /models/z_image_turbo-Q8_0.gguf --llm /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf --vae /models/z-image-turbo-ae.safetensors --backend Vulkan0 --params-backend Vulkan0 --eager-load --vae-tiling --diffusion-fa --cfg-scale 1 --steps 8 -W 1024 -H 1024"
+	wantExec := "Exec=--listen-ip 0.0.0.0 --listen-port 1234 --diffusion-model /models/z_image_turbo-Q8_0.gguf --llm /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf --vae /models/z-image-turbo-ae.safetensors --backend ROCm0 --params-backend ROCm0 --eager-load --vae-tiling --diffusion-fa --cfg-scale 1 --steps 8 -W 1024 -H 1024"
 	for _, want := range []string{
 		wantExec,
 		"ContainerName=villa-image",
 		"Image=" + ImageServerImage(),
-		"Entrypoint=/sd-server",
+		"Entrypoint=/usr/local/bin/sd-server",
 		"Volume=villa-models:/models:ro,z",
 		"Network=villa-closed.network",
 	} {
@@ -47,10 +47,19 @@ func TestRenderImageUnit(t *testing.T) {
 			t.Errorf("image unit missing %q:\n%s", want, c.Text)
 		}
 	}
-	gpu := inference.VulkanGPUAccess()
-	for _, dev := range gpu.Devices {
-		if !strings.Contains(c.Text, "AddDevice="+dev) {
-			t.Errorf("image unit missing AddDevice=%s:\n%s", dev, c.Text)
+	gpu := inference.ImageGPUAccess()
+	var devices []string
+	for _, line := range strings.Split(c.Text, "\n") {
+		if d, ok := strings.CutPrefix(line, "AddDevice="); ok {
+			devices = append(devices, d)
+		}
+	}
+	if !slices.Equal(devices, gpu.Devices) {
+		t.Errorf("image unit devices = %v, want %v:\n%s", devices, gpu.Devices, c.Text)
+	}
+	for _, kv := range gpu.Env {
+		if !strings.Contains(c.Text, "Environment="+kv+"\n") {
+			t.Errorf("image unit missing Environment=%s:\n%s", kv, c.Text)
 		}
 	}
 	for _, g := range gpu.Groups {
@@ -66,17 +75,23 @@ func TestRenderImageUnit(t *testing.T) {
 }
 
 // TestRenderImageUnitSharesTheChatUnitsDeviceAccess: the image unit's AddDevice,
-// GroupAdd and PodmanArgs lines are the chat unit's own, so the two GPU consumers
-// cannot drift apart on the rootless device contract.
+// GroupAdd, Environment and PodmanArgs lines are the ROCm chat unit's own, so the
+// two GPU consumers cannot drift apart on the rootless device contract.
 func TestRenderImageUnitSharesTheChatUnitsDeviceAccess(t *testing.T) {
-	units, err := Render(imageFixtureInput())
+	in := imageFixtureInput()
+	rocm, err := inference.BackendFor("rocm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Backend, in.Cfg.Backend = rocm, "rocm"
+	units, err := Render(in)
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	img := unitByName(t, units, "villa-image.container").Text
 	chat := unitByName(t, units, "villa-llama.container").Text
 	for _, line := range strings.Split(chat, "\n") {
-		if strings.HasPrefix(line, "AddDevice=") || strings.HasPrefix(line, "GroupAdd=") || strings.HasPrefix(line, "PodmanArgs=") {
+		if strings.HasPrefix(line, "AddDevice=") || strings.HasPrefix(line, "GroupAdd=") || strings.HasPrefix(line, "PodmanArgs=") || strings.HasPrefix(line, "Environment=HSA") || strings.HasPrefix(line, "Environment=ROCBLAS") {
 			if !strings.Contains(img, line+"\n") {
 				t.Errorf("chat unit line %q is absent from the image unit", line)
 			}
