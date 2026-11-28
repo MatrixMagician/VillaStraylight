@@ -62,3 +62,11 @@ test("the heading counts ready rows and leaves an unknown one unready", () => {
   assert.strictEqual(readyLabel([]), "");
   assert.strictEqual(readyLabel(undefined), "");
 });
+
+test("mid-stream with no completed window yet is measuring, never 0.0 tok/s", () => {
+  // llama.cpp's predicted_tokens_seconds gauge stays 0 until a request completes,
+  // so a generating unit reading 0 has no rate yet, not a zero rate.
+  const v = rowView(row({ generating: true, gen_tokens_per_sec: 0, active_slots: 1 }));
+  assert.strictEqual(v.status, "generating");
+  assert.strictEqual(v.rate, "measuring");
+});

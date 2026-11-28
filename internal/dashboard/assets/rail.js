@@ -20,7 +20,8 @@
   // rowView folds one row into what the rail shows:
   //   dot    the state-dot class (ready | warn | down | unknown)
   //   status the state word
-  //   rate   the live rate while generating, "Unknown" when the unit could not be read,
+  //   rate   the live rate while generating ("measuring" before the first completed
+  //          window), "Unknown" when the unit could not be read,
   //          "" otherwise (an idle unit's gauge is a stale window, not a rate)
   //   footprint the memory figure
   function rowView(m) {
@@ -44,7 +45,11 @@
       v.rate = "";
     } else if (m.generating) {
       v.status = "generating";
-      v.rate = m.available ? m.gen_tokens_per_sec.toFixed(1) + " tok/s" : "Unknown";
+      // llama.cpp's gauge stays 0 until a request completes: a generating unit at 0
+      // has no rate yet, so it reads "measuring", never 0.0 tok/s.
+      if (!m.available) { v.rate = "Unknown"; }
+      else if (m.gen_tokens_per_sec > 0) { v.rate = m.gen_tokens_per_sec.toFixed(1) + " tok/s"; }
+      else { v.rate = "measuring"; }
     } else {
       v.status = "idle";
       v.rate = "";
