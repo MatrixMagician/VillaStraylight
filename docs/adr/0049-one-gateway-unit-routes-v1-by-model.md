@@ -82,7 +82,7 @@ each unit's loopback port.
 - The issue's acceptance asks for a golden-frozen rendered unit in the registry. This
   option has none.
 - The dashboard guards `/api/` with `requireSameOrigin`
-  (`internal/dashboard/server.go:394`) and has no bearer. A `/v1` route needs a second
+  (`internal/dashboard/server.go`) and has no bearer. A `/v1` route needs a second
   auth model on the control plane's port, and an editor would hold a credential for
   the port that also carries the swap and task routes.
 - The runner lives in the dashboard service. Long inference streams would share a
