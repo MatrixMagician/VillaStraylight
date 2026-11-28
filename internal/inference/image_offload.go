@@ -17,9 +17,15 @@ import (
 //	total params memory size = 8808.62MB (VRAM 8808.62MB, RAM 0.00MB): text_encoders 2375.91MB(VRAM), diffusion_model 6272.71MB(VRAM), vae 160.00MB(VRAM), …
 //
 // The grammar is an sd.cpp log literal pinned to the vetted image, like the
-// llama.cpp markers, so it lives here behind the seam. The two figures inside the
-// parentheses are read separately: the line always contains both tokens, so a
-// substring match on "VRAM" would read a fully RAM-placed load as a device buffer.
+// llama.cpp markers, so it lives here behind the seam. The villa-built ROCm image
+// at e16d26a prints it byte-identical to the published image it replaced (#474). The
+// two figures inside the parentheses are read separately: the line always contains
+// both tokens, so a substring match on "VRAM" would read a fully RAM-placed load as
+// a device buffer.
+//
+// The PASS rests on the placement line. gpu_busy_percent reads 100% at rest beside
+// a second ROCm process (#491), so the busy fold can still FAIL a 0% reading but
+// says nothing when it reads high, and nothing here lets it lift a FAIL or a WARN.
 
 // The placement line's grammar at the pinned digest.
 const (
@@ -27,6 +33,15 @@ const (
 	sdVRAMToken    = "VRAM"
 	sdRAMToken     = "RAM"
 )
+
+// rocmNoDevice is the line ggml's HIP backend prints when the container has no
+// usable ROCm device. sd-server then exits rather than serving from RAM, because
+// the explicit placement pair names a backend that does not exist.
+const rocmNoDevice = "no ROCm-capable device is detected"
+
+// imageFailRemediation is what a FAIL tells the operator to check: the device
+// access villa-image is rendered with, not the chat backend's advice.
+const imageFailRemediation = "villa-image did not place its params on the iGPU — check that the unit carries /dev/kfd and /dev/dri (`podman inspect villa-image`), that both device nodes are readable by your user (`ls -l /dev/kfd /dev/dri/renderD*`), and `journalctl --user -u villa-image.service`"
 
 // imageWitnessTolerance is how far the running server's params figure may differ
 // from the image table's weight_bytes before the ADR-0007 witness overlay WARNs.
@@ -39,7 +54,7 @@ const imageWitnessTolerance = 0.05
 // Placement signal (journal):
 //   - empty or unreadable journal → WARN;
 //   - FaultString present → FAIL;
-//   - a StartLogDevicePrefix line naming a software renderer → FAIL;
+//   - no ROCm device in the container → FAIL;
 //   - VRAM > 0 and RAM == 0 → PASS;
 //   - RAM > 0 → FAIL, a partial CPU fallback;
 //   - VRAM == 0 → FAIL;
@@ -52,6 +67,9 @@ const imageWitnessTolerance = 0.05
 func ImageOffloadVerdict(in RunningOffloadInput) Verdict {
 	placement, vramBytes := scrapeImagePlacement(in.JournalText, in.Markers)
 	v := foldFloors(placement, in, "journald sd-server params placement + point-in-time mem_info_gtt_used floor")
+	if v.Status == StatusFail {
+		v.Remediation = imageFailRemediation
+	}
 
 	if v.Status == StatusPass && in.WeightBytes > 0 && vramBytes > 0 {
 		diff := math.Abs(float64(vramBytes) - float64(in.WeightBytes))
@@ -84,8 +102,13 @@ func scrapeImagePlacement(journal string, m ResidencyMarkers) (OffloadResult, ui
 		}, 0
 	}
 
-	if sw, ok := softwareRenderer(journal, m); ok {
-		return sw, 0
+	if strings.Contains(journal, rocmNoDevice) {
+		return OffloadResult{
+			Status: StatusFail,
+			Signal: detect.KnownBool(false, "ggml_cuda_init device line"),
+			Detail: "no ROCm device in the container (" + rocmNoDevice + ")",
+			Raw:    rocmNoDevice,
+		}, 0
 	}
 
 	var (

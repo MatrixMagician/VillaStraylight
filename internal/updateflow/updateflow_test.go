@@ -237,6 +237,36 @@ func TestAPreExistingFailureIsARefusalNotAnUpdateFailure(t *testing.T) {
 	}
 }
 
+// TestAnAbsentCurrentImageSkipsOnlyThePreCheck: a target whose current pin names
+// an image this host does not hold (a villa-built image on a host that never built
+// it, ADR-0052) has no running state of that pin to prove, so the pre-check is not
+// asked. Everything after it still runs: the capture is still the rollback point,
+// and only a passing proof of the new state commits.
+func TestAnAbsentCurrentImageSkipsOnlyThePreCheck(t *testing.T) {
+	r := newRecorder()
+	r.proveCurrent = Proof{Status: ProofFail, Detail: "villa-image is not running"}
+	target := Target{Subsystem: subsystem.Image, Pins: map[string]string{"image-server": "new"}, CurrentImageAbsent: true}
+
+	res := Run(context.Background(), r.deps(), []Target{target})
+	want := []string{"capture", "pull", "mutate", "prove-new", "commit"}
+	if !stepsEqual(r.steps, want) {
+		t.Errorf("steps = %v, want %v", r.steps, want)
+	}
+	if res.Subsystems[0].Outcome != Committed {
+		t.Errorf("outcome = %q, want committed", res.Subsystems[0].Outcome)
+	}
+	if !res.Subsystems[0].CurrentNotProven {
+		t.Error("the result does not say the current state went unproven, so the narration would claim a pass")
+	}
+
+	r = newRecorder()
+	r.proveNew = Proof{Status: ProofFail, Detail: "no ROCm device"}
+	res = Run(context.Background(), r.deps(), []Target{target})
+	if res.Subsystems[0].Outcome != RolledBackFail {
+		t.Errorf("a failed new-state proof = %q, want rolled_back_fail", res.Subsystems[0].Outcome)
+	}
+}
+
 // TestAnUnprovableCurrentStateAlsoRefuses: a REJECT before the mutation refuses
 // too. Villa cannot demonstrate the subsystem is healthy, and mutating something it
 // cannot vouch for would make any later failure unattributable.

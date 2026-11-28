@@ -245,7 +245,8 @@ image_model = "z-image-turbo"
 
 `villa install --image` reserves the image model's measured footprint
 (`weight_bytes + compute_bytes` from `internal/catalog/images.json`) before the
-chat-model fit, pulls the entry's three weight files (the diffusion model, the
+chat-model fit, builds the sd-server image when this host does not hold it (see
+below), pulls the entry's three weight files (the diffusion model, the
 Qwen3-4B text encoder and the FLUX VAE, each verified by size and SHA-256) into
 the models dir, renders `villa-image.container`, wires Open WebUI's
 `automatic1111` engine to `http://villa-image:1234`, starts the unit after the
@@ -253,7 +254,32 @@ web-search stack and the voice units, and proves offload with one real 512x512 g
 reports success: the params placement line in the unit's journal must show
 every byte on `VRAM` and none in `RAM`, the GTT floor must clear the footprint,
 and `gpu_busy_percent` must be non-zero during the drive. A partial CPU
-placement is a FAIL that rolls the install back.
+placement, or a container with no ROCm device, is a FAIL that rolls the install
+back. The busy reading can only fail a 0%: beside a second ROCm process it reads
+100% at rest (#491), so the PASS rests on the placement line.
+
+**The sd-server image is built on the host** (ADR-0052). No published image runs
+sd-server on ROCm 10.0 for gfx1151, so villa carries the Containerfile
+(`build/sdserver`) and builds it on the `backend-rocm-10.0` pin this host
+resolves. `villa install --image` builds it when the pinned image is not in the
+local store, and records the digest as the effective pin before it renders the
+unit. `villa build image` rebuilds it: with image generation on, it moves the
+running unit onto the new image under the same prove, restart, prove and roll back
+transaction `villa update` runs, and needs a running stack; with it off, it records
+the digest for the next install. The build reaches AMD's ROCm repository, the
+Fedora mirrors and github.com through podman, on command, and takes a few minutes
+the first time. A dnf build is not byte-reproducible, so each host's digest is its
+own, and `villa update image` never offers one. Each build is tagged with its own
+digest (`e16d26a-<first 12 hex>`), and that reference is the pin, so a rebuild
+never takes the name off the image a failed move rolls back to.
+
+**After upgrading to a release that moved this pin, build the image once.** The
+vetted digest is the dev host's build, so no other host holds it. Until the host
+holds the image its config renders, every stack apply (`villa up`, `restart`, the
+swap verbs, `update`) refuses before writing a unit and names the command:
+`villa build image`, which builds and moves the unit even though the current
+pin's image is absent, proving the new image only. `villa doctor` reports the
+same gap as `built-images`. `villa install --image` builds it too.
 
 The unit eager-loads, so the footprint is held from the moment the service
 starts, which is what the reservation row claims. The model is picked from the
@@ -674,18 +700,19 @@ group, and the trailing `ENABLE_PERSISTENT_CONFIG=False` gate covers it:
 switch to a single-model server, and `AUTOMATIC1111_PARAMS` stays unset because
 `cfg_scale` is sd-server's argv default.
 
-**The image server (`villa-image`)** runs `stable-diffusion.cpp`'s `sd-server`
-(`ghcr.io/leejet/stable-diffusion.cpp:master-vulkan@sha256:367ccc…`, a rolling
-tag pinned by digest, `internal/orchestrate/image.go`) with the entrypoint
-`/sd-server`, the same `/dev/dri` and `keep-groups` device
-access the Vulkan chat unit reads from the seam, the read-only models mount, and no
-host port. Its flags come from `internal/inference/image_server.go`:
+**The image server (`villa-image`)** runs `stable-diffusion.cpp`'s `sd-server` at
+commit `e16d26a`, built on ROCm 10.0 by villa (`localhost/villa-image:e16d26a@sha256:…`,
+`internal/orchestrate/image.go`; ADR-0052), with the entrypoint
+`/usr/local/bin/sd-server`, the ROCm device pair `/dev/kfd` and `/dev/dri` read
+from the seam and nothing else (no group, no env, no seccomp override: measured
+unnecessary for sd-server, unlike the ROCm chat unit), the read-only models mount,
+and no host port. Its flags come from `internal/inference/image_server.go`:
 
 | Flag | Purpose |
 |------|---------|
 | `--listen-ip 0.0.0.0 --listen-port 1234` | Container-internal bind only; reachable from `villa-closed` alone (ADR-0036). |
 | `--diffusion-model`, `--llm`, `--vae` | The entry's three files under `/models`, each under its own flag. |
-| `--backend Vulkan0 --params-backend Vulkan0` | Explicit placement on the Vulkan device, which disables sd-server's auto-fit (the default places params on the GPU, RAM or disk by free memory, a silent CPU fallback). |
+| `--backend ROCm0 --params-backend ROCm0` | Explicit placement on the ROCm device, which disables sd-server's auto-fit (the default places params on the GPU, RAM or disk by free memory, a silent CPU fallback). |
 | `--eager-load` | Load every param at start, so the footprint is held from the first moment and the placement line is in the journal before the proof's first request. |
 | `--vae-tiling` | Keeps the 1024x1024 VAE decode at a 416 MB buffer instead of a 5.8 GB one the device refuses. |
 | `--diffusion-fa` | Flash attention in the diffusion model. |

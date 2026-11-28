@@ -72,6 +72,8 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   the tool-server process, ADR-0042), backend, speculation, coding-mode,
   code (Crush, or Claude Code / Qwen Code via --agent claude / qwen; opt-in --offline), tools-mode, workspace, work, research
   (a bounded host-side research task, ADR-0045), task,
+  build (builds a villa-built service image on this host and moves the subsystem onto
+  it through the update transaction, ADR-0052),
   sandbox build (builds the task image on this host and records its digest as the
   effective pin), sandbox-bridge (the in-VM half of a task; never run by hand), bench,
   eval (the capability suite against the served model's eval baseline, ADR-0018),
@@ -146,9 +148,16 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   translation), `orchestrate/image.go` + `image.container.tmpl` (the `villa-image`
   sd-server unit and Open WebUI's `automatic1111` env group), and in `inference`
   `ImageServerArgs` (the sd-server flags; explicit `--backend/--params-backend` on the
-  Vulkan device token, `--eager-load`), `VulkanGPUAccess` (the one device-access set
-  the chat unit and the image unit both render) and `ImageOffloadVerdict` (the
-  placement-line fold: RAM > 0 is a FAIL). `cmd/villa/install_image.go` holds the
+  ROCm device token, `--eager-load`), `ImageGPUAccess` (the ROCm device pair, `/dev/kfd` and
+  `/dev/dri`, with no group, env or seccomp override: measured unnecessary) and
+  `ImageOffloadVerdict` (the placement-line fold: RAM > 0 is a FAIL, no ROCm device is
+  a FAIL). The sd-server image is villa-built on ROCm 10.0 (ADR-0052): `build/sdserver`
+  is its embedded context, and `villa build image` (`cmd/villa/build.go`) builds it on
+  the resolved `backend-rocm-10.0` pin and moves a running subsystem onto it through
+  `updateflow`; `install --image` builds it first when the host lacks it. Each build
+  gets its own `<tag>-<digest12>` tag, the recorded pin, so a rebuild never orphans
+  the rollback target, and every stack apply refuses a unit naming a villa-built image
+  the host lacks (`stackapply.Deps.CheckImages`, wired to `checkBuiltImages`). `cmd/villa/install_image.go` holds the
   pre-stage and THE image proof install, doctor (`IMG-DOC-residency`) and
   `update image` share.
 
@@ -230,7 +239,7 @@ VillaStraylight is a self-hosted, local AI server stack for privacy-conscious po
 - **Orchestration**: Podman (rootless) via Quadlet/systemd units — native to Fedora; no Docker dependency.
 - **Platform (v1)**: Fedora Workstation 44 and 45 (the tested set) on AMD Strix Halo only. Architecture must not hard-code assumptions that block a later macOS/Apple-Silicon/Metal inference backend.
 - **Inference**: llama.cpp `llama-server`, ROCm inference backend primary (Vulkan RADV fallback) — OpenAI-compatible API as the integration contract.
-- **Privacy/Security**: Strictly local by default; no telemetry from first-party components; outbound limited to image/model pulls; the coding agents villa launches run with their telemetry off, shown by a capture per vetted version (ADR-0039), with one disclosed exception: Crush's release check against `api.github.com` (#389), or none with `villa code --offline` (captured for all three agents).
+- **Privacy/Security**: Strictly local by default; no telemetry from first-party components; outbound limited to image/model pulls and the on-command image builds (`villa sandbox build`, `villa build`, ADR-0052); the coding agents villa launches run with their telemetry off, shown by a capture per vetted version (ADR-0039), with one disclosed exception: Crush's release check against `api.github.com` (#389), or none with `villa code --offline` (captured for all three agents).
 - **Performance**: Setup must produce a configuration that actually runs on the detected hardware (right model size/quant/context for the memory envelope) — "runs healthy after install" is the bar.
 - **Integration-first**: Reuse mature OSS (Open WebUI, llama.cpp, Qdrant, SearXNG); build only the control plane.
 
@@ -485,7 +494,7 @@ per resident model, named by `orchestrate.ResidentUnitName`), `villa-openwebui`,
 Vulkan with its model pre-staged in the models volume, and Kokoro on the CPU; one
 gate, `voice_enabled`, one round-trip proof) — the web-search pair bind-mounts the `villa` binary into a
 distroless container, which is why the CGO-free build gate is load-bearing — and,
-when `subsystem.ImageOn`, `villa-image` (sd-server on Vulkan RADV, ADR-0032),
+when `subsystem.ImageOn`, `villa-image` (sd-server on ROCm 10.0, villa-built, ADR-0032, ADR-0052),
 rendered after the web-search block and before `villa-inferproxy`. The tool server
 (ADR-0042) adds `villa-tools-web` on `villa.network` only and `villa-tools-recall` on
 `villa-closed.network` only, each under its derived gate, after the voice units; both
@@ -508,8 +517,8 @@ on its target's network (`probeCurl` takes it; inference and the proxy are probe
 `villa-closed`, while `verify agent`'s egress control stays routed and uses Open
 WebUI's `/health` as its sanity target), and doctor's `networks` finding compares the
 running containers and networks with the rendered units. The Vulkan chat unit and
-`villa-image` carry no security option since #343; ROCm units keep
-`seccomp=unconfined`. No container unit for the task
+`villa-image` carry no security option (#343; `villa-image` re-measured on ROCm
+in #474); the ROCm chat units keep `seccomp=unconfined`. No container unit for the task
 itself: each task is one `podman run --runtime=krun` named `villa-task-<id>`,
 rendered by `orchestrate.RenderSandboxRun`, which bind-mounts the `villa` binary
 the same way (the second reason the CGO-free gate is load-bearing).

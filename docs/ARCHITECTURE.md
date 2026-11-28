@@ -148,7 +148,7 @@ graph TD
     inferproxy -.villa-closed.network.-> llama
     stackapply["internal/stackapply<br/>the one stack apply (ADR-0013)"] --> catalog
     stackapply -.catalog.Image → ImageServe.-> orchestrate
-    orchestrate -.image.container.tmpl, ImageServerArgs + VulkanGPUAccess from the seam.-> image["villa-image<br/>sd-server (stable-diffusion.cpp, Vulkan RADV)<br/>eager-loaded, proven by inference.ImageOffloadVerdict (ADR-0032)"]
+    orchestrate -.image.container.tmpl, ImageServerArgs + ImageGPUAccess from the seam.-> image["villa-image<br/>sd-server (stable-diffusion.cpp, ROCm 10.0, villa-built)<br/>eager-loaded, proven by inference.ImageOffloadVerdict (ADR-0032, ADR-0052)"]
     owui -.automatic1111 engine, villa-closed.-> image
     orchestrate -.tools.container.tmpl, the villa-websafe base image, villa binary bind-mounted.-> toolsweb["villa-tools-web<br/>villa tools-serve --set web: GET /web/search<br/>on villa.network only (ADR-0042)"]
     orchestrate -.tools.container.tmpl.-> toolsrecall["villa-tools-recall<br/>villa tools-serve --set recall: GET /recall/search<br/>on villa-closed.network only, scoped by X-Villa-User-Id (ADR-0042)"]

@@ -1,0 +1,49 @@
+# The villa-image server: stable-diffusion.cpp sd-server on ROCm 10.0 (HIP) for
+# gfx1151 (ADR-0048, ADR-0052, #474).
+#
+# It is villa-built because no published image runs sd-server on ROCm 10.0 for
+# this chip (docs/research/rocm-image-and-stt.md). The runtime pin is the built
+# image digest, carried in pins.Table; the inputs below are what produced it. A
+# dnf build is not byte-reproducible, so a rebuild at the same inputs yields a new
+# digest, the rolling-digest shape the sandbox image has.
+#
+# BASE is the resolved backend-rocm-10.0 pin, passed by `villa build image`. It
+# has no default, so a build cannot pick a base villa did not resolve. Both stages
+# start from it: the runtime stage is that image unmodified plus one binary, so
+# sd-server loads the ROCm libraries villa-llama already runs.
+ARG BASE
+
+FROM ${BASE} AS build
+# The base is a ROCm runtime image: hipcc and ROCm clang, but no HIP, hipBLAS or
+# rocBLAS headers, no cmake and no host compiler. The devel meta-package is pinned
+# to the runtime's own version-release, so a repository that moved on fails the
+# build instead of mixing two ROCm builds.
+RUN v=$(rpm -q --qf '%{VERSION}-%{RELEASE}' amdrocm-core10.0-gfx1151) \
+    && dnf -y --nodocs --setopt=install_weak_deps=False install \
+        make gcc gcc-c++ cmake ninja-build git-core rdma-core-devel \
+        "amdrocm-core-devel10.0-gfx1151-${v}" \
+    && dnf clean all && rm -rf /var/cache/dnf/*
+
+# e16d26a is the commit villa vetted (ADR-0032). Do not move it to upstream head:
+# from 3d0df00 sd-server loads lazily and drops the placement line the image proof
+# reads (#492).
+ARG SD_COMMIT=e16d26a96a1bf59824d12cc26352aa36c25c2252
+WORKDIR /src
+RUN git init -q . \
+    && git remote add origin https://github.com/leejet/stable-diffusion.cpp.git \
+    && git fetch -q --depth 1 origin ${SD_COMMIT} \
+    && git checkout -q FETCH_HEAD \
+    && git submodule update -q --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm \
+    && test "$(git rev-parse HEAD)" = "${SD_COMMIT}"
+# No web UI: villa talks to the API only, and the UI would add Node to the build.
+RUN cmake -S . -B build -G Ninja \
+        -DSD_HIPBLAS=ON \
+        -DGPU_TARGETS=gfx1151 -DAMDGPU_TARGETS=gfx1151 \
+        -DROCM_PATH=/opt/rocm -DHIP_PLATFORM=amd \
+        -DSD_SERVER_BUILD_FRONTEND=OFF \
+        -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --target sd-server
+
+FROM ${BASE}
+COPY --from=build /src/build/bin/sd-server /usr/local/bin/sd-server
+ENTRYPOINT ["/usr/local/bin/sd-server"]

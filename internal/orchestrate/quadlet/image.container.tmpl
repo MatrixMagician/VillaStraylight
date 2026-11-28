@@ -1,6 +1,6 @@
 # ~/.config/containers/systemd/villa-image.container  (GENERATED — do not edit; source: config.toml)
 [Unit]
-Description=VillaStraylight image generation (stable-diffusion.cpp sd-server, Vulkan RADV)
+Description=VillaStraylight image generation (stable-diffusion.cpp sd-server, ROCm 10.0)
 After=villa-closed-network.service
 
 [Container]
@@ -9,6 +9,7 @@ Image={{.Image}}
 Network={{.Network}}
 {{range .AddDevice}}AddDevice={{.}}
 {{end}}{{range .GroupAdd}}GroupAdd={{.}}
+{{end}}{{range .Env}}Environment={{.}}
 {{end}}Volume={{.Volume}}
 {{if .PodmanArgs}}PodmanArgs={{.PodmanArgs}}
 {{end}}Entrypoint={{.Entrypoint}}

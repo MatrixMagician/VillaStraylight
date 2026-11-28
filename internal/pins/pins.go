@@ -113,15 +113,16 @@ const (
 	// Crush is the coding-agent binary — the one pinned component that is not a
 	// container image.
 	Crush ComponentID = "crush"
-	// SandboxImage is the office image a workspace task runs in. It is the only
-	// villa-BUILT pin: its bytes come from build/sandbox/Containerfile rather than
-	// from a registry, which is why its registry host is localhost.
+	// SandboxImage is the office image a workspace task runs in. It is villa-BUILT:
+	// its bytes come from build/sandbox/Containerfile rather than from a registry,
+	// which is why its registry host is localhost.
 	SandboxImage ComponentID = orchestrate.ComponentSandbox
 	// Whisper is the villa-stt speech-to-text image (whisper.cpp, Vulkan build).
 	Whisper ComponentID = orchestrate.ComponentWhisper
 	// Kokoro is the villa-tts text-to-speech image (Kokoro-FastAPI, CPU build).
 	Kokoro ComponentID = orchestrate.ComponentKokoro
-	// ImageServer is the sd.cpp sd-server image villa-image runs (#312).
+	// ImageServer is the sd.cpp sd-server image villa-image runs (#312). It is
+	// villa-BUILT on ROCm 10.0 from build/sdserver/Containerfile (ADR-0052, #474).
 	ImageServer ComponentID = orchestrate.ComponentImage
 )
 
@@ -208,7 +209,7 @@ const (
 	// for the same reason as the others — RegistryAllowed answers "may villa talk to
 	// this host at all" — and admitting it costs nothing a manifest could abuse: a
 	// manifest naming localhost redirects a pull to the operator's own store, which
-	// is where the sandbox image already is.
+	// is where the villa-built images already are.
 	registryLocalhost = "localhost"
 )
 
@@ -407,12 +408,12 @@ func Table() []Entry {
 		{
 			Component: ImageServer,
 			Subsystem: subsystem.Image,
-			// master-vulkan is rebuilt on every upstream push: a rolling digest with
-			// no version to name. Not yet named in the signed manifest (the
-			// backend-rocm-10.0 precedent, ADR-0022): it reports as current against
-			// this compiled-in pin until a later manifest offers a newer digest.
+			// villa-built, the sandbox image's shape (ADR-0052): a dnf build is not
+			// byte-reproducible, so a rebuild at the same commit is a moved digest
+			// with no version to name. Its digest is per host, so no signed
+			// manifest can offer one; `villa build image` moves it instead.
 			Shape:    RollingDigest,
-			Registry: registryGHCR,
+			Registry: registryLocalhost,
 			Vetted:   func() Pin { return Pin{Ref: orchestrate.ImageServerImage()} },
 		},
 	}

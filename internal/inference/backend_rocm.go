@@ -43,6 +43,21 @@ const (
 	rocmImage100     = "docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5474b7aaf0c4fab5632527f5fb4eef5c4a9f7e8eed8045fd20fc79bb1"
 )
 
+// rocmGPUAccess is the ROCm chat unit's device access as one value: the devices,
+// group, security option and ordered env ContainerArgs below emits.
+// TestROCmGPUAccessIsWhatTheChatUnitRenders holds the two together. villa-image
+// takes its device pair alone (ImageGPUAccess).
+var rocmGPUAccess = GPUAccess{
+	Devices:      []string{"/dev/kfd", "/dev/dri"},
+	Groups:       []string{"keep-groups"},
+	SecurityOpts: []string{"seccomp=unconfined"},
+	Env:          []string{"HSA_OVERRIDE_GFX_VERSION=11.5.1", "ROCBLAS_USE_HIPBLASLT=1"},
+}
+
+// ROCmGPUAccess returns the ROCm device access, copied so a caller cannot append
+// to the seam's own slices.
+func ROCmGPUAccess() GPUAccess { return rocmGPUAccess.clone() }
+
 // backendROCm is the ROCm (HIP) Backend implementation, parameterized by image:
 // the proven 7.2.4 delta — kfd+dri device passthrough, keep-groups, seccomp, loopback
 // host-publish, read-only model bind, ordered HSA/HIPBLASLT env, and the ResidencyProof
