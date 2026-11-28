@@ -1,0 +1,31 @@
+# proto-473: stable-diffusion.cpp sd-server on ROCm 10.0 (HIP) for gfx1151.
+# Build stage: the pinned inference image plus AMD's devel meta-package.
+# Runtime stage: the pinned inference image, unmodified, plus two binaries.
+ARG BASE=docker.io/kyuz0/amd-strix-halo-toolboxes@sha256:3893b3e5474b7aaf0c4fab5632527f5fb4eef5c4a9f7e8eed8045fd20fc79bb1
+ARG DEVEL=localhost/proto-473-rocm10-devel:latest
+FROM ${DEVEL} AS build
+# The default is the commit villa vetted (ADR-0032). Upstream head on 2026-11-28 was
+# 3d0df004429e5fe2f3bd0005873721ece7c0a3ea, which builds and renders but loads lazily.
+ARG SD_COMMIT=e16d26a96a1bf59824d12cc26352aa36c25c2252
+WORKDIR /src
+RUN git init -q . \
+    && git remote add origin https://github.com/leejet/stable-diffusion.cpp.git \
+    && git fetch -q --depth 1 origin ${SD_COMMIT} \
+    && git checkout -q FETCH_HEAD \
+    && git submodule update -q --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm \
+    && git rev-parse HEAD > /sd-commit.txt \
+    && git -C ggml rev-parse HEAD > /sd-ggml-commit.txt
+# No web UI (SD_SERVER_BUILD_FRONTEND=OFF): villa talks to the API only, and the
+# UI would add Node and pnpm to the build.
+RUN cmake -S . -B build -G Ninja \
+      -DSD_HIPBLAS=ON \
+      -DGPU_TARGETS=gfx1151 -DAMDGPU_TARGETS=gfx1151 \
+      -DROCM_PATH=/opt/rocm -DHIP_PLATFORM=amd \
+      -DSD_SERVER_BUILD_FRONTEND=OFF \
+      -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --target sd-server sd-cli
+
+FROM ${BASE}
+COPY --from=build /src/build/bin/sd-server /src/build/bin/sd-cli /usr/local/bin/
+COPY --from=build /sd-commit.txt /sd-ggml-commit.txt /amdrocm-devel-rpms.txt /usr/local/share/proto-473/
+ENTRYPOINT ["/usr/local/bin/sd-server"]

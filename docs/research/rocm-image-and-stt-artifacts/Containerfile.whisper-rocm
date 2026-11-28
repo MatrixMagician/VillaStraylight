@@ -1,0 +1,30 @@
+# proto-473: whisper.cpp whisper-server on ROCm 10.0 (HIP) for gfx1151.
+# Build stage: the pinned inference image plus AMD's devel meta-package.
+# Runtime stage: the pinned inference image plus ffmpeg (whisper-server --convert
+# shells out to it) and two binaries.
+ARG BASE=docker.io/kyuz0/amd-strix-halo-toolboxes@sha256:3893b3e5474b7aaf0c4fab5632527f5fb4eef5c4a9f7e8eed8045fd20fc79bb1
+ARG DEVEL=localhost/proto-473-rocm10-devel:latest
+FROM ${DEVEL} AS build
+ARG WHISPER_REF=v1.9.6
+WORKDIR /src
+RUN git init -q . \
+    && git remote add origin https://github.com/ggml-org/whisper.cpp.git \
+    && git fetch -q --depth 1 origin tag ${WHISPER_REF} \
+    && git checkout -q FETCH_HEAD \
+    && git rev-parse HEAD > /whisper-commit.txt
+RUN cmake -S . -B build -G Ninja \
+      -DGGML_HIP=ON \
+      -DGPU_TARGETS=gfx1151 -DAMDGPU_TARGETS=gfx1151 \
+      -DROCM_PATH=/opt/rocm -DHIP_PLATFORM=amd \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DWHISPER_BUILD_TESTS=OFF \
+      -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build build --target whisper-server whisper-cli
+
+FROM ${BASE}
+RUN microdnf -y --nodocs --setopt=install_weak_deps=0 install ffmpeg-free \
+    && microdnf clean all && rm -rf /var/cache/dnf/*
+COPY --from=build /src/build/bin/whisper-server /src/build/bin/whisper-cli /usr/local/bin/
+COPY --from=build /src/samples/jfk.wav /usr/local/share/proto-473/jfk.wav
+COPY --from=build /whisper-commit.txt /amdrocm-devel-rpms.txt /usr/local/share/proto-473/
+ENTRYPOINT ["/usr/local/bin/whisper-server"]

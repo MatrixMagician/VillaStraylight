@@ -1,0 +1,10 @@
+ggml_cuda_init: failed to initialize ROCm: no ROCm-capable device is detected
+[I] loading diffusion model from '/models/z_image_turbo-Q8_0.gguf' --- diffusion_engine.cpp:733
+[I] load /models/z_image_turbo-Q8_0.gguf using gguf format --- model_loader.cpp:215
+[I] loading llm from '/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf' --- diffusion_engine.cpp:790
+[I] load /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf using gguf format --- model_loader.cpp:215
+[I] loading vae from '/models/z-image-turbo-ae.safetensors' --- diffusion_engine.cpp:804
+[I] load /models/z-image-turbo-ae.safetensors using safetensors format --- model_loader.cpp:221
+[I] Version: Z-Image  --- diffusion_engine.cpp:996
+[E] backend config failed: backend 'ROCm0' was not found --- diffusion_engine.cpp:640
+[E] new_sd_ctx_t failed --- main.cpp:95

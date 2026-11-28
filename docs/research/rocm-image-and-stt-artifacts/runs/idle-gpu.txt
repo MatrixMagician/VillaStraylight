@@ -1,0 +1,28 @@
+# idle-sample.sh output, 2026-11-28, in run order. villa-llama (ROCm 10.0) was
+# resident and idle throughout. power is the amdgpu hwmon power1_average, which on
+# this APU includes the CPU cores, so read it only within an adjacent pair.
+
+no ROCm scratch server (two Vulkan whisper servers idle): gpu_busy mean=2% range=1-2%, power mean=13.4 W, n=8
+ROCm whisper loaded, before its first request: gpu_busy mean=7% range=1-31%, power mean=18.1 W, n=8
+ROCm whisper idle, after one request: gpu_busy mean=99% range=92-100%, power mean=39.1 W, n=10
+
+baseline, no ROCm scratch server: gpu_busy mean=4% range=3-7%, power mean=17.5 W, n=5
+ROCm sd-server (e16d26a) eager-loaded, before its first request: gpu_busy mean=95% range=76-100%, power mean=70.1 W, n=8
+ROCm sd-server idle, 15 s later: gpu_busy mean=100% range=100-100%, power mean=55.6 W, n=10
+
+# llama-control.sh: a scratch llama-server from the pinned inference image itself
+baseline: villa-llama resident, no ROCm scratch server: gpu_busy mean=5% range=4-7%, power mean=45.9 W, n=6
+scratch llama-server loaded, before its first request: gpu_busy mean=88% range=40-100%, power mean=58.9 W, n=8
+scratch llama-server idle, after one completion: gpu_busy mean=100% range=100-100%, power mean=47.5 W, n=10
+after the control stopped: gpu_busy mean=10% range=5-17%, power mean=28.1 W, n=5
+
+# alternating pairs, host load average about 2
+A1 idle ROCm whisper present: gpu_busy mean=100% range=100-100%, power mean=50.9 W, n=12
+B1 absent: gpu_busy mean=16% range=12-20%, power mean=41.8 W, n=12
+A2 idle ROCm whisper present: gpu_busy mean=100% range=100-100%, power mean=62.3 W, n=12
+B2 absent: gpu_busy mean=16% range=15-19%, power mean=43.3 W, n=12
+
+# whisper-cpu.sh, one 127 s clip per side
+vk-pinned wall=2.938718926s server_cpu=1.34s
+vk-current wall=3.002108202s server_cpu=1.29s
+rocm wall=3.084422535s server_cpu=3.37s

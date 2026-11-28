@@ -1,0 +1,17 @@
+== full ROCm set (exit 0)
+ggml_cuda_init: found 1 ROCm devices (Total VRAM: 126976 MiB):
+whisper_model_load:        ROCm0 total size =  1623.92 MB
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+== no seccomp=unconfined (exit 0)
+ggml_cuda_init: found 1 ROCm devices (Total VRAM: 126976 MiB):
+whisper_model_load:        ROCm0 total size =  1623.92 MB
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+== devices only (exit 0)
+ggml_cuda_init: found 1 ROCm devices (Total VRAM: 126976 MiB):
+whisper_model_load:        ROCm0 total size =  1623.92 MB
+[00:00:00.000 --> 00:00:10.400]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+== devices only, no HSA or hipBLASLt env (exit 0)
+ggml_cuda_init: found 1 ROCm devices (Total VRAM: 126976 MiB):
+whisper_model_load:        ROCm0 total size =  1623.92 MB
+[00:00:00.000 --> 00:00:11.000]   And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+== kfd only (exit 139)
