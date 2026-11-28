@@ -108,3 +108,29 @@ func TestProjectBenchAbsentStoresAreEmpty(t *testing.T) {
 		t.Fatalf("unwired stores = %+v, want empty", v)
 	}
 }
+
+// TestEvalRowNeverPassesAnUnconductedCase guards honesty-by-construction: a baseline
+// with a case that got no reply was not fully graded, so the panel must not call it
+// a pass. A failure still outranks it.
+func TestEvalRowNeverPassesAnUnconductedCase(t *testing.T) {
+	mk := func(statuses ...eval.CaseStatus) eval.Baseline {
+		var b eval.Baseline
+		for _, s := range statuses {
+			b.Results = append(b.Results, eval.Result{CaseID: "c", Status: s})
+		}
+		return b
+	}
+	for _, tc := range []struct {
+		name     string
+		statuses []eval.CaseStatus
+		want     string
+	}{
+		{"all passed", []eval.CaseStatus{eval.Passed, eval.Skipped}, "pass"},
+		{"one unconducted", []eval.CaseStatus{eval.Passed, eval.Unconducted}, "incomplete"},
+		{"failed outranks unconducted", []eval.CaseStatus{eval.Failed, eval.Unconducted}, "fail"},
+	} {
+		if got := evalRow(mk(tc.statuses...)).Verdict; got != tc.want {
+			t.Errorf("%s: verdict %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

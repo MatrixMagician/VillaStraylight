@@ -66,7 +66,9 @@ func benchRow(r benchstore.SavedReport) dashboard.BenchRow {
 	}
 }
 
-// evalRow narrows one baseline: the verdict is "fail" when any case failed.
+// evalRow narrows one baseline: the verdict is "fail" when any case failed,
+// "incomplete" when a case got no reply (an unconducted case is never a pass),
+// else "pass".
 func evalRow(b eval.Baseline) dashboard.EvalRow {
 	row := dashboard.EvalRow{
 		Model:        b.Key.Model,
@@ -86,9 +88,13 @@ func evalRow(b eval.Baseline) dashboard.EvalRow {
 			row.Skipped++
 		}
 	}
-	row.Verdict = "pass"
-	if row.Failed > 0 {
+	switch {
+	case row.Failed > 0:
 		row.Verdict = "fail"
+	case row.Unconducted > 0:
+		row.Verdict = "incomplete"
+	default:
+		row.Verdict = "pass"
 	}
 	return row
 }
