@@ -92,7 +92,7 @@ func runSpeculationShow(cmd *cobra.Command, asJSON bool) int {
 
 // newSpeculationSet builds `villa speculation set <off|ngram|draft> [--dry-run]`.
 func newSpeculationSet() *cobra.Command {
-	var dryRun bool
+	var dryRun, force bool
 	cmd := &cobra.Command{
 		Use:   "set <mode>",
 		Short: "Switch the speculation mode transactionally (capture → mutate → prove → rollback)",
@@ -104,11 +104,14 @@ func newSpeculationSet() *cobra.Command {
 			"a non-pass proof rolls back verbatim. Exits 0 on switch/no-op, 1 on refusal/error/rollback.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			os.Exit(runSpeculationSet(cmd, args[0], dryRun, liveBackendSwapDeps()))
+			d := liveBackendSwapDeps()
+			d.Tx.Force = force
+			os.Exit(runSpeculationSet(cmd, args[0], dryRun, d))
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview target/fit without persisting, regenerating, or restarting anything")
+	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
 	return cmd
 }
 

@@ -29,6 +29,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MatrixMagician/VillaStraylight/internal/busyguard"
 	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
@@ -89,6 +90,11 @@ type residentDeps struct {
 	// while it comes back, so a single attempt reports a failure that is really just
 	// a race. Zero in tests.
 	syncRetryDelay time.Duration
+	// busy reads one resident slot's /slots through the inference client (#461). nil
+	// skips the busy guard (tests of the other verbs).
+	busy func(cfg config.VillaConfig, slot config.ResidentModel) busyguard.Verdict
+	// force is `rm --force`: stop a slot that is mid-request anyway.
+	force bool
 }
 
 // owuiSyncTimeout bounds the chat-UI reconcile. It runs right after a restart, so it
@@ -186,7 +192,8 @@ func newModelResidentAdd() *cobra.Command {
 
 // newModelResidentRm builds `villa model resident rm <model-id>`.
 func newModelResidentRm() *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "rm <model-id>",
 		Short: "Remove a resident slot, regenerate the units, and stop the orphaned one",
 		Long: "Drop <model-id> from the resident set in config.toml, regenerate the units, then stop and " +
@@ -194,10 +201,14 @@ func newModelResidentRm() *cobra.Command {
 			"refused here — switch it with `villa model swap`. Transactional, like add.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			os.Exit(runResidentRm(cmd, args[0], liveResidentDeps(cmdContext(cmd))))
+			d := liveResidentDeps(cmdContext(cmd))
+			d.force = force
+			os.Exit(runResidentRm(cmd, args[0], d))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "stop the slot even if it is mid-request (the request is cut)")
+	return cmd
 }
 
 // runResidentLs renders the resident set and RETURNS the exit code (no os.Exit) so
@@ -426,10 +437,11 @@ func runResidentRm(cmd *cobra.Command, id string, d *residentDeps) int {
 
 	next := cfg
 	next.Resident = nil
+	var slot config.ResidentModel
 	found := false
 	for _, r := range cfg.Resident {
 		if r.Model == id {
-			found = true
+			found, slot = true, r
 			continue
 		}
 		next.Resident = append(next.Resident, r)
@@ -443,6 +455,19 @@ func runResidentRm(cmd *cobra.Command, id string, d *residentDeps) int {
 	if err != nil {
 		fmt.Fprintf(errOut, "model resident rm: %v\n", err)
 		return exitBlocked
+	}
+
+	// A slot that is up and mid-request loses its stream when it stops (#461); a
+	// stopped one has nothing to cut.
+	if d.busy != nil {
+		if state, err := d.isActive(unitName + ".service"); err == nil && state == "active" {
+			v, proceed := busyguard.Guard(d.force, func() busyguard.Verdict { return d.busy(cfg, slot) },
+				func(msg string) { fmt.Fprintln(errOut, msg) })
+			if !proceed {
+				fmt.Fprintf(errOut, "model resident rm: refusing — %s\n", v.Refusal(true))
+				return exitBlocked
+			}
+		}
 	}
 
 	code := d.applyResidentChange(out, errOut, residentChange{
@@ -800,6 +825,7 @@ func liveResidentDeps(ctx context.Context) *residentDeps {
 			return pullFn(ctx, m, dir)
 		},
 		stack: liveStackDeps(),
+		busy:  residentBusy,
 		readUnit: func(dir, name string) (string, bool) {
 			// Containment is checked, not asserted: removeUnit directly below takes the
 			// same dir and name and guards them, and a read that only claims safety in a
