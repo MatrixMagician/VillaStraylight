@@ -52,3 +52,12 @@ the chat model and the image server (ADR-0032) already follow it, voice did not
 - The placement grammar is pinned to the vetted `main-vulkan` digest like every
   other marker. A rebuilt image that drops the line reads as a Reject on update,
   never as a pass.
+
+Amended by #475 (2026-11-28): `villa-stt` runs a villa-built ROCm 10.0 whisper-server
+(ADR-0048, ADR-0052). The fold reads `ROCm0` through the ROCm markers; there is no
+software-renderer reject on ROCm, and a CPU buffer is still the FAIL. A FAIL names
+the unit's device pair, `/dev/kfd` and `/dev/dri`. A round trip that did not pass
+while villa-stt's last exit status was a death by signal (139, the HSA runtime's
+segfault with `/dev/kfd` but no `/dev/dri`) is a Fail naming the crash, not the
+unreachable Reject a crash loop would otherwise read as. The busy fold cannot tell
+whisper from a second ROCm process (#491), so the placement line decides.
