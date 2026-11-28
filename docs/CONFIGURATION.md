@@ -81,7 +81,7 @@ chat_port = 3000
 | `workspace` | array of strings | _(absent)_ | The registered workspace grants: absolute, symlink-resolved folders a task may be run against. Written by `villa workspace add` and `villa workspace remove`; `villa work` refuses any path not on this list. |
 | `sandbox_memory` | string | _(absent → `4g`)_ | The `--memory` limit of a task's microVM, in podman's syntax. Edit by hand; read at task launch. The default lives in `internal/orchestrate/sandbox.go`, not in `defaultConfig()`, so an absent key writes nothing to the file. |
 | `sandbox_cpus` | int | _(absent → `4`)_ | The `--cpus` limit of a task's microVM. Edit by hand; read at task launch; zero or negative renders the default. |
-| `voice_enabled` | bool | _(absent → false)_ | The voice subsystem's gate (ADR-0030): speech-to-text (`villa-stt`, whisper.cpp on Vulkan) plus text-to-speech (`villa-tts`, Kokoro-FastAPI on the CPU), proven together by one round trip. Written by `villa install --voice`, which also pre-stages the whisper model into the models dir. With it on, Open WebUI's voice input and read-aloud point at the two units by container DNS, `villa recommend` reserves the `stt` and `tts` rows off the envelope, and `villa verify voice` speaks a sentence, transcribes it back and reads villa-stt's journal to prove whisper ran on the GPU, failing on a CPU fallback (ADR-0037). Nothing leaves the box: the Kokoro image bakes its weights in and was proven to make no outbound call. |
+| `voice_enabled` | bool | _(absent → false)_ | The voice subsystem's gate (ADR-0030): speech-to-text (`villa-stt`, whisper.cpp on ROCm 10.0, villa-built) plus text-to-speech (`villa-tts`, Kokoro-FastAPI on the CPU), proven together by one round trip. Written by `villa install --voice`, which also pre-stages the whisper model into the models dir. With it on, Open WebUI's voice input and read-aloud point at the two units by container DNS, `villa recommend` reserves the `stt` and `tts` rows off the envelope, and `villa verify voice` speaks a sentence, transcribes it back and reads villa-stt's journal to prove whisper ran on the GPU, failing on a CPU fallback (ADR-0037). Nothing leaves the box: the Kokoro image bakes its weights in and was proven to make no outbound call. |
 | `image_enabled` | bool | _(absent → false)_ | The image-generation gate (`subsystem.Image`, ADR-0032). Written by `villa install --image`; nothing on the command line turns it off. With it on, the render appends the `villa-image` sd-server unit, Open WebUI's image generation is wired to it, and the image model's measured footprint is reserved off the envelope before the chat-model fit. See [Image generation](#image-generation). |
 | `image_model` | string | _(absent → `z-image-turbo`)_ | The image-table id `villa-image` serves: `z-image-turbo` (Z-Image-Turbo Q8_0) or `z-image-turbo-q4` (Q4_K, about 2.5 GiB less resident and 3 GiB less reserved). Edit by hand, then `villa install`; `catalog_path` never overrides the image table. Self-healed to the default on load and omitted from the file while `image_enabled` is off. |
 | `tool_server` | bool | _(absent → false)_ | The tool server's gate (`subsystem.ToolServer`, ADR-0042). Written by `villa install --tool-server`, which also raises `tools_mode`; nothing on the command line turns it off, and it is never self-healed. With it on, the render appends `villa-tools-web` (when web search is on) and `villa-tools-recall` (when memory is on), and Open WebUI registers each as a model-callable tool. See [The tool server](#the-tool-server). |
@@ -604,14 +604,23 @@ both bearers, so it lives in the 0600 file only. If no other group already rende
 trailing `ENABLE_PERSISTENT_CONFIG=False` is rendered, because the connection list is a
 persistent config value that Open WebUI would otherwise seed once and then ignore.
 
-**Voice (`voice_enabled = true`).** `villa-stt` runs `whisper-server` from the pinned
-ggml-org Vulkan image with `Entrypoint=` set to the server binary (the image's own
-entrypoint is a shell that would drop every argument after the first) and
+**Voice (`voice_enabled = true`).** `villa-stt` runs `whisper-server` v1.9.6 built on
+ROCm 10.0 by villa (`localhost/villa-stt:v1.9.6@sha256:…`, `build/whisper`, ADR-0052;
+`villa install --voice` builds it when the host lacks it, `villa build voice`
+rebuilds it under the update transaction; after an upgrade that moved this pin,
+`villa up` refuses until `villa build voice` has built it, as for image generation)
+with `Entrypoint=` set to the server
+binary and
 `-m /models/ggml-large-v3-turbo.bin --host 0.0.0.0 --port 8081 --inference-path /v1/audio/transcriptions --convert`:
 the inference path puts whisper's one handler on the OpenAI transcription route Open
 WebUI calls, and `--convert` lets the image's ffmpeg turn the browser's webm into WAV.
-The unit carries only `AddDevice=/dev/dri`, read from the Vulkan backend seam, and
-mounts the models volume read-only. `villa-tts` runs the pinned Kokoro-FastAPI CPU
+The unit carries `AddDevice=/dev/kfd` and `AddDevice=/dev/dri` and nothing else (no
+group, env or seccomp override), read from the inference seam, and mounts the
+models volume read-only. The two devices are one value: with `/dev/kfd` alone the
+HIP runtime segfaults instead of failing, and the unit crash-loops until systemd's
+start limit. `villa verify voice` reads that as a FAIL naming the device pair (the
+unit's last exit status is 139), and a CPU fallback with no device as a FAIL from
+whisper's `CPU total size` load line. `villa-tts` runs the pinned Kokoro-FastAPI CPU
 image with `DOWNLOAD_MODEL=false`, `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1`,
 so its entrypoint never re-runs the weight download. Open WebUI gets
 `AUDIO_STT_ENGINE=openai`, `AUDIO_STT_OPENAI_API_BASE_URL=http://villa-stt:8081/v1`,

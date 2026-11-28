@@ -109,3 +109,10 @@ paragraph, so the TTS row reserves 2 GiB. The PR for #310 and #311 carries the m
 - The operator could instead ask for two gates (dictation without read-aloud), a
   villa-built ROCm whisper image, or the larger `large-v3` model; each is a
   follow-up, not a reversal.
+
+Amended by #475 (2026-11-28): the villa-built ROCm image landed (ADR-0048, ADR-0052).
+On ROCm 10.0 the gap that kept speech-to-text on Vulkan closed: 41.2x realtime against
+the Vulkan image's 42.6x on a 127 s clip (`docs/research/rocm-image-and-stt.md`).
+`villa-stt` renders `/dev/kfd` and `/dev/dri` from the inference seam and still no
+group and no `seccomp=unconfined`. The reservation row stays 2.5 GiB: the ROCm unit
+held 2,088,450,458 B of GTT after a request on the dev host.
