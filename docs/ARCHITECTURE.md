@@ -503,8 +503,14 @@ second kind of job the same runner hosts, with the same record, state machine an
   CPU-fallback runs are excluded from the median/stddev comparison.
 - **`dashboard.Server`** (`internal/dashboard/server.go`), the loopback-only
   `net/http` control dashboard; constructed to refuse any non-loopback bind, serves a read-only
-  JSON API over the shared `status` core plus the `metrics` perf scrape, with the one
-  sanctioned mutation (`POST /api/models/switch`) routed through `modelswap.Run`.
+  JSON API over the shared `status` core plus the `metrics` perf scrape, with its model
+  mutations routed through the shared cores: `POST /api/models/switch` through
+  `modelswap.Run`, and `POST /api/models/resident` and `.../{id}/remove` through the
+  `villa model resident add|rm` cores (`residentDeps.add` / `.remove`), each behind
+  `requireSameOrigin` and the non-blocking stack lock. `GET /api/models` carries each
+  model's `admit` verdict (`residentset.Admit` against the live resident set, schema 2
+  in the `X-Villa-Schema` header, as the body is a bare array), and a remove of a unit
+  that is mid-request answers 409 `busy` until the UI repeats it with `force`.
   Two of its reads answer the panels the v1.13 UI added. `GET /api/pins` folds
   `pinresolve.Resolver.All()` into the vetted-versus-effective table, and carries no
   availability flag because the compiled-in table cannot be absent: an unreadable

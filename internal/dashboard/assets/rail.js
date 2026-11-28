@@ -78,7 +78,45 @@
     return n + " / " + models.length + " ready";
   }
 
-  var api = { rowView: rowView, readyLabel: readyLabel };
+  // admitView is what a catalog row's resident control shows, from the row's `admit`
+  // (residentset.Admit's answer against the live resident set). A row the server sent
+  // without one, or one it could not size, is Unknown and never claimed to fit.
+  //   canAdd  whether the Add control is enabled
+  //   button  its label
+  //   note    the fit line under the row: the room left, or why not (remediation first)
+  function admitView(m) {
+    var a = (m && m.admit) || { verdict: "unknown" };
+    switch (a.verdict) {
+      case "fits":
+        return {
+          canAdd: true, button: "Add",
+          note: "Fits beside the resident set, " + (a.left_bytes / GIB).toFixed(1) + " GiB left"
+        };
+      case "refused":
+        return { canAdd: false, button: "Won't fit", note: a.remediation || a.reason || "Does not fit." };
+      case "resident":
+        return { canAdd: false, button: "Resident", note: "" };
+      default:
+        return { canAdd: false, button: "Add", note: "Fit unknown" };
+    }
+  }
+
+  // changeText is the status line after an add or a remove, from the response body (null
+  // when the dashboard did not answer). It states the outcome and, for anything that did
+  // not go through, the server's own reason.
+  function changeText(res) {
+    if (!res) { return "The dashboard did not answer; nothing is known to have changed."; }
+    var text;
+    switch (res.outcome) {
+      case "added": text = "Added " + res.model + " on port " + res.port; break;
+      case "removed": text = "Removed " + res.model; break;
+      case "no_op": text = res.model + " is already resident"; break;
+      default: text = res.reason || "The change failed.";
+    }
+    return res.notes ? text + ". " + res.notes : text;
+  }
+
+  var api = { rowView: rowView, readyLabel: readyLabel, admitView: admitView, changeText: changeText };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.VillaRail = api; }
 })(typeof window !== "undefined" ? window : this);

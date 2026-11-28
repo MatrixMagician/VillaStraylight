@@ -123,6 +123,7 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 	}
 
 	perfRead, slotsRead, counterRead := newScrapeClient().reads(ctx)
+	residentAdd, residentRemove := liveResidentSeams(ctx)
 
 	return dashboard.Config{
 		Tasks:         tasks,
@@ -155,6 +156,11 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 		// dashboard POST routes through the same resolve→fit→pull→save→regenerate→restart
 		// security contract — never a fork.
 		SwapDeps: *liveSwapDeps(ctx),
+
+		// Resident set: add and remove run the SAME cores `villa model resident add|rm`
+		// run, under the stack lock the dashboard's handler takes (#466).
+		ResidentAdd:    residentAdd,
+		ResidentRemove: residentRemove,
 
 		// Cumulative usage: the dashboard /api/metrics scrape is the SOLE
 		// writer of usage.json. ReadUsage loads the fold's prior via usage.Load over
@@ -367,6 +373,13 @@ func liveModelsView() ([]dashboard.ModelView, bool) {
 	// (a load error left cfg zero-valued — memory off).
 	views := make([]dashboard.ModelView, 0, len(cat.Models))
 	fits := swapFit(profile, cat)
+	// The resident-set fit preview: residentset.Admit's answer for each model, over a
+	// resident set sized once. It reads only the catalog, the profile and the config.
+	preview := (&residentDeps{
+		resolveCatalog: cat.FindByID,
+		fit:            residentFitFor(profile, cat, recommend.ReservationsFor(cfg)),
+		primaryPort:    inference.ServerPort,
+	}).admitPreviewer(cfg)
 	for _, m := range cat.Models {
 		// The same fit and ctx rule a switch to this entry would run (#301), so the
 		// column shows what the switch would do.
@@ -380,6 +393,7 @@ func liveModelsView() ([]dashboard.ModelView, bool) {
 			OnDisk:    modelOnDisk(m),
 			Fits:      fit.OK,
 			FitDetail: fit.Detail,
+			Admit:     preview(m),
 		})
 	}
 	return views, true

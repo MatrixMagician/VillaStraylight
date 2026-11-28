@@ -67,6 +67,13 @@ func Admit(s Set, candidate Slot, policy Policy) (Plan, Refusal) {
 	return Plan{Add: []Slot{candidate}, Evict: evicted}, Refusal{}
 }
 
+// Free is the capacity left for a candidate: the envelope less the headroom reserve
+// less what is already resident, floored at zero. It is the bound Admit tests a
+// candidate against, so a dashboard fit meter shows the number the admission uses.
+func Free(s Set, policy Policy) uint64 {
+	return saturatingSub(saturatingSub(s.Envelope, policy.HeadroomBytes), usedBytes(s.Slots))
+}
+
 // findCollision reports the first Port or Unit shared by two slots among
 // s's existing slots plus candidate — an inconsistent set is refused
 // rather than planned against.

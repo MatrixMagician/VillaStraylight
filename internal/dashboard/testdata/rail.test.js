@@ -63,6 +63,49 @@ test("the heading counts ready rows and leaves an unknown one unready", () => {
   assert.strictEqual(readyLabel(undefined), "");
 });
 
+const { admitView, changeText } = require("../assets/rail.js");
+
+test("a model Admit would accept can be added and shows the room it leaves", () => {
+  const v = admitView({ admit: { verdict: "fits", left_bytes: 12.34 * GiB } });
+  assert.strictEqual(v.canAdd, true);
+  assert.strictEqual(v.button, "Add");
+  assert.strictEqual(v.note, "Fits beside the resident set, 12.3 GiB left");
+});
+
+test("a refused model cannot be added and says why, remediation first", () => {
+  const v = admitView({ admit: { verdict: "refused", reason: "exceeds_envelope", remediation: "pick a smaller quant" } });
+  assert.strictEqual(v.canAdd, false);
+  assert.strictEqual(v.button, "Won't fit");
+  assert.strictEqual(v.note, "pick a smaller quant");
+  assert.strictEqual(admitView({ admit: { verdict: "refused", reason: "exceeds_envelope" } }).note, "exceeds_envelope");
+});
+
+test("an unsized model or an old server without admit is never claimed to fit", () => {
+  for (const m of [{}, { admit: { verdict: "unknown" } }, { admit: null }]) {
+    const v = admitView(m);
+    assert.strictEqual(v.canAdd, false);
+    assert.strictEqual(v.note, "Fit unknown");
+    assert.ok(!/fits/i.test(v.note));
+  }
+});
+
+test("a resident model has no add control", () => {
+  const v = admitView({ admit: { verdict: "resident" } });
+  assert.strictEqual(v.canAdd, false);
+  assert.strictEqual(v.button, "Resident");
+});
+
+test("a change result reads as its outcome, with the reason on a refusal", () => {
+  assert.strictEqual(changeText({ outcome: "added", model: "m", port: 8081 }), "Added m on port 8081");
+  assert.strictEqual(changeText({ outcome: "removed", model: "m" }), "Removed m");
+  assert.strictEqual(changeText({ outcome: "no_op", model: "m" }), "m is already resident");
+  assert.strictEqual(changeText({ outcome: "refused", model: "m", reason: "refused m (x) — y" }), "refused m (x) — y");
+  assert.strictEqual(changeText({ outcome: "added", model: "m", port: 8082, notes: "warning: lagging" }),
+    "Added m on port 8082. warning: lagging");
+  assert.strictEqual(changeText(null), "The dashboard did not answer; nothing is known to have changed.");
+  assert.strictEqual(changeText({ outcome: "failed" }), "The change failed.");
+});
+
 test("mid-stream with no completed window yet is measuring, never 0.0 tok/s", () => {
   // llama.cpp's predicted_tokens_seconds gauge stays 0 until a request completes,
   // so a generating unit reading 0 has no rate yet, not a zero rate.
