@@ -83,14 +83,15 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
    agent's own web tools are outbound by design. villa disables Crush's in
    `crush.json` (`TestRenderRestrictiveTools`) and not the other two agents'.
    A launch with no route is a design question, not code.
-3. **ROCm units run with `seccomp=unconfined`** ([#343]). ROCm is the default
-   backend and its flag is in `internal/inference/backend_rocm.go`. Nobody has
-   measured whether it can go. The Vulkan chat unit and `villa-image` no longer
-   carry it (`vulkanGPUAccess`, `internal/inference/backend_vulkan.go`).
-   Measured on the dev host on 2026-11-14: the real Vulkan chat unit served the
-   live model with its projector and n-gram speculation without the flag, and a
-   throwaway container on the pinned image-server image generated two images
-   without it. `villa-image` as an installed unit was not run.
+3. **ROCm units run with `seccomp=unconfined`** ([#343]). ROCm is the only
+   inference backend (ADR-0048) and its flag is in
+   `internal/inference/backend_rocm.go`. Nobody has measured whether it can go.
+   `villa-image` and `villa-stt` no longer carry it (`vulkanGPUAccess`,
+   `internal/inference/llama_server.go`). Measured on the dev host on
+   2026-11-14: the then-Vulkan chat unit served the live model with its
+   projector and n-gram speculation without the flag, and a throwaway container
+   on the pinned image-server image generated two images without it.
+   `villa-image` as an installed unit was not run.
 4. **The inference port is published on loopback** ([ADR-0043]). `villa-llama` and
    each resident slot join `villa-closed.network` only, and `villa-inferproxy` joins
    it and the sandbox network, so none has a route off-box

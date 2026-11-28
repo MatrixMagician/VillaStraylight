@@ -241,11 +241,9 @@ Examples in the tree:
   current set. The
   fixture `RenderInput` uses a **fixed absolute path** (not live `$HOME`) so the golden
   is stable in CI, and the image digest is sourced **through** the backend seam
-  (`inference.VulkanBackend()` / the ROCm backend), never hand-typed in the test. The
-  separate `villa-llama-rocm.container.golden` is the proof that the ROCm backend
+  (`inference.ROCmBackendForTest()`), never hand-typed in the test.
+  `villa-llama.container.golden` is the proof that the ROCm backend
   renders its own device/env block without a caller ever typing a backend literal.
-  Note the Vulkan-rendered fixtures pin `backend = "vulkan"` explicitly rather than
-  inheriting `DefaultVillaConfig()`, whose default is now `rocm`.
 - `cmd/villa/recommend_test.go` freezes `villa recommend --json` against
   `cmd/villa/testdata/recommend.golden.json` from a deterministic fixture
   `Recommendation`. The same pattern backs the `detect`, `preflight`, `inference`, and
@@ -271,30 +269,39 @@ trees with two pattern sets:
 **Walk 1: every non-test `.go` under `internal/`.** Five gated patterns:
 
 - `runtime.GOOS` / `GOOS ==` platform branching,
-- the container **image** literal: `kyuz0`, `docker.io/`, `server-vulkan`, and the
-  ROCm tags (`rocm-10.0`, `rocm-7.2.4`, `rocm-6.4.4`, which covers the `-rocwmma` suffix too, and
-  `rocm7-nightlies`). Note these are anchored to the IMAGE context (`:tag` / `tag@`),
-  so a bare backend NAME as a config value (`case "rocm-6.4.4":` in `render.go`, a
+- the container **image** literal: `kyuz0`, `docker.io/`, `server-vulkan`, the
+  ROCm tags (`rocm-10.0` and `rocm7-nightlies`), and the sd-server tokens `leejet` and
+  `stable-diffusion.cpp`. The `rocm-10.0` alternatives are anchored to the IMAGE
+  context (`:tag` / `tag@`),
+  so a bare backend NAME as a config value (`case "rocm-10.0":`, a
   `--backend` help line) is deliberately not a hit,
 - container **device** args (`--device /dev/dri`, `--group-add`, `keep-groups`),
 - `podman` process invocations (`exec.Command("podman", …)`, `"podman" run|stop|logs`),
-- **coding-mode llama-server flags** (`codingModeFlagPattern`): the quoted literals
-  `"--jinja"`, `"--cache-reuse"`, `"--repeat-penalty"`. These belong only to
-  `appendCodingModeArgs` in the two backend files. The anchor on a leading double-quote
+- **coding-mode and speculation llama-server flags** (`seamFlagPattern`): quoted
+  literals such as `"--jinja"`, `"--cache-reuse"`, `"--repeat-penalty"` and
+  `"--spec-type"`. These belong only to the helpers in
+  `internal/inference/llama_server.go`. The anchor on a leading double-quote
   is what lets a doc comment discuss `--cache-reuse` as prose without tripping the gate.
 
 **Walk 2: every non-test `.go` under `cmd/villa`.** The cmd tier *legitimately* invokes
 `podman` (lifecycle up/down/logs, uninstall volume rm, fixed-arg, never a shell), so the
 `podman` pattern does **not** apply here. Instead it gates the other four patterns
-above, including the coding-mode flags (which the single `codingModeFlagPattern`
+above, including the llama-server flags (which the single `seamFlagPattern`
 helper feeds to both walks so adding it to one map cannot leave the other unguarded),
 **plus** a `backend marker literal` pattern: `ROCm0`,
 `HSA_OVERRIDE_GFX_VERSION`, and `Memory access fault`. These raw backend markers must
 arrive in a cmd-tier caller only through `inference.BackendFor(target).ResidencyProof()`;
 `cmd/villa/backend.go` and `cmd/villa/bench.go` carry explicit "literal-free" header
 comments enforcing exactly this. This is why a new noun (e.g. `villa backend`,
-`villa bench`) composes the `backendswap` core and the exported `inference` prove/measure
+`villa bench`) composes the exported `inference` prove/measure
 primitives without ever retyping a backend literal.
+
+`TestVulkanAccessOnlyInImageAndSTT`, in the same file, guards what is left of Vulkan
+(ADR-0048). ROCm 10.0 is the only inference backend, and Vulkan runs only
+`villa-image` and `villa-stt`. The test fails when a non-test `.go` file outside
+`internal/inference/` calls `inference.VulkanGPUAccess()` or
+`inference.VulkanMarkers()`, unless it is one of the four files that render or prove
+those two units.
 
 The gate is deliberately scoped to imperative behavior, not to provenance/remediation
 *strings* that merely name these tools as findings (those are data and predate the

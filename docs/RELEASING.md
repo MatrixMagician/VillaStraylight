@@ -96,7 +96,7 @@ serial (steps 3 to 6) first, since hosts refuse a manifest this build cannot acc
 For each component whose pin you intend to move, resolve the current digest:
 
 ```bash
-skopeo inspect --no-tags docker://docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv
+skopeo inspect --no-tags docker://docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0
 ```
 
 This is the method `internal/inference/backend_rocm.go` already documents, and it
@@ -113,7 +113,7 @@ actually has:
 
 | Component | Proof |
 |---|---|
-| backend image | `villa backend set <target>`, a real generation probe **and** the residency proof |
+| backend image | a real generation probe **and** the residency proof, the gate that `villa update inference` and every swap verb run |
 | Open WebUI | `villa status` protocol probes, and `villa verify tools` when the tool server is on (the identity header and the tool-server list are Open WebUI's, so a pin bump can move them; the failure is closed: a 403, an empty result or a 502) |
 | Qdrant + embedder | `villa verify memory` |
 | extractor | `villa verify memory` (its closing probe PUTs a plain-text document to Tika; the smoke upload itself bypasses Tika) |
@@ -152,7 +152,7 @@ back, so a pin that fails here would make that component **un-updatable for ever
 user** until a new villa ships.
 
 The specific hazard is **marker drift**. The residency proof scrapes llama.cpp
-startup logs for markers pinned in `backend_rocm.go` / `backend_vulkan.go`, and
+startup logs for markers pinned in `backend_rocm.go`, and
 ADR-0001 warns the log format drifts as the upstream image is rebuilt on llama.cpp
 master. A rebuilt backend image is exactly when that happens. If a candidate pin
 fails the residency proof:

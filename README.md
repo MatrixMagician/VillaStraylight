@@ -41,8 +41,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). The trust boundary, e
 - **Go 1.26+** to build the `villa` binary (see `go.mod`).
 - **Fedora Workstation 44 or 45** on **AMD Strix Halo (gfx1151)**, the only supported host platform for v1. Tested set: Fedora 44 and 45 (45 on kernel 7.3.3, Podman 6.1.3, crun 1.31; on 45 the preflight and doctor checks, `verify search/memory/agent`, the Vulkan backend flip, backup/restore and the krun task VM were run, while voice, image generation, the reranker and the extractor were not re-proven there). The architecture leaves room for a future macOS/Apple-Silicon backend, but it is not yet implemented.
 - **Podman v5 or v6 (rootless)** with the user socket enabled (`systemctl --user enable --now podman.socket`): `villa` drives the AI stack through rootless Podman Quadlet/systemd units, not Docker. `villa preflight` warns on a Podman major newer than 6.
-- A **ROCm/HIP** capable GPU stack for the default inference backend, with `HSA_OVERRIDE_GFX_VERSION=11.5.1` in the runtime environment: the ROCm preflight gate refuses bring-up if it is absent. ROCm also expects a kernel and `linux-firmware` at or above the pinned floors (`villa preflight --backend rocm` reports both).
-- A **Vulkan RADV** capable GPU stack (Mesa) for the fallback backend. Keep it installed even on ROCm: it is the safe landing spot `villa backend set vulkan` switches to, and `villa recommend` recommends it automatically when the host is confidently not ROCm-ready.
+- A **ROCm/HIP** capable GPU stack for the inference backend (ROCm 10.0, the only one, ADR-0048), with `HSA_OVERRIDE_GFX_VERSION=11.5.1` in the runtime environment: the ROCm preflight gate refuses bring-up if it is absent. ROCm also expects a kernel and `linux-firmware` at or above the pinned floors (`villa preflight --backend rocm` reports both).
+- A **Vulkan RADV** capable GPU stack (Mesa). `villa preflight` checks for it (`PRE-01`), and the optional speech-to-text and image services run on it. It is not an inference backend.
 
 `villa preflight` checks these host requirements (Vulkan ICD + iGPU enumeration, Podman rootless readiness, SELinux/linger state, and disk/memory floors) and tells you what is missing before you install anything.
 
@@ -129,8 +129,8 @@ villa detect                          # print a hardware profile (CPU/arch, iGPU
 villa recommend --alternatives        # show the fit math and other fitting picks
 villa recommend --save                # persist the pick to ~/.config/villa/config.toml
                                       # (recommend reports the backend and an honesty-bounded
-                                      #  ROCm hint; the recommended backend is rocm, falling
-                                      #  back to vulkan only on a confidently not-ROCm-ready host)
+                                      #  ROCm hint; the recommended backend is rocm, and a
+                                      #  confidently not-ROCm-ready host gets a note naming the blocker)
 ```
 
 **Validate inference before committing to a full install:**
@@ -165,21 +165,18 @@ remediation** when it does not: nothing is written, downloaded, or started on a 
 Both verbs are transactional (ADR-0003) and the chat UI lists every resident endpoint
 alongside the primary. See [CONFIGURATION.md](docs/CONFIGURATION.md#the-resident-set).
 
-**Switch and benchmark the inference backend (v1.1):**
+**Inspect and benchmark the inference backend:**
 
 ```bash
 villa backend show                    # active backend (from config) + resolved digest-pinned image tag
-villa backend set vulkan              # transactional switch to the fallback backend: re-fit-guard,
-                                      # restart, prove GPU residency in a bounded timeout —
-                                      # rolls back verbatim on any failure
-villa backend set rocm --dry-run      # preview target/fit/ROCm preflight without mutating anything
+villa preflight --backend rocm        # gate the host for ROCm bring-up (read-only)
 villa bench                           # honest throughput of the running backend: separate
                                       # prompt-processing (pp) and token-generation (tg) tok/s
-villa bench --ab                      # also flip to the other backend, bench it identically,
-                                      # restore the original, and report the per-metric A/B delta
+villa bench --list                    # list saved bench reports (read-only)
+villa bench --compare                 # compare the two most recent comparable saved reports
 ```
 
-`villa backend set <rocm|rocm-10.0|rocm-7.2.4|rocm-6.4.4|rocm-6.4.4-rocwmma|vulkan>` is transactional (capture → mutate → prove → rollback): a failed switch is a no-op to the running stack. ROCm 10.0 is the default (ADR-0022), and `rocm-7.2.4` keeps the former default reachable; Vulkan RADV is the fallback and is always a safe target. `villa bench` flags include `--reps`/`-n` (counted runs per side, default 5), `--warmup` (discarded warm-up runs, default 1), and `--n-predict` (fixed `max_tokens` per run, default 128).
+ROCm 10.0 is the only inference backend (ADR-0048), so there is no backend to switch to. A `config.toml` that still names a removed backend (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) loads as `rocm`, `villa doctor` WARNs, and the next `villa up` writes `backend = "rocm"` under the residency proof. `villa bench` measures the running backend and never restarts it. Its flags include `--reps`/`-n` (counted runs, default 5), `--warmup` (discarded warm-up runs, default 1), and `--n-predict` (fixed `max_tokens` per run, default 128).
 
 **Diagnose, measure, back up (v1.2):**
 
@@ -292,13 +289,13 @@ villa down [service]                  # stop without removing units
 
 ```bash
 villa config show                     # print the effective config.toml
-villa config set model=<id>           # set a key (model, quant, ctx, backend, catalog_path); applies on next up/restart
+villa config set model=<id>           # set a key (model, quant, ctx, catalog_path); applies on next up/restart
 villa uninstall                       # tear down units, non-model volumes, and linger — keeps config.toml
 ```
 
 ## Keeping the stack current
 
-Every component the stack runs is pinned by digest: the backend images, Open
+Every component the stack runs is pinned by digest: the inference image, Open
 WebUI, Qdrant, the embedder, SearXNG, the websafe base, and the checksum-verified
 Crush binary. `villa update` is the transactional verb that moves those pins
 forward.
@@ -375,7 +372,7 @@ Key fields (`internal/config/villaconfig.go`):
 | `model` | (from `recommend`) | Chosen catalog model id. |
 | `quant` | (from `recommend`) | Chosen quantization (e.g. `UD-Q4_K_M`). |
 | `ctx` | (from `recommend`) | Context length in tokens. |
-| `backend` | `rocm` | Inference backend: `rocm` (ROCm 10.0, default for gfx1151), `rocm-10.0` (the same image by name), `rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, or the `vulkan` (RADV) fallback. Switch it transactionally with `villa backend set`; `villa config set backend=` only accepts `vulkan`, since every ROCm target must pass the bring-up gate. |
+| `backend` | `rocm` | Inference backend: `rocm` (ROCm 10.0, the only one, ADR-0048) or `rocm-10.0` (the same image by name). A removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) loads as `rocm`, and the next `villa up` rewrites it. `villa config set` does not write this key. |
 | `catalog_path` | (embedded) | Optional path to an external catalog JSON override. |
 | `dashboard_port` | `8888` | Host port the control dashboard listens on. |
 | `chat_port` | `3000` | Host port Open WebUI is published on (the dashboard's chat link target). |

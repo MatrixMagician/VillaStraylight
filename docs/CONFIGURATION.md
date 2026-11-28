@@ -66,7 +66,7 @@ chat_port = 3000
 | `model` | string | _(empty until recommended/set)_ | The chosen catalog model id. Resolved through the catalog, never treated as a filesystem path. |
 | `quant` | string | _(empty until recommended/set)_ | The chosen quantization label (e.g. `UD-Q4_K_M`). |
 | `ctx` | int | _(empty/0 until recommended/set)_ | Context length in tokens. Rendered into the llama-server `-c` flag; in tools mode it is raised to the served entry's `agent_ctx` when that is larger. `villa model swap` sizes its target at this ctx and keeps it when the target fits; when the target is over the envelope at it, the swap writes the target's `default_ctx` instead and prints `ctx reset to …`, and it refuses only when the target does not fit at its default either (ADR-0024). |
-| `backend` | string | `rocm` | Inference backend: `rocm` (ROCm 10.0, **default**), `rocm-10.0` (the same image by name), `rocm-7.2.4` (the former default), `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, or `vulkan` (Vulkan RADV, the fallback). `config set backend=` only accepts `vulkan`; every ROCm target must go through the transactional `villa backend set` command (see [Backend selection](#backend-selection)). |
+| `backend` | string | `rocm` | Inference backend. `rocm` is ROCm 10.0, the only inference backend (ADR-0048), and `rocm-10.0` names the same image. A removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) loads as `rocm`, and the next `villa up` rewrites it. Any other value is an error. `config set` does not write this key. See [Inference backend](#inference-backend). |
 | `catalog_path` | string | _(empty → embedded seed catalog)_ | Optional path to an external catalog JSON. Empty means "use the embedded seed catalog". An external catalog **replaces** the seed, it is never merged with it (see [Catalog (model list) configuration](#catalog-model-list-configuration)). `villa catalog add` sets it when it is empty, to `catalog-local.json` beside `config.toml`, and extends the file it names when it is not. |
 | `dashboard_port` | int | `8888` | Host port the control dashboard listens on. |
 | `chat_port` | int | `3000` | Host port Open WebUI is published on; also the target of the dashboard's "chat" link. |
@@ -368,16 +368,18 @@ villa config set ctx=32768
 villa config set model=qwen3.6-35b-a3b
 ```
 
-`config set` accepts only the keys `model`, `quant`, `ctx`, `backend`,
-`catalog_path`. The `resident` array is not among them: a slot carries a port and a
+`config set` accepts only the keys `model`, `quant`, `ctx`,
+`catalog_path`. `backend` is not among them: ROCm 10.0 is the only inference backend
+(ADR-0048), so there is no value to choose. The `resident` array is not among them
+either: a slot carries a port and a
 memory cost, so it is written only by `villa model resident add` / `rm`, which check
-the fit first. Nor is `speculation`, for the same reason `backend` is restricted:
+the fit first. Nor is `speculation`:
 turning it on is a cutover, so it is written by `villa speculation set` (see
 [Speculation](#speculation)). The workspace agent's keys are not among them either:
 `tools_mode` is a cutover (`villa tools-mode enter` / `exit`), `workspace_agent` is
 persisted by `villa install --workspace-agent`, and `workspace` is checked on every
-`villa workspace add` (see [The workspace agent](#the-workspace-agent)). An unknown key, a non-positive `ctx`, or an unsupported `backend`
-value is rejected with a clear error and **nothing is written**. After a successful
+`villa workspace add` (see [The workspace agent](#the-workspace-agent)). An unknown key or a non-positive `ctx`
+is rejected with a clear error and **nothing is written**. After a successful
 `set`, `villa` reminds you that the change applies on the next
 `villa up` / `villa restart` (reconcile).
 
@@ -400,11 +402,8 @@ reports the leftover units as `orphan-units` (ADR-0035).
 > private container network is a privacy violation rather than a preference. A
 > config file still carrying the old keys loads fine; they are ignored.
 
-> Note: `config set backend=` only accepts `vulkan`. That is not a claim about
-> which backend is preferred (ROCm is the default); it is about which writes are
-> safe as a plain key write. Selecting any ROCm backend is a stateful cutover
-> (re-fit, ROCm preflight, regenerate, restart, prove, rollback), so it is driven by
-> `villa backend set <name>`; see [Backend selection](#backend-selection).
+> Note: `config set backend=<name>` is rejected as an unknown key. See
+> [Inference backend](#inference-backend).
 
 To inspect the active backend and its resolved container image:
 
@@ -423,24 +422,13 @@ setting is *used*:
 - **`model` / `quant` / `ctx`**, required before you can install or run inference.
   `villa recommend --save` populates them from the host's memory envelope; lifecycle
   commands need a resolved model to render the inference unit.
-- **`backend`**, defaults to `rocm`. Valid persisted values are `rocm`,
-  `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, and `vulkan`; the inference resolver
-  (`internal/inference/backend.go` `BackendFor`) **fails closed** on any other value
-  rather than silently coercing it to a default. An absent or empty value resolves to
-  the `rocm` default, and is gated by the ROCm preflight exactly as the explicit name
-  would be. The plain `config set backend=` writer is intentionally restricted to
-  `vulkan` (the one target with no bring-up gate to skip):
-
-  ```text
-  config set: refusing to persist backend "rocm" — only "vulkan" may be set here;
-  switch to a ROCm backend (the default) with the transactional `villa backend set rocm`
-  ```
-
-  Selecting a ROCm backend is the transactional cutover
-  `villa backend set <name>`, which re-fits the preserved model, runs the ROCm
-  preflight, regenerates only the inference unit, restarts, proves the cutover, and
-  rolls back on any failure. The cutover is the only writer that persists a ROCm
-  backend name.
+- **`backend`**, defaults to `rocm`. The inference resolver
+  (`internal/inference/backend.go` `BackendFor`) accepts `rocm`, `rocm-10.0` and an
+  absent or empty value, all of which are ROCm 10.0. It **fails closed** on any other
+  value rather than silently coercing it to a default. The one exception is a name
+  ADR-0048 removed (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`): the
+  config loader reads it as `rocm`, so an existing install keeps working. See
+  [Inference backend](#inference-backend).
 - **The dashboard bind address** is the loopback constant `127.0.0.1`, and the
   server additionally **refuses** to start on a non-loopback address. A config can
   no longer express a bind address at all, so it cannot make the dashboard bind
@@ -456,7 +444,7 @@ Defaults are defined in a single place in the source (`internal/config/villaconf
 
 | Setting | Default | Where it comes from |
 |---------|---------|---------------------|
-| `backend` | `rocm` | `defaultConfig()` (ROCm 10.0 default, ADR-0022; `vulkan` is the RADV fallback) |
+| `backend` | `rocm` | `defaultConfig()` (ROCm 10.0, the only inference backend, ADR-0048) |
 | `dashboard_port` | `8888` | `defaultConfig()` |
 | `chat_port` | `3000` | `defaultConfig()` |
 | `catalog_path` | _(empty)_ → embedded seed catalog | `internal/catalog` falls back to the compiled-in `seed.json`. `villa catalog add` creates `$XDG_CONFIG_HOME/villa/catalog-local.json` when it has to (`config.LocalCatalogPath()`) |
@@ -584,7 +572,7 @@ entrypoint is a shell that would drop every argument after the first) and
 `-m /models/ggml-large-v3-turbo.bin --host 0.0.0.0 --port 8081 --inference-path /v1/audio/transcriptions --convert`:
 the inference path puts whisper's one handler on the OpenAI transcription route Open
 WebUI calls, and `--convert` lets the image's ffmpeg turn the browser's webm into WAV.
-The unit carries only `AddDevice=/dev/dri`, read from the Vulkan backend seam, and
+The unit carries only `AddDevice=/dev/dri`, read from `inference.VulkanGPUAccess()`, and
 mounts the models volume read-only. `villa-tts` runs the pinned Kokoro-FastAPI CPU
 image with `DOWNLOAD_MODEL=false`, `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1`,
 so its entrypoint never re-runs the weight download. Open WebUI gets
@@ -596,13 +584,13 @@ unit checks one and both are reachable only on `villa-closed` (ADR-0036).
 
 **Inference (llama-server) runtime flags** are fixed for Strix Halo stability and
 sourced from the backend seam (`internal/inference/backend_rocm.go` /
-`backend_vulkan.go`):
+`llama_server.go`):
 
 | Flag | Purpose |
 |------|---------|
 | `-ngl 999` | Offload all layers to the iGPU (free on unified memory). |
 | `-fa 1` | Flash attention on (stability + KV-cache memory). |
-| `--load-mode none` | Keep weights resident in unified memory (no mmap). The `rocm` default and `rocm-6.4.4-rocwmma` images predate this flag and render `--no-mmap`, the same setting in its older spelling; `vulkan` and `rocm-6.4.4` render `--load-mode none`. |
+| `--load-mode none` | Keep weights resident in unified memory (no mmap). It is the spelling llama.cpp replaced `--no-mmap` with, and the pinned ROCm 10.0 build accepts only the new one. |
 | `-c <ctx>` | Context length, from `config.toml` `ctx`. |
 | `--host 0.0.0.0` / `--port 8080` | Container-internal bind only; the host side is published loopback-only at `127.0.0.1:8080`. |
 | `-lv 4` | Raises llama-server log verbosity enough for the offload-residency assertion. |
@@ -610,30 +598,23 @@ sourced from the backend seam (`internal/inference/backend_rocm.go` /
 | `--cache-ram 8192` | Caps the RAM prompt cache at 8 GiB (ADR-0021). Rendered, not configurable: there is no `config.toml` key, and the fit counts exactly this value, once per chat unit, so each resident model adds one. `villa-embed` does not render it. |
 | `--ctx-checkpoints 1` | Caps the sliding-window context checkpoints each slot keeps in host memory (ADR-0034). Rendered only on a unit whose model has sliding-window layers (a catalog `swa` block, today `gemma-4-31b`), primary or resident, and the fit counts exactly this value. Not configurable. |
 
-The inference container also receives `--device /dev/dri`, `--group-add keep-groups`
-and a read-only model bind mount. A ROCm unit also receives `/dev/kfd` and
-`--security-opt seccomp=unconfined`; the Vulkan unit carries no security option
-since #343 (measured unnecessary). The mount is `<models-dir>:/models:ro,z`. The container-internal server binds `0.0.0.0:8080`,
+The inference container also receives `--device /dev/kfd`, `--device /dev/dri`,
+`--group-add keep-groups`, `--security-opt seccomp=unconfined` and a read-only model
+bind mount. The mount is `<models-dir>:/models:ro,z`. The container-internal server binds `0.0.0.0:8080`,
 but only the loopback host publish `127.0.0.1:8080:8080` is reachable from the host.
 
-**Backend-specific image, devices, and env.** The image, device passthrough, and
-env are the only differences between the backends; all are owned exclusively by
-the backend seam (`internal/inference/backend_rocm.go` / `backend_vulkan.go`).
+**Inference image, devices, and env.** The image, the device passthrough, and the
+env are owned exclusively by the backend seam (`internal/inference/backend_rocm.go`).
 
 | Backend | Image (digest-pinned) | Devices | Extra env |
 |---------|-----------------------|---------|-----------|
-| `rocm` / `rocm-10.0` (default) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3…` | `/dev/kfd` **and** `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
-| `rocm-7.2.4` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-7.2.4@sha256:2da150…` | `/dev/kfd` **and** `/dev/dri` | same ordered ROCm env |
-| `rocm-6.4.4` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-6.4.4@sha256:c81f30…` | `/dev/kfd` **and** `/dev/dri` | same ordered ROCm env |
-| `rocm-6.4.4-rocwmma` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-6.4.4-rocwmma@sha256:9a9712…` | `/dev/kfd` **and** `/dev/dri` | same ordered ROCm env |
-| `vulkan` (fallback) | `docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:9a74e5…` | `/dev/dri` | _(none)_ |
+| `rocm` / `rocm-10.0` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3…` | `/dev/kfd` **and** `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
 
 The two ROCm env vars are required for ROCm on gfx1151: `HSA_OVERRIDE_GFX_VERSION=11.5.1`
 makes the HIP runtime target RDNA 3.5, and `ROCBLAS_USE_HIPBLASLT=1` enables the
-hipBLASLt path (the long-context throughput win). Both backends share the same
-mandatory llama-server flags, the loopback host publish, the read-only model bind,
-and `--group-add keep-groups` (which is what grants the rootless user's render/video
-groups access to the GPU devices, never combine it with another `--group-add`).
+hipBLASLt path (the long-context throughput win). `--group-add keep-groups` grants the
+rootless user's render and video groups access to the GPU devices. Never combine it
+with another `--group-add`.
 The ROCm nightly tag is **never** used (it carries the 64 GB allocation-cap bug);
 the denied tag is enforced by policy; see [ROCm bring-up policy](#rocm-bring-up-policy).
 
@@ -677,8 +658,8 @@ switch to a single-model server, and `AUTOMATIC1111_PARAMS` stays unset because
 **The image server (`villa-image`)** runs `stable-diffusion.cpp`'s `sd-server`
 (`ghcr.io/leejet/stable-diffusion.cpp:master-vulkan@sha256:367ccc…`, a rolling
 tag pinned by digest, `internal/orchestrate/image.go`) with the entrypoint
-`/sd-server`, the same `/dev/dri` and `keep-groups` device
-access the Vulkan chat unit reads from the seam, the read-only models mount, and no
+`/sd-server`, the `/dev/dri` and `keep-groups` device
+access `inference.VulkanGPUAccess()` returns, the read-only models mount, and no
 host port. Its flags come from `internal/inference/image_server.go`:
 
 | Flag | Purpose |
@@ -757,53 +738,50 @@ configuration varies per machine are:
 - **External catalog override.** `catalog_path` (or `--catalog`) lets a host use a
   curated model list different from the embedded seed.
 
-### Backend selection
+### Inference backend
 
-The `backend` key selects the GPU backend the inference unit renders against. Four
-values are honored by the inference resolver (`BackendFor`):
+ROCm 10.0 is the only inference backend (ADR-0048). The `backend` key names it, and
+the inference resolver (`BackendFor`) accepts two spellings:
 
-- **`rocm`** (ROCm 10.0 / HIP, ADR-0022) is **the default**, and what an empty or absent
-  config resolves to. `rocm-10.0` names the same image explicitly, and `rocm-7.2.4`
-  keeps the former default (llama.cpp build 9536, which cannot load `qwen4exp`
-  models) reachable by name. It adds the `/dev/kfd` device and sets the ordered
-  `HSA_OVERRIDE_GFX_VERSION` / `ROCBLAS_USE_HIPBLASLT` env (see
-  [Managed container environment](#managed-container-environment)), so it requires a
-  host that passes the ROCm bring-up gate.
-- **`rocm-6.4.4`** and **`rocm-6.4.4-rocwmma`** are additive digest-pinned ROCm 6.4.4
-  variants, identical to `rocm` apart from the image. Benchmark them with
-  `villa bench --ab --ab-target <name>` rather than assuming a win.
-  `rocm-6.4.4-rocwmma` (llama.cpp build 7690) has no `--spec-type` and cannot serve
-  speculation: `villa backend set rocm-6.4.4-rocwmma` and `villa speculation set
-  ngram|draft` each refuse while the other is in effect, before anything is written.
-  The same build cannot load `qwen35moe` models (the Qwen3.5 and Qwen3.6 entries), so
-  on those it fails at the cutover proof and rolls back even with speculation off.
-- **`vulkan`** (Vulkan RADV) is the fallback. Stable and compatible across model
-  sizes, with no ROCm host requirements; the only value `config set` will write.
+- **`rocm`** is the default, and what an empty or absent config resolves to. It is the
+  default's name, not a version (ADR-0022).
+- **`rocm-10.0`** names the same image explicitly.
 
-`villa recommend` recommends `rocm` and only falls back to `vulkan` when the host is
-**confidently** not ROCm-ready: every readiness signal known and at least one known-bad
-(for example a denied `linux-firmware` build or a sub-floor kernel). An unevaluable
-signal never triggers the fallback, so an unprobed host is not silently downgraded; the
-accompanying note names the blocker. That fallback only annotates a *recommendation*;
-it never rewrites a `config.toml` you already chose.
+Any other value is an error. The inference unit adds the `/dev/kfd` device and sets the
+ordered `HSA_OVERRIDE_GFX_VERSION` / `ROCBLAS_USE_HIPBLASLT` env (see
+[Managed container environment](#managed-container-environment)).
+`villa preflight --backend rocm` checks the host against the
+[ROCm bring-up policy](#rocm-bring-up-policy), and `villa doctor` runs the same gate.
 
-Switching backend is a stateful operation, not a plain config edit:
+`villa recommend` recommends `rocm` and never substitutes another backend. When the
+host is **confidently** not ROCm-ready, the recommendation keeps `rocm` and its note
+names the blocker. Confidently means every readiness signal is known and at least one
+is known-bad, for example a denied `linux-firmware` build or a sub-floor kernel. An
+unevaluable signal is not treated as a failure.
 
 ```bash
-villa backend show            # inspect the active backend + image
-villa backend set vulkan      # transactional cutover to the Vulkan RADV fallback
-villa backend set rocm --dry-run   # preview target/fit/preflight, mutate nothing
-villa backend set rocm        # switch back to the ROCm default
+villa backend show            # the active backend and its image
+villa preflight --backend rocm   # gate the host for ROCm bring-up
+villa bench                   # measure pp and tg on the running backend
 ```
 
-`villa backend set <backend>` re-checks the **preserved** model against the target
-memory envelope (refuse-with-remediation if it no longer fits), runs the ROCm
-preflight when the target is any ROCm-family backend, captures the prior unit verbatim, persists
-`config.toml` and regenerates **only** the inference unit, restarts it, and **proves**
-the cutover with a real generation probe plus a GPU-residency check within a bounded
-timeout. Any mutate error or a non-passing proof rolls the switch back verbatim: a
-failed switch is a no-op to the running stack. `--dry-run` previews the target, the
-fit verdict, and the preflight without writing, regenerating, or restarting anything.
+Vulkan still runs two other services, `villa-image` and `villa-stt`. Neither is an
+inference backend, and no `backend` value selects Vulkan.
+
+**Removed backend names.** ADR-0048 removed `rocm-7.2.4`, `rocm-6.4.4`,
+`rocm-6.4.4-rocwmma` and `vulkan`, along with `villa backend set` and
+`villa bench --ab`. A `config.toml` that still names a removed backend loads as
+`rocm`. The file keeps the removed name until a transaction commits the migration:
+
+- `villa up` and `villa restart` run the migration before their own apply. It saves
+  `backend = "rocm"`, restarts `villa-llama` and runs the residency proof, even when no
+  unit file changed. A failed proof rolls back, leaves `config.toml` as it was, and
+  stops the verb.
+- `villa speculation set`, `villa tools-mode enter` / `exit`, `villa coding-mode enter`
+  / `exit` and `villa model swap` commit the migration inside their own transaction.
+  A swap that refuses or is a no-op does not.
+- Until then, `villa doctor` reports a WARN finding with the id `backend`. It names the
+  removed value and `villa up`.
 
 ### Speculation
 
@@ -840,8 +818,7 @@ reserved terms as `draft_bytes` and `draft_kv_bytes` (schema 7), both `0` when
 no draft is served. The numbers and the reasoning are in
 [ADR-0009](adr/0009-a-draft-sidecar-is-proven-as-a-second-model.md).
 
-Switching the mode is a stateful operation on the same transaction as a backend
-switch:
+Switching the mode is a stateful operation, run as one transaction:
 
 ```bash
 villa speculation show              # the persisted mode (off when unset)
@@ -862,8 +839,8 @@ non-passing proof rolls back verbatim.
 The ROCm version floors, denylists, and required runtime override live as **data**
 in `internal/preflight/rocm-policy.json`, embedded into the binary at build time
 (so a malformed policy is a build-time error, never an attacker-controlled runtime
-parse). Both the `villa backend set rocm` cutover and the standalone
-`villa preflight --backend rocm` gate read this policy. A floor or denylist entry is
+parse). The standalone `villa preflight --backend rocm` gate, `villa doctor` and
+`villa restore` read this policy. A floor or denylist entry is
 corrected in this one file without reshaping any check.
 
 | Key | Value (current) | Meaning |

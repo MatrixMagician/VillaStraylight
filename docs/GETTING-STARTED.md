@@ -9,12 +9,10 @@ This guide takes you from a clean Fedora host to a running local AI workspace
 `llama-server` for inference, Open WebUI for chat) are integrated OSS containers,
 orchestrated through rootless Podman Quadlet units. Nothing leaves your machine.
 
-The default first-run path uses the **ROCm/HIP** backend. `villa preflight
---backend rocm` gates it, and `villa recommend` automatically falls back to the
-**Vulkan RADV** backend if your host is confidently not ROCm-ready, so the happy
-path below works either way. You can switch between them at any time with a
-transactional cutover and compare them with an honest A/B benchmark; see
-[Switching backends](#switching-backends).
+Inference runs on **ROCm/HIP 10.0**, the only inference backend (ADR-0048).
+`villa preflight --backend rocm` gates it. If your host is confidently not
+ROCm-ready, `villa recommend` keeps `rocm` and names the blocker, so fix that
+blocker before you install. See [The inference backend](#the-inference-backend).
 
 ## Prerequisites
 
@@ -44,15 +42,14 @@ tells you exactly what is missing, so you do not have to verify them all by hand
   ```
   `villa` drives the AI stack through rootless Podman Quadlet/systemd units; there
   is no Docker dependency.
-- **A ROCm/HIP GPU stack** for the default inference backend, which also needs
+- **A ROCm/HIP GPU stack** for the inference backend, which also needs
   `HSA_OVERRIDE_GFX_VERSION=11.5.1` in the runtime environment and a kernel and
   `linux-firmware` at or above the pinned floors. Check it with
   `./villa preflight --backend rocm`, which refuses with a concrete remediation on a
   confidently-bad host rather than letting bring-up fail later.
-- **A Vulkan RADV (Mesa) GPU stack** for the fallback inference backend, worth
-  having even on ROCm: it is where `villa recommend` and `villa backend set vulkan`
-  land you if ROCm is not viable. If the RADV ICD or `/dev/dri` nodes are missing,
-  `villa preflight` will tell you (check `PRE-01`) and suggest
+- **A Vulkan RADV (Mesa) GPU stack.** `villa preflight` checks for it (`PRE-01`),
+  and the optional speech-to-text and image services run on it. If the RADV ICD or
+  `/dev/dri` nodes are missing, `villa preflight` will tell you and suggest
   `sudo dnf install mesa-vulkan-drivers`.
 
 You do **not** need to manually verify kernel params, SELinux booleans, or user
@@ -220,23 +217,13 @@ read-only control dashboard. Confirm everything is healthy with:
 ```
 
 `villa status` also reports the active backend and its resolved (digest-pinned)
-container image, so you always know which backend the running stack is on.
+container image.
 
-## Switching backends
+## The inference backend
 
-The default backend is **ROCm/HIP 10.0** (ADR-0022), which `villa install` brings up for you.
-**You do not need to do anything in this section to have a working stack**: this
-section is for moving between backends after the fact.
-
-**Vulkan RADV** is the fallback. It is less sensitive to kernel/firmware versions and
-needs no runtime override, so it is the right target if ROCm is unhealthy on your host
-(`villa recommend` will already have suggested it if the host is confidently not
-ROCm-ready). Two additional digest-pinned variants, `rocm-6.4.4` and
-`rocm-6.4.4-rocwmma`, are also selectable; benchmark them rather than assuming a win.
-
-Every switch is **transactional** (capture → mutate → prove → rollback): a failed
-switch is a no-op to the running stack. The previous setup is restored verbatim, so
-trialing a backend cannot leave you worse off.
+The inference backend is **ROCm/HIP 10.0** (ADR-0048), which `villa install` brings up
+for you. It is the only inference backend, so there is nothing to switch.
+**You do not need to do anything in this section to have a working stack.**
 
 ### 1. Inspect the active backend
 
@@ -244,57 +231,44 @@ trialing a backend cannot leave you worse off.
 ./villa backend show     # active backend (from config) + resolved digest-pinned image
 ```
 
-### 2. Preview the switch without changing anything
+### 2. Check the host against the ROCm gate
 
-`--dry-run` reports the target, the fit verdict (the preserved model re-checked
-against the target envelope), and the ROCm preflight. It writes nothing:
-
-```bash
-./villa backend set vulkan --dry-run
-```
-
-### 3. Switch
-
-```bash
-./villa backend set vulkan     # to the RADV fallback
-./villa backend set rocm       # back to the ROCm default
-```
-
-This re-fit-guards the preserved model, runs the ROCm preflight gate when the target
-is a ROCm backend, regenerates **only** the inference unit, restarts it, and
-**proves** the cutover with a real generation probe plus a GPU-residency check inside
-a bounded timeout. If any step fails or the preflight refuses (e.g. a too-old
-kernel, a denied linux-firmware build, or a missing `HSA_OVERRIDE_GFX_VERSION`), the
-switch rolls back verbatim and the stack you were already running keeps running.
-
-The ROCm preflight is also available standalone (read-only):
+The ROCm preflight is read-only. It refuses with a concrete remediation on a too-old
+kernel, a denied `linux-firmware` build, or a missing `HSA_OVERRIDE_GFX_VERSION`:
 
 ```bash
 ./villa preflight --backend rocm
 ```
 
-### 4. Compare the two backends honestly
+### 3. Measure throughput
 
 ```bash
-./villa bench            # throughput of the RUNNING backend only (non-disruptive)
-./villa bench --ab       # also flip to the other backend, bench it identically,
-                         # restore the original, and report the per-metric delta
+./villa bench            # throughput of the running backend (non-disruptive)
+./villa bench --list     # list saved bench reports (read-only)
+./villa bench --compare  # compare the two most recent comparable saved reports
 ```
 
 `villa bench` reports prompt-processing (pp) and token-generation (tg) throughput
-**separately**, never as a blended number. `--ab` always restores the original
-backend on exit. Tuning flags: `--reps`/`-n` (counted runs per side, default `5`),
+**separately**, never as a blended number. It never restarts or switches anything.
+Tuning flags: `--reps`/`-n` (counted runs, default `5`),
 `--warmup` (discarded warm-up runs, default `1`), and `--n-predict` (fixed
-`max_tokens` per run, default `128`).
+`max_tokens` per run, default `128`). A report saved by an older version can still
+name a backend that no longer exists.
 
-### 5. Getting back to a known-good state
+### 4. Upgrading from a removed backend
+
+Older versions also offered `rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma` and
+`vulkan`. If your `config.toml` still names one of those backends, villa reads it as
+`rocm`, and `villa doctor` reports a WARN that names the removed value. To commit the
+change, run:
 
 ```bash
-./villa backend set vulkan
+./villa up
 ```
 
-The same transactional guarantees apply. Vulkan RADV has the fewest host
-requirements, so it is always a safe place to return to if a ROCm backend misbehaves.
+`villa up` saves `backend = "rocm"`, restarts the inference unit and proves GPU
+residency. If the proof fails, `villa up` rolls back, leaves `config.toml` as it was,
+and stops. `villa restart` does the same.
 
 ## Turning speculation on
 
@@ -613,20 +587,18 @@ first: the table tells you which check failed and prints the fix.
   A present Podman with missing `/etc/subuid` or `/etc/subgid` ranges is a hard
   fail; the remediation line prints the exact `usermod --add-subuids …` command.
 
-- **ROCm bring-up refused (`ROCM-PRE-*`).** Since ROCm is the default backend,
-  `./villa preflight --backend rocm` is worth running before you install. It refuses
+- **ROCm bring-up refused (`ROCM-PRE-*`).** ROCm 10.0 is the only inference backend,
+  so run `./villa preflight --backend rocm` before you install. It refuses
   with a concrete remediation on a confidently-bad host: a sub-floor kernel, a denied
   `linux-firmware` build, a non-gfx1151 device, or an unset
-  `HSA_OVERRIDE_GFX_VERSION`. Either fix what it names, or use the Vulkan fallback:
+  `HSA_OVERRIDE_GFX_VERSION`. Fix what it names, then run it again:
   ```bash
   ./villa preflight --backend rocm
-  ./villa backend set vulkan     # if ROCm is not viable on this host
   ```
 
-- **Vulkan RADV not detected (`PRE-01`).** llama.cpp silently falls back to CPU (or
-  fails to load) without a working Vulkan backend. This matters even on the ROCm
-  default, since Vulkan is the fallback you would switch to. Install the Mesa RADV
-  drivers and confirm the iGPU exposes device nodes:
+- **Vulkan RADV not detected (`PRE-01`).** The host preflight requires a Vulkan RADV
+  ICD and `/dev/dri` nodes, and the speech-to-text and image services run on Vulkan.
+  Install the Mesa RADV drivers and confirm the iGPU exposes device nodes:
   ```bash
   sudo dnf install mesa-vulkan-drivers
   ls /dev/dri
@@ -652,8 +624,9 @@ first: the table tells you which check failed and prints the fix.
   ```
   If `/dev/kfd` itself is reported absent rather than denied, the amdgpu kernel
   module is not loaded (no group fix will help) — check `lsmod | grep amdgpu` and
-  `dmesg | grep -i kfd` instead. On the Vulkan fallback, `/dev/kfd` access is
-  informational only; only the render node blocks.
+  `dmesg | grep -i kfd` instead. The standalone `villa preflight` reports `/dev/kfd`
+  access as informational, and only the render node blocks there.
+  `villa preflight --backend rocm` blocks on both.
 
 - **Services do not survive reboot (`PRE-03`).** Without user lingering, the
   user-systemd units stop when you log out. `villa install` offers to enable it;
@@ -703,7 +676,7 @@ first: the table tells you which check failed and prints the fix.
 - [CONFIGURATION.md](CONFIGURATION.md) covers the `config.toml` surface (model,
   quant, ctx, backend, dashboard/chat ports, the resident set), where it lives
   (`~/.config/villa/config.toml`), how to inspect or change it with
-  `villa config show` / `villa config set`, the backend-selection rules, and the
+  `villa config show` / `villa config set`, the inference backend, and the
   ROCm bring-up policy (version floors, denylists, required override).
 - [MEMORY.md](MEMORY.md) covers the memory and knowledge stack in full.
 - [ARCHITECTURE.md](ARCHITECTURE.md) shows how the control plane, the generated

@@ -69,7 +69,7 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   up/down/restart/logs, config, status, doctor, verify, recall, dashboard,
   websafe, inferproxy (the hidden `inferproxy-serve` subcommand mirrors websafe-serve's
   bind-mounted-binary shape — GHSA-gvp9, ADR-0011), tools-serve (hidden, the same shape:
-  the tool-server process, ADR-0042), backend, speculation, coding-mode,
+  the tool-server process, ADR-0042), backend (`show` only, ADR-0048), speculation, coding-mode,
   code (Crush, or Claude Code / Qwen Code via --agent claude / qwen; opt-in --offline), tools-mode, workspace, work, research
   (a bounded host-side research task, ADR-0045), task,
   sandbox build (builds the task image on this host and records its digest as the
@@ -82,13 +82,13 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
 - `internal/` — `detect` (host probe → typed-Unknown HostProfile; AMD seam in `gpu_amd.go`),
   `recommend` (pure memory-fit `Pick`), `preflight` (reusable BLOCK/WARN gate + `go:embed`
   `rocm-policy.json`), `inference` (`BackendFor` resolver + Backend/Runner/ResidencyProof
-  seam; ROCm default + Vulkan fallback), `orchestrate` (Quadlet Render/Reconcile/WriteUnits — the
+  seam; ROCm 10.0 is the one backend, ADR-0048), `orchestrate` (Quadlet Render/Reconcile/WriteUnits — the
   `podman`/`systemctl` seam), `stackapply` (the one path from a target config to written units:
   every render input, the inference-secret heal, then crush.json's stale copy of that key through
   `HealAgentConfig` (ADR-0019), write, stop and remove the orphaned units + reload, ADR-0013,
   ADR-0035; and `Transact`,
   the swap transaction frame that owns the stack lock, restart set, proof and rollback,
-  ADR-0015), `backendswap` (the backend / speculation / tools-mode swap changes), `bench` (pure A/B core),
+  ADR-0015), `backendswap` (the speculation / tools-mode swap changes), `bench` (pure throughput core for the running backend),
   `residentset` (pure admission control for holding several models loaded at once), plus `status`,
   `dashboard`, `metrics`, `config`, `catalog`, `download`, `modelswap`, `llm`, and `inprobe` (the one
   home for the in-network curl-probe doctrine — exit-code mapping and typed-Unknown health mapping —
@@ -147,7 +147,7 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   sd-server unit and Open WebUI's `automatic1111` env group), and in `inference`
   `ImageServerArgs` (the sd-server flags; explicit `--backend/--params-backend` on the
   Vulkan device token, `--eager-load`), `VulkanGPUAccess` (the one device-access set
-  the chat unit and the image unit both render) and `ImageOffloadVerdict` (the
+  the image unit and the STT unit both render) and `ImageOffloadVerdict` (the
   placement-line fold: RAM > 0 is a FAIL). `cmd/villa/install_image.go` holds the
   pre-stage and THE image proof install, doctor (`IMG-DOC-residency`) and
   `update image` share.
@@ -198,7 +198,9 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   `Vulkan0`, `HSA_OVERRIDE…`, image tags) must stay behind `internal/inference` +
   `internal/detect/gpu_amd.go`; a managed-service image literal in `internal/orchestrate`
   is allowed only in the files the gate's allowlist names. The gate walks both `internal/`
-  and `cmd/villa` — a leaked literal fails the build.
+  and `cmd/villa` — a leaked literal fails the build. Its sibling
+  `TestVulkanAccessOnlyInImageAndSTT` fails the build when a file outside the image and
+  STT paths calls `inference.VulkanGPUAccess()` or `inference.VulkanMarkers()` (ADR-0048).
 
 - **Inference client gate (`TestInferenceReachedOnlyThroughClient`, ADR-0014):** call
   llama-server only through `inferenceClient(cfg)` / `inNetworkInferenceClient(cfg)`
@@ -214,7 +216,7 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
 - **Offload is offload-asserting, never liveness:** a silent/partial CPU fallback is a FAIL
   (`ResidencyProof`), never a false-green.
 
-- **ROCm 10.0 is the default inference backend (ADR-0022); Vulkan RADV is the fallback** (`villa backend set vulkan`). `"rocm"` is the default's name, not a version: it follows the default, and `rocm-7.2.4` keeps the old image reachable by name. `BackendFor("")` and `IsROCmFamily("")` must BOTH mean ROCm, or an unset config runs ROCm while skipping the ROCm preflight gate.
+- **ROCm 10.0 is the only inference backend (ADR-0048).** `inference.BackendFor` resolves `""`, `"rocm"` and `"rocm-10.0"`, and every other name fails closed. `"rocm"` is the default's name, not a version (ADR-0022). `config.LoadVilla` reads a removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) as `rocm` and records it in `VillaConfig.RemovedBackend`. A save keeps writing the removed name until a `stackapply.Transact` commits the migration: it saves `backend = "rocm"`, restarts `villa-llama` and runs the residency proof even when no unit file changed, and a failed proof rolls back and re-saves the removed name. `villa up` and `villa restart` run that migration first (`stackapply.MigrateRemovedBackend`), a swap verb that applies a change commits it too, and doctor's `backend` finding WARNs until then. There is no `villa backend set`, no `villa bench --ab` and no `config set backend=`. Vulkan remains only for `villa-image` and `villa-stt`.
 
 ## Project
 
@@ -229,7 +231,7 @@ VillaStraylight is a self-hosted, local AI server stack for privacy-conscious po
 - **Tech stack**: the `villa` binary is Go (CLI, detection, orchestration, dashboard server, and the bind-mounted `websafe-serve` / `inferproxy-serve` helpers): one static, CGO-free binary, easy self-hosted distribution. Other first-party code may be any language when it integrates through that binary: villa ships it (embedded or sha256-pinned), runs it, renders its config from `config.toml`, proves it, and runs it on a pinned runtime (ADR-0046).
 - **Orchestration**: Podman (rootless) via Quadlet/systemd units — native to Fedora; no Docker dependency.
 - **Platform (v1)**: Fedora Workstation 44 and 45 (the tested set) on AMD Strix Halo only. Architecture must not hard-code assumptions that block a later macOS/Apple-Silicon/Metal inference backend.
-- **Inference**: llama.cpp `llama-server`, ROCm inference backend primary (Vulkan RADV fallback) — OpenAI-compatible API as the integration contract.
+- **Inference**: llama.cpp `llama-server` on ROCm 10.0, the only inference backend (ADR-0048) — OpenAI-compatible API as the integration contract.
 - **Privacy/Security**: Strictly local by default; no telemetry from first-party components; outbound limited to image/model pulls; the coding agents villa launches run with their telemetry off, shown by a capture per vetted version (ADR-0039), with one disclosed exception: Crush's release check against `api.github.com` (#389), or none with `villa code --offline` (captured for all three agents).
 - **Performance**: Setup must produce a configuration that actually runs on the detected hardware (right model size/quant/context for the memory envelope) — "runs healthy after install" is the bar.
 - **Integration-first**: Reuse mature OSS (Open WebUI, llama.cpp, Qdrant, SearXNG); build only the control plane.
@@ -279,7 +281,7 @@ convenience.
 - Core fields: `model`, `quant`, `ctx` (a `model swap` resets it to the target's `default_ctx` when the target does not fit at it, ADR-0024), `speculation` (`off`/`ngram`/`draft`, unset renders
   off; written by `villa speculation set`, never `config set`), `vision` (bool,
   absent renders no projector flag; written by `recommend --save`/`install` and by
-  `model swap` for its target, ADR-0023, each of which pulls the projector first), `backend` (default `rocm`, which is ROCm 10.0 per ADR-0022; `rocm-10.0`, `rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan` also valid — note `internal/catalog/seed.json`'s per-entry `backend_default` OVERRIDES `recommend.defaultBackend`, so the two must be kept in step), `catalog_path`, `dashboard_port` (default `8888`), `chat_port` (default `3000`). The subsystem fields (`memory_enabled`/`embedding_*`/`reranker` (the memory stack's reranker gate, read as `subsystem.RerankOn`, written by `install` once the weights are staged, ADR-0028), `coding_mode`/`coder_*`, `agent_enabled`, `web_search_*`), `resident []ResidentModel`, and the v1.11 fields (`tools_mode` written by `tools-mode enter|exit` and `install --workspace-agent`; `workspace_agent` by `install --workspace-agent`; `workspace []string` by `workspace add|remove`; `sandbox_memory` default `4g` and `sandbox_cpus` default `4`, hand-edited, read at task launch) are all `omitempty` — `VillaConfig` in `internal/config/villaconfig.go` is the list, not this line. `inference_secret` (GHSA-qxg9, ADR-0011) is the one exception to "opt-in only": it is generated once via `config.GenerateInferenceSecret` and persisted UNCONDITIONALLY (inference has no opt-in gate, unlike `web_loader_secret`/`searxng_secret`), on `install`'s first render and self-healed, before the render, by every stack apply (`internal/stackapply`, ADR-0013) for an existing config.toml that predates it — see `internal/orchestrate.InferenceSecretEnvFilePath`.
+  `model swap` for its target, ADR-0023, each of which pulls the projector first), `backend` (default `rocm`, which is ROCm 10.0; `rocm-10.0` names the same image and nothing else resolves, ADR-0048. A removed name loads as `rocm` with `RemovedBackend` set and is rewritten by the next transaction. No `config set` key writes it. `internal/catalog/seed.json`'s per-entry `backend_default` OVERRIDES `recommend.defaultBackend`, so the two must be kept in step), `catalog_path`, `dashboard_port` (default `8888`), `chat_port` (default `3000`). The subsystem fields (`memory_enabled`/`embedding_*`/`reranker` (the memory stack's reranker gate, read as `subsystem.RerankOn`, written by `install` once the weights are staged, ADR-0028), `coding_mode`/`coder_*`, `agent_enabled`, `web_search_*`), `resident []ResidentModel`, and the v1.11 fields (`tools_mode` written by `tools-mode enter|exit` and `install --workspace-agent`; `workspace_agent` by `install --workspace-agent`; `workspace []string` by `workspace add|remove`; `sandbox_memory` default `4g` and `sandbox_cpus` default `4`, hand-edited, read at task launch) are all `omitempty` — `VillaConfig` in `internal/config/villaconfig.go` is the list, not this line. `inference_secret` (GHSA-qxg9, ADR-0011) is the one exception to "opt-in only": it is generated once via `config.GenerateInferenceSecret` and persisted UNCONDITIONALLY (inference has no opt-in gate, unlike `web_loader_secret`/`searxng_secret`), on `install`'s first render and self-healed, before the render, by every stack apply (`internal/stackapply`, ADR-0013) for an existing config.toml that predates it — see `internal/orchestrate.InferenceSecretEnvFilePath`.
 - Read-only by default: `LoadVilla` returns typed defaults when the file is absent; `SaveVilla` (invoked by `recommend --save` / model swap) writes strictly under the XDG dir with mode `0600`, dir `0700`, and a path-traversal guard. Self-heals zeroed dashboard/chat fields on load (never widens the bind off loopback).
 - `internal/catalog/seed.json` - the seed model catalog (`//go:embed seed.json` in `internal/catalog/load.go`). Catalog has a schema version window; an external override path may be supplied via `catalog_path`.
 - `internal/preflight/rocm-policy.json` - ROCm pin policy: image-tag allow/deny, kernel floor, firmware floor/deny, required `HSA_OVERRIDE_GFX_VERSION` (`//go:embed rocm-policy.json` in `internal/preflight/floors.go`).
@@ -291,7 +293,7 @@ convenience.
 ### Platform Requirements
 
 - Go 1.26.11 toolchain.
-- For end-to-end runtime testing: a Fedora host with rootless Podman, `systemctl --user`, and the AMD GPU stack (`/dev/dri`, optionally `/dev/kfd` for ROCm). Host probe tools used when present: `vulkaninfo`, `rocminfo`, `rpm`, `setsebool`, `loginctl`, `journalctl`.
+- For end-to-end runtime testing: a Fedora host with rootless Podman, `systemctl --user`, and the AMD GPU stack (`/dev/dri` and `/dev/kfd`). Host probe tools used when present: `vulkaninfo`, `rocminfo`, `rpm`, `setsebool`, `loginctl`, `journalctl`.
 - Fedora Workstation 44 and 45 on AMD Strix Halo (gfx1151), kernel >= 6.18.4, linux-firmware >= 20260110 (firmware 20251125 explicitly denied for ROCm).
 - Rootless Podman v5 or v6 (the tested majors; PRE-02 warns on a newer one) with the user socket/manager; user lingering enabled (`loginctl enable-linger`) so Quadlet services survive logout/reboot.
 - Strictly local; no telemetry from first-party components.
@@ -300,11 +302,7 @@ convenience.
 
 | Purpose | Image | Source file |
 |---------|-------|-------------|
-| Inference (Vulkan RADV, fallback) | `docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd599…3ecfc5ab` | `internal/inference/backend_vulkan.go` |
-| Inference (ROCm 10.0, DEFAULT, ADR-0022) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5…fc79bb1` | `internal/inference/backend_rocm.go` |
-| Inference (ROCm 7.2.4, former default, `rocm-7.2.4`) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-7.2.4@sha256:2da150c1…531a89` | `internal/inference/backend_rocm.go` |
-| Inference (ROCm 6.4.4, TG-tuned) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-6.4.4@sha256:1c655ca0…05053947` | `internal/inference/backend_rocm.go` |
-| Inference (ROCm 6.4.4 rocWMMA) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-6.4.4-rocwmma@sha256:9a97129a…43c0141` | `internal/inference/backend_rocm.go` |
+| Inference (ROCm 10.0, the only backend, ADR-0048) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5…fc79bb1` | `internal/inference/backend_rocm.go` |
 | Chat UI (Open WebUI) | `ghcr.io/open-webui/open-webui:main@sha256:1a6399d2…8dc8b924` | `internal/orchestrate/openwebui.go` |
 | Speech-to-text (whisper.cpp, Vulkan; ADR-0030) | `ghcr.io/ggml-org/whisper.cpp:main-vulkan@sha256:8bbf6a98…7bc88955` | `internal/orchestrate/voice.go` |
 | Text-to-speech (Kokoro-FastAPI, CPU; ADR-0030) | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.9.0@sha256:7f9a2569…7d9f2985` | `internal/orchestrate/voice.go` |
@@ -415,8 +413,8 @@ images in `internal/orchestrate/{memory,searxng,websafe,extract,image}.go`, and
 | inference | Backend-neutral seam: `BackendFor`, `Backend` iface, offload/residency proof; `Client`, the one authenticated caller of llama-server (address, api key, every route; ADR-0014) | `internal/inference/*.go`, `client.go` |
 | orchestrate | Render Quadlet units (pure) + reconcile + host-touching systemd seam | `internal/orchestrate/*.go` |
 | stackapply | Stack apply: derive every render input from the config (served model, coding descriptor, resident slots), heal the inference secret and then crush.json's stale copy of it (`HealAgentConfig`, ADR-0019), render, write what changed, stop and remove the registry units it no longer renders (`orchestrate.Orphans`, ADR-0035), reload; every unit-writing verb but install goes through it (ADR-0013). `Transact` is the swap transaction frame: stack lock, capture, apply, restart of every changed running unit, proof, rollback (ADR-0015) | `internal/stackapply/stackapply.go`, `transact.go` |
-| backendswap | The `backend set` / `speculation set` / `tools-mode` swap changes: no-op test, guards, the field written; run through `stackapply.Transact` | `internal/backendswap/backendswap.go` |
-| bench | Pure A/B throughput core; `--ab` composes `backendswap.Run` | `internal/bench/bench.go` |
+| backendswap | The `speculation set` / `tools-mode` swap changes: no-op test, guards, the field written; run through `stackapply.Transact` | `internal/backendswap/backendswap.go` |
+| bench | Pure throughput core: warmup, residency-checked runs, pp and tg kept separate; it measures the running backend and never switches it | `internal/bench/bench.go` |
 | residentset | Pure `Admit()` → `Plan`/`Refusal` for the resident model set (LRU evict, no host I/O) | `internal/residentset/admit.go` |
 | modelswap | Guarded `villa model swap` ordering core (shared by CLI + dashboard) | `internal/modelswap/modelswap.go` |
 | status | Read-model aggregation → frozen `Report` (shared by CLI + dashboard) | `internal/status/status.go` |
@@ -461,7 +459,7 @@ Packages missing from the table (`memory`, `recall`, `agent`, `codingmode`, `web
 - **Single polymorphism point for inference backends.** `inference.BackendFor(name)` is the only place a config `backend` string becomes a concrete implementation; everything else depends on the `Backend` interface.
 - **Config is the single source of truth.** `config.toml` drives recommend → orchestrate; Quadlet units are regenerated from config, never hand-edited as the authority.
 - **Honesty-by-construction.** Every probe degrades to a typed `Unknown` (`detect.Bool`/`detect.Bytes`) → WARN, which is DISTINCT from a confident negative → FAIL. CPU fallback is never reported as success.
-- **Composition over re-implementation.** `bench --ab` composes `backendswap.Run`; `dashboard` composes `status` and `modelswap`; nothing forks a proven core. The residency proof, the Open WebUI protocol, the subsystem gates, the verify shape and install's decisions each have one home; extend it rather than copying it.
+- **Composition over re-implementation.** `dashboard` composes `status` and `modelswap`; nothing forks a proven core. The residency proof, the Open WebUI protocol, the subsystem gates, the verify shape and install's decisions each have one home; extend it rather than copying it.
 - **A gate is answered once.** The `subsystem` package's `*On` predicates (`MemoryOn`, `WebSearchOn`, `ImageOn`, …) are the only places a subsystem flag is read as a predicate; a test fails the build if that is bypassed. Enablement is a pure function of an already-loaded config, so one command cannot observe two answers in a single run.
 - **Every stack-mutating flow is transactional and holds the stack lock.** Every swap runs in one frame, `stackapply.Transact` (ADR-0015), which takes the lock (ADR-0010) and restarts every changed running unit; `villa install` (ADR-0003) AND `villa update` capture before mutating and restore on failure, reporting honestly when a rollback could not complete. `update` adds a step the swaps never needed: it proves the CURRENT state first, so a pre-existing failure is a refusal rather than an update failure villa did not cause.
 
@@ -507,8 +505,7 @@ route off-box; Open WebUI joins both it and `villa.network`. An in-network probe
 on its target's network (`probeCurl` takes it; inference and the proxy are probed on
 `villa-closed`, while `verify agent`'s egress control stays routed and uses Open
 WebUI's `/health` as its sanity target), and doctor's `networks` finding compares the
-running containers and networks with the rendered units. The Vulkan chat unit and
-`villa-image` carry no security option since #343; ROCm units keep
+running containers and networks with the rendered units. `villa-image` carries no security option since #343; ROCm units keep
 `seccomp=unconfined`. No container unit for the task
 itself: each task is one `podman run --runtime=krun` named `villa-task-<id>`,
 rendered by `orchestrate.RenderSandboxRun`, which bind-mounts the `villa` binary
