@@ -121,6 +121,7 @@ func liveStackDeps() stackapply.Deps {
 		WriteToolEnv:            orchestrate.WriteToolEnvFile,
 		WriteRecallScope:        liveHealRecallScope,
 		HealAgentConfig:         liveHealAgentConfig,
+		CheckImages:             liveCheckBuiltImages,
 	}
 }
 

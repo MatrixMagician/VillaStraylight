@@ -249,6 +249,56 @@ func TestStatusTokensPerSecTypedOptional(t *testing.T) {
 	})
 }
 
+// TestStatusDraftAcceptanceTypedOptional proves the speculative-draft acceptance
+// surfaces honestly: a known rate is a table row and a draft_acceptance key in --json;
+// an Unknown one (speculation off, nothing drafted, scrape failed: the seam returns
+// nil) is omitted from both, never a fabricated 0%.
+func TestStatusDraftAcceptanceTypedOptional(t *testing.T) {
+	units := loopbackUnits(t)
+
+	t.Run("known → table row and json key", func(t *testing.T) {
+		d := newStatusDeps(t, units)
+		d.DraftAcceptance = func(config.VillaConfig) *float64 { return new(0.176) }
+		report := runStatusReport(t, d)
+		if report.DraftAcceptance == nil || *report.DraftAcceptance != 0.176 {
+			t.Fatalf("DraftAcceptance = %v, want 0.176", report.DraftAcceptance)
+		}
+		var buf bytes.Buffer
+		renderStatusTable(&buf, report, false)
+		if !strings.Contains(buf.String(), "draft acceptance") || !strings.Contains(buf.String(), "17.6%") {
+			t.Errorf("table must render the draft acceptance as a percentage; got:\n%s", buf.String())
+		}
+		cmd, out, _ := statusTestCmd()
+		jsonOut = true
+		defer func() { jsonOut = false }()
+		runStatus(cmd, nil, d)
+		if !strings.Contains(out.String(), `"draft_acceptance": 0.176`) {
+			t.Errorf("--json must carry draft_acceptance; got:\n%s", out.String())
+		}
+	})
+
+	t.Run("unknown → omitted from table and json", func(t *testing.T) {
+		d := newStatusDeps(t, units)
+		d.DraftAcceptance = func(config.VillaConfig) *float64 { return nil }
+		report := runStatusReport(t, d)
+		if report.DraftAcceptance != nil {
+			t.Fatalf("unknown acceptance must be omitted, got %v", *report.DraftAcceptance)
+		}
+		var buf bytes.Buffer
+		renderStatusTable(&buf, report, false)
+		if strings.Contains(buf.String(), "draft acceptance") {
+			t.Errorf("unknown acceptance must not render a row; got:\n%s", buf.String())
+		}
+		cmd, out, _ := statusTestCmd()
+		jsonOut = true
+		defer func() { jsonOut = false }()
+		runStatus(cmd, nil, d)
+		if strings.Contains(out.String(), "draft_acceptance") {
+			t.Errorf("--json must omit draft_acceptance (omitempty); got:\n%s", out.String())
+		}
+	})
+}
+
 func statusTestCmd() (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	cmd := &cobra.Command{Use: "test"}
 	var out, errOut bytes.Buffer

@@ -121,6 +121,33 @@ actually has:
 | Crush | `villa verify agent` |
 | whisper + Kokoro | `villa verify voice` |
 
+**Bringing up a candidate ROCm digest.** There is no verb that switches the chat
+unit to an unvetted image: `villa backend set` went with the other backends
+(ADR-0048), and `villa update inference` only moves to a pin a signed manifest
+names. The candidate therefore runs from a build that carries it:
+
+1. On the released binary, record the eval baseline (step 1 of the eval list below).
+2. In a branch, set `rocmImage100` in `internal/inference/backend_rocm.go` to the
+   candidate `tag@sha256:…` from step 3. It is the one source: `pins.Table()` reads
+   the vetted `backend-rocm-10.0` pin through `BackendFor`, so nothing else moves.
+3. Check that `pin-state.json` has no `backend-rocm-10.0` key under `pins`. An
+   effective pin, recorded by a `villa update inference`, outranks the compiled-in
+   one, so the candidate would not render.
+4. `make build-static`, then `podman pull` the candidate so the restart does not
+   wait on the pull.
+5. `./villa up --dry-run` must list `villa-llama.container` and one
+   `villa-llama-<slug>.container` per resident model, and nothing else except
+   `villa-websafe.container` when the binary is not the main tree's (that unit
+   bind-mounts the running binary). Then `./villa up` restarts each changed
+   running unit. `up` proves nothing itself.
+6. Prove it: `./villa status` must show every chat row PASS on its running
+   residency verdict (the ROCm0 buffer line and the GTT delta), `./villa doctor`
+   must have its `offload` findings PASS, and `./villa bench` must generate with pp
+   and tg in line with the last report for this kernel in `bench-reports.jsonl`.
+   Then the eval comparison below.
+7. Go back: `villa up` with the main tree's binary renders the vetted digest and
+   restarts the same units. A vetted candidate ships by committing step 2.
+
 For a backend image, also check that the model still **answers well**, not only that
 it answers (ADR-0018). The proofs above pass a broken chat template or a quantisation
 regression in a rebuilt image:
@@ -142,9 +169,7 @@ regression in a rebuilt image:
    eval --record`, swapping in each one with `villa model swap`. The next vet then
    compares against the image it replaces, and a flip you already judged stops
    reporting as a regression.
-4. Paste the per-case diff (`villa eval --json`) into the re-vet PR.
-5. Once the pin is vetted, run `villa eval --record` on it, so the next
-   comparison starts from the pin users actually run.
+5. Paste the per-case diff (`villa eval --json`) into the re-vet PR.
 
 **A candidate that cannot be proven must not ship as vetted.** This is not
 bureaucracy: `villa update` treats an unprovable component as a Reject that rolls

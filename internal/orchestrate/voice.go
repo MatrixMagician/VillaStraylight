@@ -5,12 +5,12 @@ package orchestrate
 // Kokoro-FastAPI on the CPU. Like memory.go and searxng.go, neither is an inference
 // Backend; each is a digest-pinned OSS service with its own template and view.
 //
-// villa-stt needs the GPU, so its device passthrough is READ from the seam's Vulkan
-// device set (inference.VulkanGPUAccess), and only the devices are kept: measured on
-// the host, whisper-server transcribes on Vulkan with the device alone, and a service
-// that accepts uploads gets the least privilege that works. It is one of the two units
-// that still runs a Vulkan image (ADR-0048). No device literal is typed in this file or in the two
-// templates, and neither image literal matches the seam gate's image regex.
+// villa-stt needs the GPU, so its device passthrough is READ from the inference
+// seam (inference.STTGPUAccess): the ROCm device pair, together, and nothing else.
+// Measured in #473, whisper-server transcribes on ROCm 10.0 with the pair alone,
+// and a service that accepts uploads gets the least privilege that works. No device
+// literal is typed in this file or in the two templates, and neither image literal
+// matches the seam gate's image regex.
 
 import (
 	"strconv"
@@ -20,10 +20,13 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/voice"
 )
 
-// whisperImage is ggml-org's published whisper.cpp Vulkan build on the rolling
-// main-vulkan channel. ggml-org publishes no ROCm tag, so speech-to-text is Vulkan
-// whatever the chat backend is.
-const whisperImage = "ghcr.io/ggml-org/whisper.cpp:main-vulkan@sha256:8bbf6a98c256b67fed7664fc379755d724560bcab7714906f449b97b7bc88955"
+// whisperImage is the villa-built whisper.cpp whisper-server on ROCm 10.0
+// (ADR-0052, #475): build/whisper/Containerfile at v1.9.6, on the
+// backend-rocm-10.0 pin. A dnf build is not byte-reproducible, so this digest is the
+// dev host's build, vetted there; another host builds its own with
+// `villa build voice`, which records it as the effective pin. The tag names the
+// source release.
+const whisperImage = "localhost/villa-stt:v1.9.6@sha256:a7779821d6c5d432d71a9eae5cb9739ebcca1ad7bf12c87f967dde0672c63129"
 
 // kokoroImage is Kokoro-FastAPI's CPU release 0.9.0. The image bakes the weights in:
 // it synthesized with no network at all.
@@ -55,8 +58,8 @@ const whisperModelFilename = "ggml-large-v3-turbo.bin"
 // WhisperModelFilename returns the model file villa-stt serves.
 func WhisperModelFilename() string { return whisperModelFilename }
 
-// sttEntrypoint replaces the image's `bash -c` ENTRYPOINT, which would swallow every
-// argument after the first. Nothing passes through a shell.
+// sttEntrypoint names the server binary, so a rebuilt image cannot change what
+// runs. Nothing passes through a shell.
 const sttEntrypoint = "/usr/local/bin/whisper-server"
 
 // The Open WebUI audio identities. The proof's TTS leg reads the same model and
@@ -108,7 +111,7 @@ func buildSttView(image string) sttView {
 		ContainerName: voice.STT.Host,
 		Image:         image,
 		Network:       closedNetworkAttach,
-		AddDevice:     inference.VulkanGPUAccess().Devices,
+		AddDevice:     inference.STTGPUAccess().Devices,
 		Volume:        embedModelMount,
 		Entrypoint:    sttEntrypoint,
 		Exec:          buildSttExec(whisperModelFilename),

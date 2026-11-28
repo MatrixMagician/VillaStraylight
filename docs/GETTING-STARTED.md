@@ -47,8 +47,8 @@ tells you exactly what is missing, so you do not have to verify them all by hand
   `linux-firmware` at or above the pinned floors. Check it with
   `./villa preflight --backend rocm`, which refuses with a concrete remediation on a
   confidently-bad host rather than letting bring-up fail later.
-- **A Vulkan RADV (Mesa) GPU stack.** `villa preflight` checks for it (`PRE-01`),
-  and the optional speech-to-text and image services run on it. If the RADV ICD or
+- **A Vulkan RADV (Mesa) GPU stack.** `villa preflight` still checks for it
+  (`PRE-01`), though no service runs on it any more. If the RADV ICD or
   `/dev/dri` nodes are missing, `villa preflight` will tell you and suggest
   `sudo dnf install mesa-vulkan-drivers`.
 
@@ -597,8 +597,7 @@ first: the table tells you which check failed and prints the fix.
   ```
 
 - **Vulkan RADV not detected (`PRE-01`).** The host preflight requires a Vulkan RADV
-  ICD and `/dev/dri` nodes, and the speech-to-text and image services run on Vulkan.
-  Install the Mesa RADV drivers and confirm the iGPU exposes device nodes:
+  ICD and `/dev/dri` nodes. Install the Mesa RADV drivers and confirm the iGPU exposes device nodes:
   ```bash
   sudo dnf install mesa-vulkan-drivers
   ls /dev/dri

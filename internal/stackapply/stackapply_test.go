@@ -511,3 +511,35 @@ func TestRestoreWritesCapturedBytesVerbatim(t *testing.T) {
 		t.Errorf("written %+v with calls %v, want %+v and one write", h.written, h.calls, want)
 	}
 }
+
+// TestAnApplyNamingAnAbsentImageWritesNothing: a rendered unit that names an image
+// the host cannot start (a villa-built image this host never built, ADR-0052)
+// refuses the apply before any unit is stopped, written, removed or reloaded, and
+// the refusal is CheckImages' own words. The check is handed every rendered unit.
+func TestAnApplyNamingAnAbsentImageWritesNothing(t *testing.T) {
+	h := &host{changed: true, removed: []orchestrate.Unit{{Name: "villa-image.container"}}, active: map[string]bool{"villa-image.service": true}}
+	d := h.deps()
+	var checked []string
+	d.CheckImages = func(units []orchestrate.Unit) error {
+		for _, u := range units {
+			checked = append(checked, u.Name)
+		}
+		return errors.New("villa-stt.container names an absent image; run `villa build voice`")
+	}
+
+	applied, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "s"})
+	if err == nil || !strings.Contains(err.Error(), "villa build voice") {
+		t.Fatalf("Apply err = %v, want the check's refusal", err)
+	}
+	if !applied.Empty() || len(applied.Stopped) != 0 {
+		t.Errorf("applied = %+v, want nothing", applied)
+	}
+	for _, c := range h.calls {
+		if c == "write" || c == "remove" || c == "reload" || strings.HasPrefix(c, "stop:") {
+			t.Errorf("seam %q ran after the check refused (calls %v)", c, h.calls)
+		}
+	}
+	if !reflect.DeepEqual(checked, []string{"villa-llama.container", "villa.network"}) {
+		t.Errorf("CheckImages saw %v, want every rendered unit", checked)
+	}
+}

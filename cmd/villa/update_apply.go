@@ -398,7 +398,7 @@ func printApplyResult(out, errOut io.Writer, res updateflow.Result) int {
 func printSubsystemNarration(w io.Writer, s updateflow.SubsystemResult) {
 	switch s.Outcome {
 	case updateflow.Committed:
-		fmt.Fprint(w, "  proving current state ............................ pass\n")
+		printProveCurrentLine(w, s)
 		fmt.Fprint(w, "  capturing rollback point ......................... done\n")
 		printSnapshotLine(w, s)
 		fmt.Fprint(w, "  applying the new pins ............................ done\n")
@@ -430,7 +430,7 @@ func printSubsystemNarration(w io.Writer, s updateflow.SubsystemResult) {
 	case updateflow.RolledBackFail:
 		// A FAIL: the proof RAN and the property did not hold. The wording is
 		// confident, because villa observed something broken.
-		fmt.Fprint(w, "  proving current state ............................ pass\n")
+		printProveCurrentLine(w, s)
 		fmt.Fprint(w, "  capturing rollback point ......................... done\n")
 		printSnapshotLine(w, s)
 		fmt.Fprint(w, "  applying the new pins ............................ done\n")
@@ -444,7 +444,7 @@ func printSubsystemNarration(w io.Writer, s updateflow.SubsystemResult) {
 		// REFUSAL #3: the proof could not be conducted. THIS IMAGE MAY BE PERFECTLY
 		// FINE. Villa must not tell a user that upstream shipped a broken image when
 		// what actually happened is that villa could not tell.
-		fmt.Fprint(w, "  proving current state ............................ pass\n")
+		printProveCurrentLine(w, s)
 		fmt.Fprint(w, "  capturing rollback point ......................... done\n")
 		printSnapshotLine(w, s)
 		fmt.Fprint(w, "  applying the new pins ............................ done\n")
@@ -474,6 +474,16 @@ func printSnapshotLine(w io.Writer, s updateflow.SubsystemResult) {
 		s.Subsystem, humanBytes(s.Snapshot.Bytes))
 }
 
+// printProveCurrentLine reports the pre-check, which a move from a current pin
+// whose image the host lacks never ran (ADR-0052).
+func printProveCurrentLine(w io.Writer, s updateflow.SubsystemResult) {
+	if s.CurrentNotProven {
+		fmt.Fprint(w, "  proving current state ............................ skipped (its image is not on this host)\n")
+		return
+	}
+	fmt.Fprint(w, "  proving current state ............................ pass\n")
+}
+
 // printSnapshotRefusal is the refusal a stateful subsystem gets when villa could
 // not take its data snapshot.
 //
@@ -482,7 +492,7 @@ func printSnapshotLine(w io.Writer, s updateflow.SubsystemResult) {
 // because it could not build a rollback target, and the remedy is disk or podman
 // rather than `villa doctor`.
 func printSnapshotRefusal(w io.Writer, s updateflow.SubsystemResult) {
-	fmt.Fprint(w, "  proving current state ............................ pass\n")
+	printProveCurrentLine(w, s)
 	fmt.Fprint(w, "  capturing rollback point ......................... done\n")
 	fmt.Fprintf(w, "  snapshotting %s data ............................ REFUSED\n\n", s.Subsystem)
 	if s.Proof.Detail != "" {

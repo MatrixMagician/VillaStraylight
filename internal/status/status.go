@@ -227,6 +227,13 @@ type Report struct {
 	// SchemaVersion (append-only; nothing above moved). Part of the v13 bump.
 	ModelOrigin string `json:"model_origin,omitempty"`
 
+	// DraftAcceptance is the primary's speculative-draft acceptance (accepted over
+	// drafted tokens since the unit started, 0..1). It is *float64 + omitempty, so
+	// speculation off, nothing drafted yet and a failed scrape all omit it: absent is
+	// never a measured 0. Tail-appended above SchemaVersion (append-only; nothing above
+	// moved). Part of the v15 bump.
+	DraftAcceptance *float64 `json:"draft_acceptance,omitempty"`
+
 	// SchemaVersion is the Report contract self-version. It MUST stay the
 	// LAST tagged field (append-only; new tagged fields go above it, the unexported
 	// err stays after it and never serializes).
@@ -280,7 +287,10 @@ type Report struct {
 // Version 14 (ADR-0041) tail-appends the origin of the configured model ABOVE
 // SchemaVersion; omitted for a seed model, so the v14 output differs from v13 only in
 // schema_version.
-const reportSchemaVersion = 14
+// Version 15 (#464) tail-appends the primary's draft acceptance ABOVE SchemaVersion;
+// omitted when Unknown, so a speculation-off report differs from v14 only in
+// schema_version.
+const reportSchemaVersion = 15
 
 // SchemaVersion exposes the Report contract's own version to downstream readers
 // (the dashboard serves this same document), so a consumer binds one symbol rather
@@ -554,6 +564,12 @@ type Deps struct {
 	// treated as "no reading" (Run guards it).
 	GenTokensPerSec func(config.VillaConfig) *float64
 
+	// DraftAcceptance is the primary's speculative-draft acceptance seam, wired in
+	// liveStatusDeps through the same inference client. nil means Unknown (speculation
+	// off, nothing drafted yet, or a failed scrape) and Run omits the figure. A nil
+	// seam is "no reading".
+	DraftAcceptance func(config.VillaConfig) *float64
+
 	// ReadUsage is the READ-ONLY cumulative-usage seam, wired in
 	// liveStatusDeps to a usage.Load over usage.Path(). It returns the loaded
 	// *usage.Totals, or nil when the store is absent/empty so Run OMITS the Usage
@@ -760,6 +776,9 @@ func Run(d Deps) Report {
 	// serializes as omitted, never a fabricated 0. Guard a nil seam defensively.
 	if d.GenTokensPerSec != nil {
 		report.GenTokensPerSec = d.GenTokensPerSec(cfg)
+	}
+	if d.DraftAcceptance != nil {
+		report.DraftAcceptance = d.DraftAcceptance(cfg)
 	}
 	// ROCm-readiness tri-state: fold the reading's detect sub-tree. An unprobed
 	// signal is Unknown, so the indicator reads "unknown" (no false-green).

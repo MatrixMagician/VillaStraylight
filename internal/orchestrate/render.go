@@ -330,7 +330,7 @@ func Render(in RenderInput) ([]Unit, error) {
 	// renderer joins them.
 	if imageOn {
 		imageContainerText, err := execTemplate(tmpl, "image.container.tmpl",
-			buildImageView(in.pinOr(ComponentImage, imageServerImage), *in.Image, config.ImageAddr, config.ImagePort))
+			buildImageView(in.pinOr(ComponentImage, imageServerImage), *in.Image, inference.ImageGPUAccess(), config.ImageAddr, config.ImagePort))
 		if err != nil {
 			return nil, err
 		}

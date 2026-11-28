@@ -8,10 +8,10 @@ import (
 
 // llama_server.go holds what every chat llama-server run renders whatever its device
 // set: the mandatory flags, the optional render deltas, the loopback publish, and the
-// endpoint accessors. It also holds the Vulkan device access and residency markers,
-// which no chat unit uses any more (ADR-0048): villa-image and villa-stt still run
-// Vulkan images, and read them through VulkanGPUAccess and VulkanMarkers until their
-// ROCm moves land. Like backend_rocm.go it is behind the seam gate (seam_test.go).
+// endpoint accessors. It also holds the Vulkan residency markers, which no unit
+// renders any more (ADR-0048, #474, #475): only the offload-scrape tests still fold a
+// Vulkan journal with them, until #476 removes the scrape's Vulkan branches. Like
+// backend_rocm.go it is behind the seam gate (seam_test.go).
 
 // containerModelsDir is the path the host models dir is bind-mounted at, read-only.
 const containerModelsDir = "/models"
@@ -69,38 +69,6 @@ const PromptCacheMiB = 8192
 // PromptCacheBytes is PromptCacheMiB in bytes: what each chat llama-server may hold
 // in host RAM as prompt cache on top of its weights and KV, the term the fit adds.
 const PromptCacheBytes uint64 = PromptCacheMiB << 20
-
-// GPUAccess is the device access a rootless container needs to reach the iGPU
-// through Vulkan RADV: the DRI node, and keep-groups so the host render/video GIDs
-// survive into the container and renderD128 opens. It lives behind the seam gate so
-// a managed GPU service (villa-image, villa-stt) asks the seam instead of re-typing a
-// device literal.
-type GPUAccess struct {
-	// Devices are Quadlet AddDevice= / podman --device values.
-	Devices []string
-	// Groups are Quadlet GroupAdd= / podman --group-add values.
-	Groups []string
-	// SecurityOpts are podman --security-opt values. The Vulkan set carries none:
-	// seccomp=unconfined was measured unnecessary for the chat and image units
-	// (#343). The field stays so a backend that does need one has a home for it.
-	SecurityOpts []string
-}
-
-// vulkanGPUAccess is the one home of the Vulkan device-access set.
-var vulkanGPUAccess = GPUAccess{
-	Devices: []string{"/dev/dri"},
-	Groups:  []string{"keep-groups"},
-}
-
-// VulkanGPUAccess returns the Vulkan device access, copied so a caller cannot
-// append to the seam's own slices.
-func VulkanGPUAccess() GPUAccess {
-	return GPUAccess{
-		Devices:      append([]string(nil), vulkanGPUAccess.Devices...),
-		Groups:       append([]string(nil), vulkanGPUAccess.Groups...),
-		SecurityOpts: append([]string(nil), vulkanGPUAccess.SecurityOpts...),
-	}
-}
 
 // SWACtxCheckpoints is the --ctx-checkpoints cap villa renders for a model with
 // sliding-window layers (ADR-0034). llama-server keeps up to this many checkpoints
@@ -226,8 +194,8 @@ func appendToolsArgs(args []string, spec RunSpec) []string {
 	return args
 }
 
-// VulkanMarkers returns the Vulkan RADV log/journal markers the offload scrapes key
-// on for the two units still on Vulkan images, villa-image and villa-stt:
+// VulkanMarkers returns the Vulkan RADV log/journal markers the offload scrapes'
+// Vulkan branches key on. No unit uses them; the scrape tests do:
 //   - DeviceToken "Vulkan0" — the load_tensors buffer-line device token.
 //   - DeviceLabel "- Vulkan" — the device_info enumeration prefix.
 //   - StartLogDevicePrefix "ggml_vulkan:" — the older single-line device-init prefix.

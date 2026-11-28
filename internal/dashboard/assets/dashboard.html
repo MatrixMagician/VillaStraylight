@@ -95,6 +95,19 @@
       </div>
     </section>
 
+    <!-- Needs attention — the non-PASS findings of a doctor run over GET /api/doctor,
+         each with its tier, remediation and provenance. Ships hidden and shows only
+         while something needs the operator: an all-PASS run leaves no trace. The
+         server caches the run and skips the load-generating proofs. -->
+    <section class="panel" id="attention-panel" aria-labelledby="attention-heading" hidden>
+      <div class="panel-head fade-rule">
+        <h2 class="panel-heading" id="attention-heading">Needs attention</h2>
+        <span class="jp" aria-hidden="true">要対応</span>
+        <span class="panel-note" id="attention-note"></span>
+      </div>
+      <div id="attention-body"></div>
+    </section>
+
     <div class="grid">
       <!-- Performance (DASH-02) — filled by the poll loop from /api/metrics. -->
       <section class="panel" id="performance-panel" aria-labelledby="performance-heading">
@@ -126,8 +139,13 @@
         <div class="panel-head fade-rule">
           <h2 class="panel-heading" id="models-heading">Models · Resident set</h2>
           <span class="jp" aria-hidden="true">常駐セット</span>
+          <span class="badge" id="models-ready" hidden></span>
           <span class="badge" id="models-count" hidden></span>
         </div>
+        <!-- The rail: one row per inference unit, the primary first, from the
+             models array of /api/metrics. Below it, the catalog with the Switch action. -->
+        <div id="models-rail" class="models-rail" hidden></div>
+        <p id="resident-status" class="model-fit-note muted" role="status" aria-live="polite" hidden></p>
         <div id="models-body">
           <p class="muted">Loading models…</p>
         </div>
@@ -307,6 +325,7 @@
   </dialog>
 
   <script src="/journalfilter.js"></script>
+  <script src="/rail.js"></script>
   <script src="/dashboard.js"></script>
 </body>
 </html>

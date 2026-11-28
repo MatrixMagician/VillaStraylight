@@ -127,8 +127,16 @@ type Deps struct {
 	// ImageModelPresent reports whether every one of the image entry's files is on
 	// disk at its catalog size; EnsureImageModel pulls them through the verified
 	// downloader (#312).
-	ImageModelPresent  func(modelsDir string, m catalog.ImageModel) bool
-	EnsureImageModel   func(modelsDir string, m catalog.ImageModel) error
+	ImageModelPresent func(modelsDir string, m catalog.ImageModel) bool
+	EnsureImageModel  func(modelsDir string, m catalog.ImageModel) error
+	// ServiceImageBuilt reports whether the villa-built image a subsystem's unit
+	// runs is on this host (ADR-0052). A subsystem with no villa-built image
+	// answers true. NIL-SAFE: nil reads as built.
+	ServiceImageBuilt func(subsystem.Kind) bool
+	// BuildServiceImage builds that image and records its digest as the effective
+	// pin, so the render names an image this host holds. A localhost reference
+	// has no registry a unit start could pull it from.
+	BuildServiceImage  func(context.Context, subsystem.Kind) error
 	AgentCatalog       func() (catalog.Catalog, bool)
 	CoderModelPresent  func(modelsDir string, sh catalog.Shard) bool
 	EnsureCoderModel   func(modelsDir string, sh catalog.Shard) error
@@ -318,6 +326,27 @@ func Run(ctx context.Context, d Deps, opts Opts) Result {
 	case gateForced:
 		// The gap was bypassed, not satisfied: a clean bring-up still degrades.
 		res.GateDegraded = true
+	}
+
+	// (3c) Build a villa-built service image this host does not hold, BEFORE the
+	// render, which resolves the pin the build records (ADR-0052). It is not a
+	// mutation of the stack: the image and its recorded pin are inert until a unit
+	// names them, so a later refusal leaves them in place like pulled weights.
+	if d.ServiceImageBuilt != nil {
+		for _, k := range subsystem.Every {
+			if !gates.On(k) || d.ServiceImageBuilt(k) {
+				continue
+			}
+			if opts.DryRun {
+				say("dry-run: the villa-built image for %s is not on this host; install would build it (podman build, reaching AMD's ROCm repository, the Fedora mirrors and github.com)\n", k)
+				continue
+			}
+			say("the villa-built image for %s is not on this host, building it (podman build, reaching AMD's ROCm repository, the Fedora mirrors and github.com; a few minutes the first time)...\n", k)
+			if err := d.BuildServiceImage(ctx, k); err != nil {
+				return block("install: %v\n", err)
+			}
+			say("the image for %s is built and recorded as the effective pin\n", k)
+		}
 	}
 
 	// (4) Render from the assembled plan, then reconcile against disk.

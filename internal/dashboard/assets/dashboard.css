@@ -482,6 +482,25 @@ body {
   background: color-mix(in srgb, var(--accent-900) 45%, transparent);
 }
 
+/* The rail: one row per inference unit above the catalog (#460). Rate and footprint are
+   fixed-width tabular columns so the 2.5s poll never reflows the row. */
+.models-rail { display: flex; flex-direction: column; margin-bottom: var(--space-md); }
+.models-rail[hidden] { display: none; }
+.rail-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--hairline);
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+}
+.rail-row:first-child { border-top: none; }
+.rail-row .model-id-col { flex: 1 1 auto; }
+.rail-rate { min-width: 9ch; text-align: right; }
+.rail-draft { min-width: 14ch; text-align: right; color: var(--text-muted); }
+.rail-footprint { min-width: 8ch; text-align: right; color: var(--text-muted); }
+
 .model-id-col {
   display: flex;
   flex-direction: column;
@@ -562,6 +581,28 @@ body {
 /* The in-row switch control is smaller than a dialog button: it sits inside a 36px
    row, not under a paragraph of consequence. */
 .model-switch { margin-left: var(--space-md); min-height: 34px; padding: 0 14px; }
+/* The resident-set controls (#466) sit in the same rows and share the switch's size. */
+.model-resident-add, .rail-remove { margin-left: var(--space-sm); min-height: 34px; padding: 0 14px; }
+
+/* ---- Needs attention panel ---- */
+.attention-item {
+  padding: 10px 0;
+  border-top: 1px solid rgba(63, 66, 77, 0.55);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.attention-item:first-child { border-top: 0; }
+.attention-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.attention-id { color: var(--text-muted); }
+.attention-name { color: var(--neutral-400); }
+.attention-detail, .attention-fix, .attention-prov { margin: 6px 0 0; overflow-wrap: anywhere; }
+.attention-prov { color: var(--text-muted); font-size: 11px; }
+.attention-key {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--neutral-400);
+}
 
 /* ---- Update · Pins panel ---- */
 .lastcheck {
@@ -760,7 +801,8 @@ body {
   .health-detail { min-width: 0; }
   .badge { white-space: normal; }
   .model-row { flex-wrap: wrap; row-gap: 10px; }
-  .model-switch { width: 100%; margin-left: 0; }
+  .rail-row { flex-wrap: wrap; row-gap: 6px; }
+  .model-switch, .model-resident-add, .rail-remove { width: 100%; margin-left: 0; }
   .pins-head, .pin-row { gap: 4px 10px; font-size: 11px; }
   .log-unit { min-width: 0; }
 }

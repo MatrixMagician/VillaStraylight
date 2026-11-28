@@ -23,9 +23,10 @@ func imageFixtureInput() RenderInput {
 }
 
 // TestRenderImageUnit: with image generation on, villa-image.container matches its
-// golden byte-for-byte and carries the measured Exec: explicit Vulkan placement,
-// eager load, VAE tiling, the preset as argv, the sd-server entrypoint, the device
-// access the chat unit uses, the read-only models mount and no host port.
+// golden byte-for-byte and carries the measured Exec: explicit ROCm placement,
+// eager load, VAE tiling, the preset as argv, the sd-server entrypoint, the two ROCm
+// devices and no group, env or seccomp override, the read-only models mount and no
+// host port.
 func TestRenderImageUnit(t *testing.T) {
 	units, err := Render(imageFixtureInput())
 	if err != nil {
@@ -34,12 +35,12 @@ func TestRenderImageUnit(t *testing.T) {
 	c := unitByName(t, units, "villa-image.container")
 	goldenCompare(t, "villa-image.container.golden", c.Text)
 
-	wantExec := "Exec=--listen-ip 0.0.0.0 --listen-port 1234 --diffusion-model /models/z_image_turbo-Q8_0.gguf --llm /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf --vae /models/z-image-turbo-ae.safetensors --backend Vulkan0 --params-backend Vulkan0 --eager-load --vae-tiling --diffusion-fa --cfg-scale 1 --steps 8 -W 1024 -H 1024"
+	wantExec := "Exec=--listen-ip 0.0.0.0 --listen-port 1234 --diffusion-model /models/z_image_turbo-Q8_0.gguf --llm /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf --vae /models/z-image-turbo-ae.safetensors --backend ROCm0 --params-backend ROCm0 --eager-load --vae-tiling --diffusion-fa --cfg-scale 1 --steps 8 -W 1024 -H 1024"
 	for _, want := range []string{
 		wantExec,
 		"ContainerName=villa-image",
 		"Image=" + ImageServerImage(),
-		"Entrypoint=/sd-server",
+		"Entrypoint=/usr/local/bin/sd-server",
 		"Volume=villa-models:/models:ro,z",
 		"Network=villa-closed.network",
 	} {
@@ -47,50 +48,45 @@ func TestRenderImageUnit(t *testing.T) {
 			t.Errorf("image unit missing %q:\n%s", want, c.Text)
 		}
 	}
-	gpu := inference.VulkanGPUAccess()
-	for _, dev := range gpu.Devices {
-		if !strings.Contains(c.Text, "AddDevice="+dev) {
-			t.Errorf("image unit missing AddDevice=%s:\n%s", dev, c.Text)
+	gpu := inference.ImageGPUAccess()
+	var devices []string
+	for _, line := range strings.Split(c.Text, "\n") {
+		if d, ok := strings.CutPrefix(line, "AddDevice="); ok {
+			devices = append(devices, d)
 		}
 	}
-	for _, g := range gpu.Groups {
-		if !strings.Contains(c.Text, "GroupAdd="+g) {
-			t.Errorf("image unit missing GroupAdd=%s:\n%s", g, c.Text)
-		}
+	if !slices.Equal(devices, gpu.Devices) {
+		t.Errorf("image unit devices = %v, want %v:\n%s", devices, gpu.Devices, c.Text)
 	}
-	for _, forbidden := range []string{"PublishPort=", "EnvironmentFile=", "--offload-to-cpu"} {
+	for _, forbidden := range []string{"PublishPort=", "EnvironmentFile=", "--offload-to-cpu", "PodmanArgs=", "seccomp", "GroupAdd=", "Environment=HSA", "Environment=ROCBLAS"} {
 		if strings.Contains(c.Text, forbidden) {
 			t.Errorf("image unit must not carry %q:\n%s", forbidden, c.Text)
 		}
 	}
 }
 
-// TestRenderImageUnitCarriesTheVulkanDeviceAccess: the image unit's AddDevice,
-// GroupAdd and PodmanArgs lines are exactly the seam's Vulkan set (ADR-0048 scopes it
-// to villa-image and villa-stt), never the chat unit's ROCm set: no /dev/kfd and no
-// security option.
-func TestRenderImageUnitCarriesTheVulkanDeviceAccess(t *testing.T) {
+// TestRenderImageUnitSharesTheChatUnitsDevices: the image unit's AddDevice lines
+// are the ROCm chat unit's own, /dev/kfd and /dev/dri together, and the chat unit's
+// group, env and seccomp override stay on the chat unit: sd-server was measured to
+// place and render under podman's default seccomp profile with the devices alone.
+func TestRenderImageUnitSharesTheChatUnitsDevices(t *testing.T) {
 	units, err := Render(imageFixtureInput())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	img := unitByName(t, units, "villa-image.container")
-	gpu := inference.VulkanGPUAccess()
-	var wantDev, wantGroup []string
-	for _, d := range gpu.Devices {
-		wantDev = append(wantDev, "AddDevice="+d)
+	devices := func(text string) []string {
+		var out []string
+		for _, line := range strings.Split(text, "\n") {
+			if d, ok := strings.CutPrefix(line, "AddDevice="); ok {
+				out = append(out, d)
+			}
+		}
+		return out
 	}
-	for _, g := range gpu.Groups {
-		wantGroup = append(wantGroup, "GroupAdd="+g)
-	}
-	if got := lines(img.Text, "AddDevice="); !slices.Equal(got, wantDev) {
-		t.Errorf("image AddDevice = %q, want the Vulkan set %q", got, wantDev)
-	}
-	if got := lines(img.Text, "GroupAdd="); !slices.Equal(got, wantGroup) {
-		t.Errorf("image GroupAdd = %q, want the Vulkan set %q", got, wantGroup)
-	}
-	if got := lines(img.Text, "PodmanArgs="); len(got) != 0 {
-		t.Errorf("image unit renders %q; the Vulkan set carries no security option", got)
+	img := devices(unitByName(t, units, "villa-image.container").Text)
+	chat := devices(unitByName(t, units, "villa-llama.container").Text)
+	if !slices.Equal(img, chat) || !slices.Equal(img, []string{"/dev/kfd", "/dev/dri"}) {
+		t.Errorf("image devices = %v, chat devices = %v; want both the ROCm pair", img, chat)
 	}
 }
 

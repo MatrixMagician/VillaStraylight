@@ -296,12 +296,11 @@ comments enforcing exactly this. This is why a new noun (e.g. `villa backend`,
 `villa bench`) composes the exported `inference` prove/measure
 primitives without ever retyping a backend literal.
 
-`TestVulkanAccessOnlyInImageAndSTT`, in the same file, guards what is left of Vulkan
-(ADR-0048). ROCm 10.0 is the only inference backend, and Vulkan runs only
-`villa-image` and `villa-stt`. The test fails when a non-test `.go` file outside
-`internal/inference/` calls `inference.VulkanGPUAccess()` or
-`inference.VulkanMarkers()`, unless it is one of the four files that render or prove
-those two units.
+`TestNoVulkanAccessOutsideInference`, in the same file, guards what is left of Vulkan
+(ADR-0048). ROCm 10.0 is the only inference backend, and `villa-image` and
+`villa-stt` run on it too (#474, #475), so no unit runs Vulkan. The test fails when
+a non-test `.go` file outside `internal/inference/` calls a Vulkan accessor such as
+`inference.VulkanMarkers()`.
 
 The gate is deliberately scoped to imperative behavior, not to provenance/remediation
 *strings* that merely name these tools as findings (those are data and predate the

@@ -167,9 +167,9 @@ func TestSeamGrepGate(t *testing.T) {
 	// exemptPatterns is the per-pattern allowlist: a file listed here is exempt
 	// from the named patterns only and is walked for every other one.
 	// orchestrate/image.go: the villa-image MANAGED-SERVICE image literal
-	// (ghcr.io/leejet/stable-diffusion.cpp:master-vulkan@sha256:…) lives here, the
+	// (localhost/villa-image:…@sha256:…, ADR-0052) lives here, the
 	// same category as searxngImage. Its device access and its sd-server flags come
-	// from the seam (inference.VulkanGPUAccess, ImageServerArgs), so the image
+	// from the seam (inference.ImageGPUAccess, ImageServerArgs), so the image
 	// literal is the only pattern this entry exempts: a device-args, flag, podman or
 	// GOOS literal in that file still fails the gate.
 	exemptPatterns := map[string][]string{
@@ -267,6 +267,33 @@ func render() []string { return []string{"llama-server", "--jinja", "--cache-reu
 	if !cmdPatterns["coding-mode and speculation llama-server flags"].MatchString(cmdLeakFixture) {
 		t.Errorf("cmd-tier coding-flag guard FAILED to catch a --jinja leak in a cmd/villa fixture (SC1 regression): the cmdPatterns key is vacuous")
 	}
+
+	// --- Walk 3: the image and STT paths name no Vulkan marker (ADR-0048) -------
+	// villa-image (#474) and villa-stt (#475) run on ROCm 10.0. Every file that
+	// renders, starts or proves them is listed here, and none may name a Vulkan
+	// device token, accessor, log prefix or driver, so a unit, its Exec and its
+	// proof cannot drift back to one runtime while the others moved.
+	vulkanMarker := regexp.MustCompile(`(?i)vulkan|radv`)
+	for _, rel := range []string{
+		"image_server.go",
+		"image_offload.go",
+		"whisper_offload.go",
+		"../orchestrate/image.go",
+		"../orchestrate/voice.go",
+		"../orchestrate/quadlet/image.container.tmpl",
+		"../orchestrate/quadlet/stt.container.tmpl",
+		"../voice/offload.go",
+		"../../cmd/villa/install_image.go",
+		"../../cmd/villa/voice.go",
+	} {
+		data, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("read GPU-service file %s: %v", rel, err)
+		}
+		if m := vulkanMarker.FindString(string(data)); m != "" {
+			t.Errorf("%s names the Vulkan marker %q: villa-image and villa-stt run on ROCm 10.0 (ADR-0048)", rel, m)
+		}
+	}
 }
 
 // TestROCmMarkerPresence is the POSITIVE grep-gate: the ROCm backend's
@@ -289,18 +316,12 @@ func TestROCmMarkerPresence(t *testing.T) {
 	}
 }
 
-// TestVulkanAccessOnlyInImageAndSTT guards ADR-0048's scope for what is left of
-// Vulkan: no chat unit runs it any more, so the Vulkan device set and markers are
-// reached only from the files that render or prove villa-image and villa-stt, until
-// their ROCm moves land. A new caller elsewhere is a Vulkan path coming back.
-func TestVulkanAccessOnlyInImageAndSTT(t *testing.T) {
-	allowed := map[string]bool{
-		"cmd/villa/install_image.go":    true,
-		"cmd/villa/voice.go":            true,
-		"internal/orchestrate/image.go": true,
-		"internal/orchestrate/voice.go": true,
-	}
-	accessor := regexp.MustCompile(`inference\.Vulkan(GPUAccess|Markers)\(`)
+// TestNoVulkanAccessOutsideInference guards ADR-0048's scope for what is left of
+// Vulkan: no unit runs it any more (the chat unit since ADR-0048, villa-image and
+// villa-stt since #474 and #475), so nothing outside this package reaches the Vulkan
+// markers. A caller is a Vulkan path coming back.
+func TestNoVulkanAccessOutsideInference(t *testing.T) {
+	accessor := regexp.MustCompile(`inference\.Vulkan\w*\(`)
 	for _, dir := range []string{"../../cmd/villa", "../../internal"} {
 		err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 			if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -311,7 +332,7 @@ func TestVulkanAccessOnlyInImageAndSTT(t *testing.T) {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
-			if strings.HasPrefix(rel, "internal/inference/") || allowed[rel] {
+			if strings.HasPrefix(rel, "internal/inference/") {
 				return nil
 			}
 			data, err := os.ReadFile(path)
@@ -319,7 +340,7 @@ func TestVulkanAccessOnlyInImageAndSTT(t *testing.T) {
 				return err
 			}
 			if accessor.Match(data) {
-				t.Errorf("%s reaches the Vulkan device set or markers; only the image and STT paths may (ADR-0048)", rel)
+				t.Errorf("%s reaches a Vulkan accessor; no unit runs Vulkan (ADR-0048)", rel)
 			}
 			return nil
 		})

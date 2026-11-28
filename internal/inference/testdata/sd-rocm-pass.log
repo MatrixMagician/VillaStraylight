@@ -1,0 +1,23 @@
+ggml_cuda_init: found 1 ROCm devices (Total VRAM: 126976 MiB):
+  Device 0: AMD Radeon 8060S Graphics, gfx1151 (0x1151), VMM: no, Wave Size: 32, VRAM: 126976 MiB
+[I] loading diffusion model from '/models/z_image_turbo-Q8_0.gguf' --- diffusion_engine.cpp:733
+[I] load /models/z_image_turbo-Q8_0.gguf using gguf format --- model_loader.cpp:215
+[I] loading llm from '/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf' --- diffusion_engine.cpp:790
+[I] load /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf using gguf format --- model_loader.cpp:215
+[I] loading vae from '/models/z-image-turbo-ae.safetensors' --- diffusion_engine.cpp:804
+[I] load /models/z-image-turbo-ae.safetensors using safetensors format --- model_loader.cpp:221
+[I] Version: Z-Image  --- diffusion_engine.cpp:996
+[I] Weight type stat:                      f32: 640  |    q8_0: 202  |    q4_K: 216  |    q6_K: 37    --- diffusion_engine.cpp:1524
+[I] Conditioner weight type stat:          f32: 145  |    q4_K: 216  |    q6_K: 37    --- diffusion_engine.cpp:1525
+[I] Diffusion model weight type stat:      f32: 251  |    q8_0: 202   --- diffusion_engine.cpp:1526
+[I] VAE weight type stat:                  f32: 244   --- diffusion_engine.cpp:1527
+[I] using VAE for encoding / decoding --- model_builders.cpp:638
+[I] vae decoder: ch = 128 --- auto_encoder_kl.hpp:529
+[I] Using flash attention in the diffusion model --- diffusion_engine.cpp:1203
+  |#                                                 | 15/1095 - 0.00MB/s[K  |######                                            | 122/1095 - 5.70GB/s[K  |###########                                       | 235/1095 - 6.50GB/s[K  |#####################                             | 453/1095 - 10.18GB/s[K
+  |######################                            | 469/1095 - 10.14GB/s[K  |#######################################           | 851/1095 - 10.50GB/s[K
+  |########################################          | 867/1095 - 10.47GB/s[K  |##################################################| 1095/1095 - 8.70GB/s[K
+[I] loading tensors completed, taking 1.01s (read: 0.43s, memcpy: 0.00s, convert: 0.01s, copy_to_backend: 0.18s) --- model_loader.cpp:1381
+[I] total params memory size = 8808.62MB (VRAM 8808.62MB, RAM 0.00MB): text_encoders 2375.91MB(VRAM), diffusion_model 6272.71MB(VRAM), vae 160.00MB(VRAM), controlnet 0.00MB(N/A), extensions 0.00MB(N/A) --- diffusion_engine.cpp:1328
+[I] running in FLOW mode --- diffusion_engine.cpp:1468
+[I] listening on: http://0.0.0.0:1234 --- main.cpp:151

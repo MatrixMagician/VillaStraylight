@@ -735,6 +735,66 @@
     // the renderer never fabricates a 0 / "never" / placeholder.
   }
 
+  // --- Needs attention ----------------------------------------------------
+  // GET /api/doctor carries only the non-PASS findings of a doctor run that drove no
+  // proof. The panel is hidden until one exists, so an all-PASS run leaves no trace;
+  // a failed fetch (null) or an unavailable run keeps whatever was last shown.
+  var attentionPanel = document.getElementById("attention-panel");
+  var attentionBody = document.getElementById("attention-body");
+  var attentionNote = document.getElementById("attention-note");
+
+  // attentionLine builds one labelled line of a finding (remediation, provenance).
+  function attentionLine(label, text, cls) {
+    var p = document.createElement("p");
+    p.className = cls;
+    var key = document.createElement("span");
+    key.className = "attention-key";
+    key.textContent = label;
+    p.appendChild(key);
+    p.appendChild(document.createTextNode(" " + text));
+    return p;
+  }
+
+  function renderAttention(view) {
+    if (!view || !view.available || !attentionPanel || !attentionBody) { return; }
+    var findings = view.findings || [];
+    attentionPanel.hidden = findings.length === 0;
+    if (findings.length === 0) { return; }
+    if (attentionNote) {
+      attentionNote.textContent = "villa doctor · proofs not run here · " + (view.checked_at || "");
+    }
+    attentionBody.textContent = "";
+    findings.forEach(function (f) {
+      var item = document.createElement("div");
+      item.className = "attention-item";
+
+      var head = document.createElement("div");
+      head.className = "attention-head";
+      head.appendChild(badgeOnly(f.tier, f.tier === "BLOCK" ? "down" : "warn"));
+      var id = document.createElement("span");
+      id.className = "attention-id";
+      id.textContent = f.id;
+      head.appendChild(id);
+      var name = document.createElement("span");
+      name.className = "attention-name";
+      name.textContent = f.name;
+      head.appendChild(name);
+      item.appendChild(head);
+
+      if (f.detail) {
+        var detail = document.createElement("p");
+        detail.className = "attention-detail";
+        detail.textContent = f.detail;
+        item.appendChild(detail);
+      }
+      item.appendChild(attentionLine("Fix", f.remediation, "attention-fix"));
+      if (f.provenance) {
+        item.appendChild(attentionLine("Source", f.provenance, "attention-prov"));
+      }
+      attentionBody.appendChild(item);
+    });
+  }
+
   // --- Update · Pins ------------------------------------------------------
   // The panel answers two different questions from two different sources: when villa
   // last CHECKED for updates (report.updates, on the /api/status poll) and what this
@@ -1340,6 +1400,148 @@
     }
   }
 
+  // railModels holds the model ids the rail already lists, so the catalog list below it
+  // does not show the same model twice.
+  var railModels = {};
+
+  // renderRail fills the Models rail from the `models` array of /api/metrics (#460): one
+  // row per inference unit, the primary first, each with a state dot, live tok/s while
+  // generating, and its footprint. The folding lives in rail.js (VillaRail) so a Node
+  // test drives it; this function only builds the DOM. A failed /api/metrics fetch (null)
+  // keeps the last-good rows under the stale dimming, like every other panel.
+  function renderRail(m) {
+    if (!m) { return; }
+    var rail = document.getElementById("models-rail");
+    var ready = document.getElementById("models-ready");
+    var rows = Array.isArray(m.models) ? m.models : [];
+    railModels = {};
+    rows.forEach(function (r) { railModels[r.model] = true; });
+    rail.textContent = "";
+    rail.hidden = rows.length === 0;
+    var label = window.VillaRail.readyLabel(rows);
+    ready.textContent = label;
+    ready.hidden = label === "";
+    rows.forEach(function (r) {
+      var v = window.VillaRail.rowView(r);
+      var row = document.createElement("div");
+      row.className = "rail-row";
+      if (r.primary) { row.classList.add("model-loaded"); }
+      row.title = r.unit;
+
+      var dot = document.createElement("span");
+      dot.className = "status-dot " + v.dot;
+      row.appendChild(dot);
+
+      var idCol = document.createElement("div");
+      idCol.className = "model-id-col";
+      var name = document.createElement("span");
+      name.className = "model-id";
+      name.textContent = r.model;
+      idCol.appendChild(name);
+      var state = document.createElement("span");
+      state.className = "model-quant";
+      state.textContent = (r.primary ? "primary · " : "") + v.status;
+      idCol.appendChild(state);
+      row.appendChild(idCol);
+
+      var rate = document.createElement("span");
+      rate.className = "rail-rate metric-value";
+      rate.textContent = v.rate;
+      row.appendChild(rate);
+
+      var draft = document.createElement("span");
+      draft.className = "rail-draft metric-value";
+      draft.title = "Speculative-draft acceptance since the unit started";
+      draft.textContent = v.draft;
+      row.appendChild(draft);
+
+      var foot = document.createElement("span");
+      foot.className = "rail-footprint metric-value";
+      foot.textContent = v.footprint;
+      row.appendChild(foot);
+
+      // A resident slot can be removed; the primary is changed by a switch, never here.
+      if (!r.primary) {
+        var rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "btn btn-secondary rail-remove";
+        rm.textContent = residentChanging === r.model ? "Removing…" : "Remove";
+        rm.disabled = residentChanging !== null;
+        rm.setAttribute("aria-label", "Remove " + r.model + " from the resident set");
+        rm.addEventListener("click", function () { removeResident(r.model, false); });
+        row.appendChild(rm);
+      }
+
+      rail.appendChild(row);
+    });
+  }
+
+  // --- Resident set: add and remove (#466) ---------------------------------
+
+  // residentChanging is the model id an add or remove is in flight for, else null. One
+  // change runs at a time: the server serializes them too, and an add may download.
+  var residentChanging = null;
+
+  // postResident sends one resident change and resolves to {ok, res}; res is null when
+  // the body was not JSON, and the promise never rejects (a network error is res null).
+  function postResident(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (resp) {
+      return resp.json().catch(function () { return null; }).then(function (res) {
+        return { ok: resp.ok, res: res };
+      });
+    }).catch(function () { return { ok: false, res: null }; });
+  }
+
+  // showResidentStatus writes the outcome line under the rail (an aria-live region).
+  function showResidentStatus(text) {
+    var el = document.getElementById("resident-status");
+    if (!el) { return; }
+    el.textContent = text;
+    el.hidden = text === "";
+  }
+
+  // finishResidentChange ends the in-flight state, reports the outcome and refreshes.
+  function finishResidentChange(res) {
+    residentChanging = null;
+    showResidentStatus(window.VillaRail.changeText(res));
+    poll();
+  }
+
+  // addResident adds a catalog model to the resident set. The server runs the same
+  // admission `villa model resident add` does and refuses what does not fit.
+  function addResident(id) {
+    residentChanging = id;
+    showResidentStatus("Adding " + id + "… a model that is not downloaded is pulled first.");
+    poll();
+    postResident("/api/models/resident", { model: id }).then(function (r) {
+      finishResidentChange(r.res);
+    });
+  }
+
+  // removeResident removes a slot. A slot mid-request answers busy; the operator is asked
+  // before it is stopped anyway, and only then is the request repeated with force.
+  function removeResident(id, force) {
+    residentChanging = id;
+    showResidentStatus("Removing " + id + "…");
+    poll();
+    postResident("/api/models/resident/" + encodeURIComponent(id) + "/remove", { force: force }).then(function (r) {
+      if (r.res && r.res.outcome === "busy") {
+        residentChanging = null;
+        showResidentStatus("");
+        poll();
+        if (window.confirm(r.res.reason + "\n\nStop it anyway? The request in flight is cut.")) {
+          removeResident(id, true);
+        }
+        return;
+      }
+      finishResidentChange(r.res);
+    });
+  }
+
   // renderCumulativeUsage fills the stable #cumulative-usage block from report.usage (the
   // /api/status poll, USAGE-02 / D-10) — NOT from /api/metrics, and with NO new fetch or
   // endpoint. It reuses metricRow/mutedP and the exact UI-SPEC copy, inside the existing
@@ -1496,6 +1698,8 @@
     list.className = "models-list";
 
     models.forEach(function (m) {
+      // The rail above already lists every running unit, with its state.
+      if (railModels[m.id]) { return; }
       var row = document.createElement("div");
       row.className = "model-row";
       if (m.loaded) { row.classList.add("model-loaded"); }
@@ -1555,14 +1759,38 @@
       }
       row.appendChild(btn);
 
-      // Inline fit note for non-fitting rows (the tooltip is mouse-only; show it inline
-      // for keyboard/AT users too).
+      // Add to the resident set (#466): enabled only where residentset.Admit says it
+      // fits, with the room it leaves shown beside the row.
+      var av = window.VillaRail.admitView(m);
+      var addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn btn-secondary model-resident-add";
+      if (residentChanging === m.id) {
+        addBtn.textContent = "Adding…";
+        addBtn.disabled = true;
+      } else {
+        addBtn.textContent = av.button;
+        addBtn.disabled = !av.canAdd || residentChanging !== null;
+        addBtn.title = av.note;
+        addBtn.setAttribute("aria-label", "Add " + m.id + " to the resident set: " + av.note);
+        addBtn.addEventListener("click", function () { addResident(m.id); });
+      }
+      row.appendChild(addBtn);
+
+      // Inline fit notes (the tooltip is mouse-only; show them inline for keyboard/AT
+      // users too): the switch's, then the resident add's.
       list.appendChild(row);
       if (!m.fits && !m.loaded && m.fit_detail) {
         var note = document.createElement("p");
         note.className = "model-fit-note muted";
         note.textContent = m.fit_detail;
         list.appendChild(note);
+      }
+      if (av.note) {
+        var admitNote = document.createElement("p");
+        admitNote.className = "model-fit-note muted";
+        admitNote.textContent = "Resident: " + av.note;
+        list.appendChild(admitNote);
       }
     });
 
@@ -1744,7 +1972,10 @@
 
     // Performance + GPU degrade INDEPENDENTLY to their own typed-Unknown copy on a
     // per-panel failure; they never touch the global banner (D-11).
-    getJSON("/api/metrics").then(renderPerformance);
+    getJSON("/api/metrics").then(function (m) {
+      renderPerformance(m);
+      renderRail(m);
+    });
     getJSON("/api/gpu").then(renderGPU);
 
     // Workspaces / Tasks (ticket #184) — read-only, same getJSON null-on-failure
@@ -1769,6 +2000,8 @@
     // changes only when an update lands. Both still run on the FIRST poll, so the
     // two panels are filled by the time the operator has read the strip.
     if (slowTick % SLOW_EVERY === 0) {
+      // Doctor is cached server-side for a minute, so most of these are free.
+      getJSON("/api/doctor").then(renderAttention);
       getJSON("/api/pins").then(renderPins);
       getJSON("/api/journal").then(renderJournal);
       getJSON("/api/bench").then(renderBench);

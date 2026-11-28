@@ -145,6 +145,10 @@ func renderStatusTable(w io.Writer, r status.Report, withProvenance bool) {
 	if r.GenTokensPerSec != nil {
 		fmt.Fprintf(tw, "gen tok/s\t%.1f (%s)\n", *r.GenTokensPerSec, r.Backend)
 	}
+	// Draft acceptance: rendered only when known, like the tok/s row above.
+	if r.DraftAcceptance != nil {
+		fmt.Fprintf(tw, "draft acceptance\t%.1f%% (%s)\n", *r.DraftAcceptance*100, r.Speculation)
+	}
 	// ROCm-readiness tri-state: the folded indicator (ready/not-ready/unknown).
 	fmt.Fprintf(tw, "rocm-readiness\t%s\n", r.ROCmReadiness)
 
@@ -309,6 +313,8 @@ func liveStatusDeps() (*status.Deps, error) {
 		// panel uses — no new scraper. nil on a failed/absent /metrics scrape or an
 		// idle server, so the figure is omitted (typed-Unknown), NEVER a fabricated 0.
 		GenTokensPerSec: liveGenTokensPerSec,
+		// Draft acceptance: the same client and /metrics read; nil when Unknown.
+		DraftAcceptance: liveDraftAcceptance,
 		// Cumulative usage: READ-ONLY load of usage.json. The CLI is
 		// one-shot and NEVER writes the store (the dashboard, Plan 04, is the sole
 		// writer); nil on an absent/empty store so the figure is omitted.
@@ -687,6 +693,21 @@ func liveGenTokensPerSec(cfg config.VillaConfig) *float64 {
 	}
 	v := snap.GenTokensPerSec
 	return &v
+}
+
+// liveDraftAcceptance reads the primary's speculative-draft acceptance through the
+// inference client's /metrics read. It returns nil, the typed-Unknown the Report
+// omits, on a failed scrape, speculation off, or nothing drafted yet: never a 0%.
+func liveDraftAcceptance(cfg config.VillaConfig) *float64 {
+	snap, ok := inferenceClient(cfg).Perf(context.Background())
+	if !ok {
+		return nil
+	}
+	rate, known := snap.AcceptanceRate()
+	if !known {
+		return nil
+	}
+	return &rate
 }
 
 // unansweredHealth is what each direct-HTTP health probe reports when its request

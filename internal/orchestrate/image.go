@@ -4,9 +4,9 @@ package orchestrate
 // the memory.go shape. sd-server is not an inference Backend: it is a digest-pinned
 // OSS service, so its image literal is an orchestrate managed-service constant like
 // searxngImage, allowlisted in TestSeamGrepGate in the same commit. What differs
-// from every other managed service is the GPU: villa-image is the first one that
-// needs the iGPU, and its device access and its flag vocabulary both come from the
-// inference seam (VulkanGPUAccess, ImageServerArgs), never a literal here.
+// from every other managed service is the GPU: villa-image needs the iGPU, and its
+// device access and its flag vocabulary both come from the inference seam
+// (ImageGPUAccess, ImageServerArgs), never a literal here.
 
 import (
 	"fmt"
@@ -17,11 +17,13 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
 )
 
-// imageServerImage is the digest-pinned stable-diffusion.cpp Vulkan image.
-// master-vulkan is a ROLLING tag rebuilt on every upstream push; the digest is not.
-// Resolved on the gfx1151 dev host 2026-10-08 (commit e16d26a, ubuntu 24.04 runtime)
-// and measured there: see internal/catalog/images.json's provenance.
-const imageServerImage = "ghcr.io/leejet/stable-diffusion.cpp:master-vulkan@sha256:367ccc4e2b09e3c9948cb3b93bd530466547416722171409f968241c50659181"
+// imageServerImage is the villa-built stable-diffusion.cpp sd-server on ROCm 10.0
+// (ADR-0052, #474): build/sdserver/Containerfile at commit e16d26a, on the
+// backend-rocm-10.0 pin. A dnf build is not byte-reproducible, so this digest is
+// the dev host's build, vetted there on 2026-11-28; another host builds its own
+// with `villa build image`, which records it as the effective pin. The tag names
+// the source commit.
+const imageServerImage = "localhost/villa-image:e16d26a@sha256:04734a51ce6b9753bf1e01e69343ebb879d84d1fdb78359ffb8edfe81217c641"
 
 // ImageServerImage returns the vetted sd.cpp image (the pin table's accessor).
 func ImageServerImage() string { return imageServerImage }
@@ -31,8 +33,9 @@ const ComponentImage = "image-server"
 
 const (
 	imageContainerUnitName = "villa-image.container"
-	// The image's ENTRYPOINT is /sd-cli; the server is /sd-server.
-	imageEntrypoint = "/sd-server"
+	// The image's ENTRYPOINT already is the server; the unit names it anyway so a
+	// rebuilt image cannot change what runs.
+	imageEntrypoint = "/usr/local/bin/sd-server"
 )
 
 // ImageContainerUnitName is the unit Render appends when image generation is on,
@@ -63,6 +66,7 @@ type imageView struct {
 	Network       string
 	AddDevice     []string
 	GroupAdd      []string
+	Env           []string
 	PodmanArgs    string
 	Volume        string
 	Entrypoint    string
@@ -70,12 +74,10 @@ type imageView struct {
 }
 
 // buildImageView assembles the view. image is the RESOLVED pin; the device access
-// is the seam's Vulkan set (ADR-0048 scopes it to this unit and villa-stt); the
-// models mount is the embedder's read-only one, shared rather
+// is the seam's; the models mount is the embedder's read-only one, shared rather
 // than re-declared; the container-DNS name and port are config's constants so the
 // unit, Open WebUI's env and the proof's probe target cannot diverge.
-func buildImageView(image string, s ImageServe, addr string, port int) imageView {
-	gpu := inference.VulkanGPUAccess()
+func buildImageView(image string, s ImageServe, gpu inference.GPUAccess, addr string, port int) imageView {
 	var podmanArgs []string
 	for _, opt := range gpu.SecurityOpts {
 		podmanArgs = append(podmanArgs, "--security-opt", opt)
@@ -86,6 +88,7 @@ func buildImageView(image string, s ImageServe, addr string, port int) imageView
 		Network:       closedNetworkAttach,
 		AddDevice:     gpu.Devices,
 		GroupAdd:      gpu.Groups,
+		Env:           gpu.Env,
 		PodmanArgs:    strings.Join(podmanArgs, " "),
 		Volume:        embedModelMount,
 		Entrypoint:    imageEntrypoint,

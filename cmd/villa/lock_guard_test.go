@@ -291,6 +291,7 @@ var lockRules = map[string]lockRule{
 	// Read-only readers of systemd: the journal, or IsActive.
 	"liveJournalView":   {readOnly: true},
 	"liveMeasure":       {readOnly: true},
+	"liveRailUnits":     {readOnly: true},
 	"liveResidencyDeps": {readOnly: true},
 	"liveStatusDeps":    {readOnly: true},
 	"liveUpdateDeps":    {readOnly: true},

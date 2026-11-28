@@ -13,7 +13,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
@@ -144,18 +146,29 @@ func liveVoiceProof(ctx context.Context) verify.Proof {
 		GTTUsed: detect.GTTUsedBytes,
 		Journal: orchestrate.NewSystemd().ResidencyJournal,
 		Fold:    inference.WhisperOffloadVerdict,
-	}, voiceProofTarget())
+	}, voiceProofTarget(), liveSTTExitStatus)
+}
+
+// liveSTTExitStatus reads villa-stt's last main-process exit status as systemd
+// records it, so the proof can tell a crash loop from a unit still starting.
+// Fixed args, no shell; an unreadable status is "".
+func liveSTTExitStatus() string {
+	out, err := exec.Command("systemctl", "--user", "show", "-p", "ExecMainStatus", "--value", unitServiceName(orchestrate.STTContainerUnitName())).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // voiceProofTarget names what the placement fold reads: villa-stt's invocation
-// journal, the whisper model file as the GTT floor's reference, and the Vulkan
-// markers, because villa-stt is always Vulkan whatever the chat backend.
+// journal, the whisper model file as the GTT floor's reference, and the markers of
+// the runtime villa-stt runs on, which the inference seam names.
 func voiceProofTarget() residency.Target {
 	return residency.Target{
 		Service:      unitServiceName(orchestrate.STTContainerUnitName()),
 		ModelFile:    install.WhisperModelShard.Filename,
 		WeightBytes:  install.WhisperModelShard.SizeBytes,
-		Markers:      inference.VulkanMarkers(),
+		Markers:      inference.STTResidencyMarkers(),
 		ReadyTimeout: voiceProofTimeout,
 	}
 }

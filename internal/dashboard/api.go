@@ -72,7 +72,22 @@ type metricsView struct {
 	// Available is false on a 404/transport-error scrape — the UI shows "unavailable"
 	// and NEVER the zero-valued fields as if they were real.
 	Available bool `json:"available"`
+	// Schema is 3 since the draft acceptance rate (#464), 2 since the resident rail
+	// (#460); an unversioned body is schema 1.
+	Schema int `json:"schema"`
+	// Models is the rail: one row per inference unit, the primary first, each read on
+	// its own so one unreachable unit degrades only its row. Always an array.
+	Models []modelRow `json:"models"`
+	// DraftAcceptance is the primary's speculative-draft acceptance, accepted over
+	// drafted tokens since the unit started (0..1), valid only when DraftAcceptanceKnown.
+	// Unknown (false) means speculation is off, nothing has been drafted yet, or the
+	// scrape failed; it is never a stand-in 0.
+	DraftAcceptance      float64 `json:"draft_acceptance"`
+	DraftAcceptanceKnown bool    `json:"draft_acceptance_known"`
 }
+
+// metricsSchema is metricsView's schema version. Fields are added, never changed.
+const metricsSchema = 3
 
 // handleMetrics folds the metrics collector (/metrics + /slots) into the Performance
 // read-model. A failed /metrics scrape marks the panel unavailable with NO
@@ -87,39 +102,44 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	// fatal: a write error never changes the live metrics response.
 	s.foldUsage()
 
-	snap, ok := s.scrapeMetrics()
-	if !ok {
-		// /metrics 404 (--metrics absent) or transport error → typed-Unknown panel.
-		writeJSON(w, http.StatusOK, metricsView{Available: false})
-		return
-	}
-	// /slots is independent; its absence only drops the slot signal, not the whole panel.
-	// Carry the availability bool so a failed /slots scrape degrades the activity state to
-	// Unknown rather than a confident "Idle".
-	slots, slotsOK := s.scrapeSlots()
+	// The primary is scraped once; the top-level view and its rail row both fold it.
+	primary := readUnit(s.scrapeMetrics, s.scrapeSlots)
+	view := perfView(primary)
+	view.Schema = metricsSchema
+	view.Models = s.railRows(primary)
+	writeJSON(w, http.StatusOK, view)
+}
 
+// perfView folds one unit's /metrics + /slots read into the Performance read-model.
+func perfView(r unitReading) metricsView {
+	if !r.metricsOK {
+		// /metrics 404 (--metrics absent) or transport error → typed-Unknown panel.
+		return metricsView{Available: false}
+	}
+	snap, slots := r.snap, r.slots
 	generating := metrics.IsGenerating(snap, slots)
 	// Activity is a real measurement only when /slots was read (slot processing is
 	// authoritative) OR when requests_processing>0 definitively says generating. With
 	// /slots unavailable AND requests_processing==0 the snapshot cannot tell idle from
 	// "between requests mid-generation", so we report ActivityKnown=false.
-	activityKnown := slotsOK || generating
+	activityKnown := r.slotsOK || generating
 	view := metricsView{
 		GenTokensPerSec:    snap.GenTokensPerSec,
 		PromptTokensPerSec: snap.PromptTokensPerSec,
 		ActiveSlots:        metrics.ActiveSlots(slots),
-		SlotsKnown:         slotsOK,
+		SlotsKnown:         r.slotsOK,
 		Idle:               activityKnown && !generating,
 		ActivityKnown:      activityKnown,
 		Available:          true,
 	}
+	view.DraftAcceptance, view.DraftAcceptanceKnown = snap.AcceptanceRate()
 	// A5 latency: prompt-eval ms/token derived from the available prompt-throughput
 	// gauge (no dedicated latency metric exists). Only meaningful when measurable.
 	if snap.PromptTokensPerSec > 0 {
 		ms := 1000.0 / snap.PromptTokensPerSec
 		view.LatencyMS = &ms
 	}
-	writeJSON(w, http.StatusOK, view)
+	return view
 }
 
 // foldUsage is the SOLE, usageMu-guarded writer of usage.json. On each
@@ -244,6 +264,10 @@ type ModelView struct {
 	// FitDetail is the human fit-verdict line the confirm dialog shows (headroom at the
 	// configured context when fitting; the won't-fit reason otherwise).
 	FitDetail string `json:"fit_detail"`
+	// Admit is the resident-set fit preview (schema 2, #466): what `villa model resident
+	// add` would answer for this model against the live resident set, from the SHARED
+	// residentset.Admit. It claims nothing the add would not do.
+	Admit AdmitView `json:"admit"`
 }
 
 // handleModels serves the full catalog marked loaded/on-disk/catalog-only with a per-row
@@ -257,6 +281,7 @@ func (s *Server) handleModels(w http.ResponseWriter, _ *http.Request) {
 	if !ok || models == nil {
 		models = []ModelView{}
 	}
+	w.Header().Set("X-Villa-Schema", modelsSchema)
 	writeJSON(w, http.StatusOK, models)
 }
 

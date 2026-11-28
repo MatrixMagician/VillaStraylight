@@ -213,6 +213,8 @@ func liveInstallDeps(ctx context.Context) (install.Deps, error) {
 		EnsureImageModel: func(modelsDir string, m catalog.ImageModel) error {
 			return liveEnsureImageModel(ctx, modelsDir, m)
 		},
+		ServiceImageBuilt: liveServiceImageBuilt,
+		BuildServiceImage: liveBuildServiceImage,
 		AgentCatalog: func() (catalog.Catalog, bool) {
 			cat, _, err := loadCatalog()
 			if err != nil {

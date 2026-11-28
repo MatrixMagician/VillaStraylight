@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/MatrixMagician/VillaStraylight/internal/inference"
 )
 
 // voiceFixtureInput is fixtureInput with only the voice gate on.
@@ -28,7 +26,7 @@ func lines(text, prefix string) []string {
 	return out
 }
 
-// TestRenderSTTGolden: villa-stt runs whisper-server from the pinned Vulkan image,
+// TestRenderSTTGolden: villa-stt runs whisper-server from the villa-built ROCm image,
 // serving the OpenAI transcription route on 8081 from the read-only models store.
 func TestRenderSTTGolden(t *testing.T) {
 	units, err := Render(voiceFixtureInput())
@@ -129,27 +127,27 @@ func TestRenderVoiceUnitsAfterInferproxyBeforeSandboxNetwork(t *testing.T) {
 	}
 }
 
-// TestSTTDeviceLinesAreTheVulkanSet: villa-stt's device passthrough is read out of
-// the seam's Vulkan set (ADR-0048 scopes it to villa-image and villa-stt), so it is
-// Vulkan's devices while the chat model runs on ROCm. No device, group or security
-// literal may be typed into the voice render path itself.
-func TestSTTDeviceLinesAreTheVulkanSet(t *testing.T) {
+// TestSTTRendersTheROCmDevicePairAlone: villa-stt's device lines are the ROCm
+// chat unit's own, /dev/kfd and /dev/dri always together, and nothing else: no
+// group, no env, no seccomp override. A unit with /dev/kfd alone would crash-loop in
+// the HSA runtime instead of failing (#475). No device, group or security literal
+// may be typed into the voice render path.
+func TestSTTRendersTheROCmDevicePairAlone(t *testing.T) {
 	units, err := Render(voiceFixtureInput())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	var want []string
-	for _, d := range inference.VulkanGPUAccess().Devices {
-		want = append(want, "AddDevice="+d)
+	want := lines(unitByName(t, units, "villa-llama.container").Text, "AddDevice=")
+	if !slices.Equal(want, []string{"AddDevice=/dev/kfd", "AddDevice=/dev/dri"}) {
+		t.Fatalf("the ROCm chat unit's devices = %q, want the kfd and dri pair", want)
 	}
-	if got := lines(unitByName(t, units, "villa-stt.container").Text, "AddDevice="); !slices.Equal(got, want) {
-		t.Errorf("villa-stt AddDevice = %q, want the Vulkan set %q", got, want)
-	}
-
 	stt := unitByName(t, units, "villa-stt.container").Text
-	for _, key := range []string{"GroupAdd=", "PodmanArgs=", "PublishPort="} {
+	if got := lines(stt, "AddDevice="); !slices.Equal(got, want) {
+		t.Errorf("villa-stt AddDevice = %q, want the ROCm pair %q", got, want)
+	}
+	for _, key := range []string{"GroupAdd=", "PodmanArgs=", "seccomp", "Environment=", "PublishPort="} {
 		if strings.Contains(stt, key) {
-			t.Errorf("villa-stt carries %q; it needs the device and nothing more:\n%s", key, stt)
+			t.Errorf("villa-stt carries %q; it needs the two devices and nothing more:\n%s", key, stt)
 		}
 	}
 

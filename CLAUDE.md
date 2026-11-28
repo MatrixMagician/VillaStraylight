@@ -36,7 +36,7 @@ inference + **Open WebUI** chat + a control dashboard — strictly local, zero
 telemetry. Go is the **control plane only**; AI services are integrated OSS
 containers, not rebuilt.
 
-**Shipped:** v1.0 through v1.21 (v1.21: villa's own tool server, `villa-tools-web` and `villa-tools-recall` (ADR-0042) with `verify tools`, `villa research` (ADR-0045), per-source taint (ADR-0040), `villa catalog add` (ADR-0041), fresh-host install fixed (#450), mwmbl as a third SearXNG result engine (#454)), each tagged on `main`, the v1.18.1 patch (every catalog-reading verb honors `catalog_path`; Go 1.26.10 for GO-2026-6809) the v1.18.2 patch (uninstall removes a gated-off state volume, install restarts a rewritten dashboard, the voice proof honors its deadline, update proofs wait for restarted services) and the v1.18.3 patch (opt-in `villa code --agent qwen`, ADR-0039 launched-agent telemetry captures, a vetted-version launch warning); the tags, their GitHub
+**Shipped:** v1.0 through v1.22 (v1.22: the dashboard resident rail with add/remove and an Admit fit preview, Needs attention (doctor), Benchmarks and Journal filters panels, amdgpu hwmon readings, the draft acceptance rate, the mid-request busy guard (`--force`), a CI/release gate on the published pin manifest, ADR-0048 ROCm 10.0 as the only GPU runtime; v1.21: villa's own tool server, `villa-tools-web` and `villa-tools-recall` (ADR-0042) with `verify tools`, `villa research` (ADR-0045), per-source taint (ADR-0040), `villa catalog add` (ADR-0041), fresh-host install fixed (#450), mwmbl as a third SearXNG result engine (#454)), each tagged on `main`, the v1.18.1 patch (every catalog-reading verb honors `catalog_path`; Go 1.26.10 for GO-2026-6809) the v1.18.2 patch (uninstall removes a gated-off state volume, install restarts a rewritten dashboard, the voice proof honors its deadline, update proofs wait for restarted services) and the v1.18.3 patch (opt-in `villa code --agent qwen`, ADR-0039 launched-agent telemetry captures, a vetted-version launch warning); the tags, their GitHub
 release notes and `docs/adr/` are the history. The compiled-in pins were re-vetted on hardware on 2026-09-11 (#205; the rebuilt `rocm-7.2.4` tag was refused, see `docs/RELEASING.md`) and the first signed pin manifest is published (#207: serial 2, valid until 2027-09-11, first attached to the v1.11 release and carried forward by the release workflow), so `--check` returns a real verdict. The fetch URL names the *latest* release, so the release workflow carries `pins.json` and `pins.json.sig` forward to each new tag (`docs/RELEASING.md` § 2); a new manifest is signed offline and uploaded over that copy only when a pin moved. The `villa` control plane is implemented under `cmd/villa/` + `internal/`.
 
 ## Build, run & test
@@ -72,6 +72,8 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   the tool-server process, ADR-0042), backend (`show` only, ADR-0048), speculation, coding-mode,
   code (Crush, or Claude Code / Qwen Code via --agent claude / qwen; opt-in --offline), tools-mode, workspace, work, research
   (a bounded host-side research task, ADR-0045), task,
+  build (builds a villa-built service image on this host and moves the subsystem onto
+  it through the update transaction, ADR-0052),
   sandbox build (builds the task image on this host and records its digest as the
   effective pin), sandbox-bridge (the in-VM half of a task; never run by hand), bench,
   eval (the capability suite against the served model's eval baseline, ADR-0018),
@@ -120,6 +122,8 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   `voice` (ADR-0030) is the voice subsystem's pure core: the two reservation
   footprints, the two services' network identities (every voice URL villa composes
   comes from `voice.STT` / `voice.TTS`), and the round-trip proof `voice.Prove`
+  (`voice.ProveOnGPU` folds where whisper ran, ADR-0037, and reads a crash-looping
+  villa-stt, last exit 139, as a Fail rather than a still-starting Reject, #475)
   shared by `install --voice`, `verify voice` and `update voice`; the curl legs live
   in `cmd/villa/voice.go`.
 
@@ -146,9 +150,16 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   translation), `orchestrate/image.go` + `image.container.tmpl` (the `villa-image`
   sd-server unit and Open WebUI's `automatic1111` env group), and in `inference`
   `ImageServerArgs` (the sd-server flags; explicit `--backend/--params-backend` on the
-  Vulkan device token, `--eager-load`), `VulkanGPUAccess` (the one device-access set
-  the image unit and the STT unit both render) and `ImageOffloadVerdict` (the
-  placement-line fold: RAM > 0 is a FAIL). `cmd/villa/install_image.go` holds the
+  ROCm device token, `--eager-load`), `ImageGPUAccess` (the ROCm device pair, `/dev/kfd` and
+  `/dev/dri`, with no group, env or seccomp override: measured unnecessary) and
+  `ImageOffloadVerdict` (the placement-line fold: RAM > 0 is a FAIL, no ROCm device is
+  a FAIL). The sd-server image is villa-built on ROCm 10.0 (ADR-0052): `build/sdserver`
+  is its embedded context, and `villa build image` (`cmd/villa/build.go`) builds it on
+  the resolved `backend-rocm-10.0` pin and moves a running subsystem onto it through
+  `updateflow`; `install --image` builds it first when the host lacks it. Each build
+  gets its own `<tag>-<digest12>` tag, the recorded pin, so a rebuild never orphans
+  the rollback target, and every stack apply refuses a unit naming a villa-built image
+  the host lacks (`stackapply.Deps.CheckImages`, wired to `checkBuiltImages`). `cmd/villa/install_image.go` holds the
   pre-stage and THE image proof install, doctor (`IMG-DOC-residency`) and
   `update image` share.
 
@@ -199,8 +210,9 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   `internal/detect/gpu_amd.go`; a managed-service image literal in `internal/orchestrate`
   is allowed only in the files the gate's allowlist names. The gate walks both `internal/`
   and `cmd/villa` — a leaked literal fails the build. Its sibling
-  `TestVulkanAccessOnlyInImageAndSTT` fails the build when a file outside the image and
-  STT paths calls `inference.VulkanGPUAccess()` or `inference.VulkanMarkers()` (ADR-0048).
+  `TestNoVulkanAccessOutsideInference` fails the build when a file outside
+  `internal/inference` calls a Vulkan accessor (`inference.VulkanMarkers()`): no unit
+  runs Vulkan (ADR-0048, #474, #475).
 
 - **Inference client gate (`TestInferenceReachedOnlyThroughClient`, ADR-0014):** call
   llama-server only through `inferenceClient(cfg)` / `inNetworkInferenceClient(cfg)`
@@ -216,7 +228,7 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
 - **Offload is offload-asserting, never liveness:** a silent/partial CPU fallback is a FAIL
   (`ResidencyProof`), never a false-green.
 
-- **ROCm 10.0 is the only inference backend (ADR-0048).** `inference.BackendFor` resolves `""`, `"rocm"` and `"rocm-10.0"`, and every other name fails closed. `"rocm"` is the default's name, not a version (ADR-0022). `config.LoadVilla` reads a removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) as `rocm` and records it in `VillaConfig.RemovedBackend`. A save keeps writing the removed name until a `stackapply.Transact` commits the migration: it saves `backend = "rocm"`, restarts `villa-llama` and runs the residency proof even when no unit file changed, and a failed proof rolls back and re-saves the removed name. `villa up` and `villa restart` run that migration first (`stackapply.MigrateRemovedBackend`), a swap verb that applies a change commits it too, and doctor's `backend` finding WARNs until then. There is no `villa backend set`, no `villa bench --ab` and no `config set backend=`. Vulkan remains only for `villa-image` and `villa-stt`.
+- **ROCm 10.0 is the only inference backend (ADR-0048).** `inference.BackendFor` resolves `""`, `"rocm"` and `"rocm-10.0"`, and every other name fails closed. `"rocm"` is the default's name, not a version (ADR-0022). `config.LoadVilla` reads a removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) as `rocm` and records it in `VillaConfig.RemovedBackend`. A save keeps writing the removed name until a `stackapply.Transact` commits the migration: it saves `backend = "rocm"`, restarts `villa-llama` and runs the residency proof even when no unit file changed, and a failed proof rolls back and re-saves the removed name. `villa up` and `villa restart` run that migration first (`stackapply.MigrateRemovedBackend`), a swap verb that applies a change commits it too, and doctor's `backend` finding WARNs until then. There is no `villa backend set`, no `villa bench --ab` and no `config set backend=`. No unit runs Vulkan: `villa-image` and `villa-stt` moved to villa-built ROCm 10.0 images (#474, #475, ADR-0052); the offload scrapes' Vulkan branches remain until #476.
 
 ## Project
 
@@ -232,7 +244,7 @@ VillaStraylight is a self-hosted, local AI server stack for privacy-conscious po
 - **Orchestration**: Podman (rootless) via Quadlet/systemd units — native to Fedora; no Docker dependency.
 - **Platform (v1)**: Fedora Workstation 44 and 45 (the tested set) on AMD Strix Halo only. Architecture must not hard-code assumptions that block a later macOS/Apple-Silicon/Metal inference backend.
 - **Inference**: llama.cpp `llama-server` on ROCm 10.0, the only inference backend (ADR-0048) — OpenAI-compatible API as the integration contract.
-- **Privacy/Security**: Strictly local by default; no telemetry from first-party components; outbound limited to image/model pulls; the coding agents villa launches run with their telemetry off, shown by a capture per vetted version (ADR-0039), with one disclosed exception: Crush's release check against `api.github.com` (#389), or none with `villa code --offline` (captured for all three agents).
+- **Privacy/Security**: Strictly local by default; no telemetry from first-party components; outbound limited to image/model pulls and the on-command image builds (`villa sandbox build`, `villa build`, ADR-0052); the coding agents villa launches run with their telemetry off, shown by a capture per vetted version (ADR-0039), with one disclosed exception: Crush's release check against `api.github.com` (#389), or none with `villa code --offline` (captured for all three agents).
 - **Performance**: Setup must produce a configuration that actually runs on the detected hardware (right model size/quant/context for the memory envelope) — "runs healthy after install" is the bar.
 - **Integration-first**: Reuse mature OSS (Open WebUI, llama.cpp, Qdrant, SearXNG); build only the control plane.
 
@@ -304,7 +316,7 @@ convenience.
 |---------|-------|-------------|
 | Inference (ROCm 10.0, the only backend, ADR-0048) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5…fc79bb1` | `internal/inference/backend_rocm.go` |
 | Chat UI (Open WebUI) | `ghcr.io/open-webui/open-webui:main@sha256:1a6399d2…8dc8b924` | `internal/orchestrate/openwebui.go` |
-| Speech-to-text (whisper.cpp, Vulkan; ADR-0030) | `ghcr.io/ggml-org/whisper.cpp:main-vulkan@sha256:8bbf6a98…7bc88955` | `internal/orchestrate/voice.go` |
+| Speech-to-text (whisper.cpp v1.9.6, ROCm 10.0, villa-built; ADR-0030, ADR-0052) | `localhost/villa-stt:v1.9.6@sha256:a7779821…2c63129` (this host's build; `villa build voice`) | `internal/orchestrate/voice.go`, `build/whisper/` |
 | Text-to-speech (Kokoro-FastAPI, CPU; ADR-0030) | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.9.0@sha256:7f9a2569…7d9f2985` | `internal/orchestrate/voice.go` |
 
 The table is not exhaustive: the memory, web-search, extractor and image units pin their
@@ -480,10 +492,11 @@ tier (`cmd/villa/*.go`) → pure cores (`internal/*`) → orchestration
 per resident model, named by `orchestrate.ResidentUnitName`), `villa-openwebui`,
 `villa-qdrant` + `villa-embed` (v1.3 RAG) + `villa-rerank` (the reranker on the embedder's pin, only with `reranker = true`, ADR-0028) + `villa-extract` (Apache Tika with OCR on its own `extractor` pin, only with `extractor = true`, ADR-0033), `villa-searxng` + `villa-websafe`
 (v1.5 web search), and `villa-stt` + `villa-tts` (voice, ADR-0030: whisper-server on
-Vulkan with its model pre-staged in the models volume, and Kokoro on the CPU; one
+ROCm 10.0, villa-built (ADR-0052), with `/dev/kfd` and `/dev/dri` only and its model
+pre-staged in the models volume, and Kokoro on the CPU; one
 gate, `voice_enabled`, one round-trip proof) — the web-search pair bind-mounts the `villa` binary into a
 distroless container, which is why the CGO-free build gate is load-bearing — and,
-when `subsystem.ImageOn`, `villa-image` (sd-server on Vulkan RADV, ADR-0032),
+when `subsystem.ImageOn`, `villa-image` (sd-server on ROCm 10.0, villa-built, ADR-0032, ADR-0052),
 rendered after the web-search block and before `villa-inferproxy`. The tool server
 (ADR-0042) adds `villa-tools-web` on `villa.network` only and `villa-tools-recall` on
 `villa-closed.network` only, each under its derived gate, after the voice units; both
@@ -505,7 +518,8 @@ route off-box; Open WebUI joins both it and `villa.network`. An in-network probe
 on its target's network (`probeCurl` takes it; inference and the proxy are probed on
 `villa-closed`, while `verify agent`'s egress control stays routed and uses Open
 WebUI's `/health` as its sanity target), and doctor's `networks` finding compares the
-running containers and networks with the rendered units. `villa-image` carries no security option since #343; ROCm units keep
+running containers and networks with the rendered units. `villa-image` carries no
+security option (#343, re-measured on ROCm in #474); the ROCm chat units keep
 `seccomp=unconfined`. No container unit for the task
 itself: each task is one `podman run --runtime=krun` named `villa-task-<id>`,
 rendered by `orchestrate.RenderSandboxRun`, which bind-mounts the `villa` binary

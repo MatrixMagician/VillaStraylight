@@ -109,11 +109,10 @@ func TestImageProofDrivesThePresetAt512(t *testing.T) {
 	}
 }
 
-// TestImageProofTargetIsTheEntryOnVulkan: the proof's target names the image unit's
-// service, the entry's id, diffusion file and measured footprint, and the Vulkan
-// markers whatever backend the chat model runs on, because villa-image is always
-// Vulkan.
-func TestImageProofTargetIsTheEntryOnVulkan(t *testing.T) {
+// TestImageProofTargetIsTheEntryOnTheImageRuntime: the proof's target names the
+// image unit's service, the entry's id, diffusion file and measured footprint, and
+// the markers of the runtime villa-image runs on, which the inference seam names.
+func TestImageProofTargetIsTheEntryOnTheImageRuntime(t *testing.T) {
 	m, _ := catalog.Image("z-image-turbo-q4")
 	tgt := imageProofTarget(m)
 	if tgt.Service != unitServiceName(orchestrate.ImageContainerUnitName()) {
@@ -122,8 +121,8 @@ func TestImageProofTargetIsTheEntryOnVulkan(t *testing.T) {
 	if tgt.ModelID != m.ID || tgt.ModelFile != m.Diffusion.Filename || tgt.WeightBytes != m.WeightBytes {
 		t.Errorf("target = %+v, want the entry's id, diffusion file and weight", tgt)
 	}
-	if tgt.Markers != inference.VulkanMarkers() {
-		t.Errorf("Markers = %+v, want the Vulkan markers", tgt.Markers)
+	if tgt.Markers != inference.ImageResidencyMarkers() {
+		t.Errorf("Markers = %+v, want the image runtime's markers", tgt.Markers)
 	}
 	if tgt.ReadyTimeout <= 0 {
 		t.Error("the proof has no ready timeout")

@@ -146,7 +146,7 @@ graph TD
     inferproxy -.villa-closed.network.-> llama
     stackapply["internal/stackapply<br/>the one stack apply (ADR-0013)"] --> catalog
     stackapply -.catalog.Image → ImageServe.-> orchestrate
-    orchestrate -.image.container.tmpl, ImageServerArgs + VulkanGPUAccess from the seam.-> image["villa-image<br/>sd-server (stable-diffusion.cpp, Vulkan RADV)<br/>eager-loaded, proven by inference.ImageOffloadVerdict (ADR-0032)"]
+    orchestrate -.image.container.tmpl, ImageServerArgs + ImageGPUAccess from the seam.-> image["villa-image<br/>sd-server (stable-diffusion.cpp, ROCm 10.0, villa-built)<br/>eager-loaded, proven by inference.ImageOffloadVerdict (ADR-0032, ADR-0052)"]
     owui -.automatic1111 engine, villa-closed.-> image
     orchestrate -.tools.container.tmpl, the villa-websafe base image, villa binary bind-mounted.-> toolsweb["villa-tools-web<br/>villa tools-serve --set web: GET /web/search<br/>on villa.network only (ADR-0042)"]
     orchestrate -.tools.container.tmpl.-> toolsrecall["villa-tools-recall<br/>villa tools-serve --set recall: GET /recall/search<br/>on villa-closed.network only, scoped by X-Villa-User-Id (ADR-0042)"]
@@ -185,10 +185,12 @@ the ROCm `HSA_OVERRIDE_GFX_VERSION` override) are the files of `internal/inferen
 the AMD detection seam `internal/detect/gpu_amd.go`. A future Metal backend slots in as
 a sibling `Backend` implementation behind `BackendFor` without touching callers.
 
-Vulkan is not an inference backend. `villa-image` and `villa-stt` run on
-it and read their device access and markers from `inference.VulkanGPUAccess()` and
-`inference.VulkanMarkers()`. `TestVulkanAccessOnlyInImageAndSTT`
-(`internal/inference/seam_test.go`) fails the build when any other file calls them.
+Vulkan is not an inference backend, and no unit runs it: `villa-image` and
+`villa-stt` run on villa-built ROCm 10.0 images (ADR-0052) and read their device pair
+and markers from `inference.ImageGPUAccess()` / `ImageResidencyMarkers()` and
+`inference.STTGPUAccess()` / `STTResidencyMarkers()`.
+`TestNoVulkanAccessOutsideInference` (`internal/inference/seam_test.go`) fails the
+build when a file outside `internal/inference` calls a Vulkan accessor.
 
 ## Data flow
 
@@ -513,8 +515,14 @@ second kind of job the same runner hosts, with the same record, state machine an
   CPU-fallback runs are excluded from the median and stddev.
 - **`dashboard.Server`** (`internal/dashboard/server.go`), the loopback-only
   `net/http` control dashboard; constructed to refuse any non-loopback bind, serves a read-only
-  JSON API over the shared `status` core plus the `metrics` perf scrape, with the one
-  sanctioned mutation (`POST /api/models/switch`) routed through `modelswap.Run`.
+  JSON API over the shared `status` core plus the `metrics` perf scrape, with its model
+  mutations routed through the shared cores: `POST /api/models/switch` through
+  `modelswap.Run`, and `POST /api/models/resident` and `.../{id}/remove` through the
+  `villa model resident add|rm` cores (`residentDeps.add` / `.remove`), each behind
+  `requireSameOrigin` and the non-blocking stack lock. `GET /api/models` carries each
+  model's `admit` verdict (`residentset.Admit` against the live resident set, schema 2
+  in the `X-Villa-Schema` header, as the body is a bare array), and a remove of a unit
+  that is mid-request answers 409 `busy` until the UI repeats it with `force`.
   Two of its reads answer the panels the v1.13 UI added. `GET /api/pins` folds
   `pinresolve.Resolver.All()` into the vetted-versus-effective table, and carries no
   availability flag because the compiled-in table cannot be absent: an unreadable
@@ -523,7 +531,10 @@ second kind of job the same runner hosts, with the same record, state machine an
   through `orchestrate.Systemd.JournalTail` — one `journalctl --user -u villa-* -o json`
   exec, so journald does the merge — and reduces it with the pure `ParseJournalJSON`.
   Both are strictly on-command reads behind the same-origin guard; neither polls, and
-  neither reaches the network.
+  neither reaches the network. `GET /api/doctor` feeds the Needs attention panel: it
+  runs `doctor.Aggregate` with `Deps.SkipDrivers`, so none of the five proofs that
+  generate load and not SBX-01's microVM boot runs, keeps the non-PASS findings, and
+  caches the answer for a minute. It starts, stops and writes nothing.
 - **`pins.Table`** and **`pinstate.State`** (`internal/pins/pins.go`,
   `internal/pinstate/store.go`), the two halves of what a pin is. The VETTED pin is
   compiled in and is a build-time fact that cannot be absent; the EFFECTIVE pin is on

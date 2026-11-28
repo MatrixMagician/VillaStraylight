@@ -79,6 +79,12 @@ type Config struct {
 	// Slots scrapes llama-server /slots into the narrow []Slot view (bool=available).
 	Slots func() ([]metrics.Slot, bool)
 
+	// Units lists the inference units on the Models rail, the primary first, with
+	// each unit's own per-model reads (#460). nil renders an empty rail. It is called
+	// once per /api/metrics request, so the live wiring answers from the config as it
+	// is now.
+	Units func() []Unit
+
 	// --- GPU & Memory seams --------------------------------------
 	// Memory-first headline + best-effort busy%, each a typed value so the panel
 	// degrades to "unavailable" rather than a fabricated number.
@@ -107,6 +113,13 @@ type Config struct {
 	// logic. A zero value yields an always-refuse swap (no resolver) so a mis-wired Server
 	// never silently fires a swap.
 	SwapDeps modelswap.Deps
+
+	// ResidentAdd and ResidentRemove are the SHARED code `villa model resident add|rm`
+	// runs (#466), bound in cmd/villa; the handlers hold the stack lock around them
+	// and add no admission or busy logic. nil → the resident routes answer 503.
+	// ResidentRemove's force stops a unit that is mid-request.
+	ResidentAdd    func(id string) ResidentResult
+	ResidentRemove func(id string, force bool) ResidentResult
 
 	// --- Cumulative usage writer seams -------------------
 	// The dashboard's /api/metrics scrape path is the SOLE, usageMu-guarded writer of
@@ -157,6 +170,10 @@ type Config struct {
 	// view.
 	Journal func() JournalView
 
+	// Doctor runs doctor.Aggregate over poll-safe seams (api_doctor.go) and projects
+	// the report to the Needs attention view. The server caches its answer for
+	// doctorTTL. nil → an unavailable view.
+	Doctor func() DoctorView
 	// Bench projects the bench-report and eval-baseline stores for the Benchmarks
 	// panel. nil → an empty view (the panel renders its empty state).
 	Bench func() BenchView
@@ -178,6 +195,7 @@ type Server struct {
 	// Server still degrades honestly (every panel → "unavailable") rather than panicking.
 	scrapeMetrics func() (metrics.PerfSnapshot, bool)
 	scrapeSlots   func() ([]metrics.Slot, bool)
+	units         func() []Unit
 	memUsed       func() detect.Bytes
 	memEnvelope   func() detect.Bytes
 	gpuBusy       func() detect.Int
@@ -190,6 +208,10 @@ type Server struct {
 
 	// swapDeps is the SHARED modelswap.Deps handleSwitch folds (Plan 04 mutation).
 	swapDeps modelswap.Deps
+
+	// residentAdd and residentRemove are Config.ResidentAdd / ResidentRemove.
+	residentAdd    func(id string) ResidentResult
+	residentRemove func(id string, force bool) ResidentResult
 
 	// swapMu serializes POST /api/models/switch so two near-simultaneous swaps can never
 	// interleave the non-atomic modelswap.Run read-modify-write (LoadConfig → SaveConfig →
@@ -217,6 +239,10 @@ type Server struct {
 	pins    func() PinsView
 	journal func() JournalView
 	bench   func() BenchView
+
+	// doctor is Config.Doctor behind doctorCache (api_doctor.go).
+	doctor      func() DoctorView
+	doctorCache doctorCache
 
 	// usageMu serializes the whole read-modify-write of usage.json in handleMetrics so two
 	// concurrent /api/metrics scrapes can never interleave the non-atomic
@@ -272,22 +298,31 @@ func NewServer(cfg Config) (*Server, error) {
 		port:          cfg.DashboardPort,
 		scrapeMetrics: cfg.Metrics,
 		scrapeSlots:   cfg.Slots,
+		units:         cfg.Units,
 		memUsed:       cfg.MemUsed,
 		memEnvelope:   cfg.MemEnvelope,
 		gpuBusy:       cfg.GPUBusy,
 		gpuHwmon:      cfg.GPUHwmon,
 		listModels:    cfg.Models,
 		swapDeps:      cfg.SwapDeps,
-		readUsage:     cfg.ReadUsage,
-		writeUsage:    cfg.WriteUsage,
-		modelID:       cfg.ModelID,
-		counterSample: cfg.CounterSample,
-		tasks:         cfg.Tasks,
-		tasksOn:       cfg.TasksOn,
-		researchOn:    cfg.ResearchOn,
-		pins:          cfg.Pins,
-		journal:       cfg.Journal,
-		bench:         cfg.Bench,
+
+		residentAdd:    cfg.ResidentAdd,
+		residentRemove: cfg.ResidentRemove,
+		readUsage:      cfg.ReadUsage,
+		writeUsage:     cfg.WriteUsage,
+		modelID:        cfg.ModelID,
+		counterSample:  cfg.CounterSample,
+		tasks:          cfg.Tasks,
+		tasksOn:        cfg.TasksOn,
+		researchOn:     cfg.ResearchOn,
+		pins:           cfg.Pins,
+		journal:        cfg.Journal,
+		doctor:         cfg.Doctor,
+		bench:          cfg.Bench,
+	}
+	s.doctorCache.now = time.Now
+	if s.doctor == nil {
+		s.doctor = func() DoctorView { return DoctorView{} }
 	}
 
 	// Default any unset collector seam to an always-unavailable / typed-Unknown no-op,

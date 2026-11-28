@@ -314,14 +314,18 @@ func TestHandleMetricsShapeUnchanged(t *testing.T) {
 	// renderPerformance reads. Assert the present keys are a subset of this set (latency_ms
 	// is omitempty, so it may be absent in the unavailable view).
 	allowed := map[string]bool{
-		"gen_tokens_per_sec":    true,
-		"prompt_tokens_per_sec": true,
-		"latency_ms":            true,
-		"active_slots":          true,
-		"slots_known":           true,
-		"idle":                  true,
-		"activity_known":        true,
-		"available":             true,
+		"gen_tokens_per_sec":     true,
+		"prompt_tokens_per_sec":  true,
+		"latency_ms":             true,
+		"active_slots":           true,
+		"slots_known":            true,
+		"idle":                   true,
+		"activity_known":         true,
+		"available":              true,
+		"schema":                 true,
+		"models":                 true,
+		"draft_acceptance":       true,
+		"draft_acceptance_known": true,
 	}
 	for key := range raw {
 		if !allowed[key] {
@@ -881,8 +885,8 @@ func TestMetricsWritesUsage(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	// With scrapeMetrics nil-defaulted unavailable, the live view is the frozen
-	// {"available":false,...} metricsView shape — byte-identical to the pre-change handler.
-	want, err := json.Marshal(metricsView{Available: false})
+	// {"available":false,...} metricsView shape plus the rail fields (#460).
+	want, err := json.Marshal(metricsView{Available: false, Schema: metricsSchema, Models: []modelRow{}})
 	if err != nil {
 		t.Fatalf("marshal want view: %v", err)
 	}

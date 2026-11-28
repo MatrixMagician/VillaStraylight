@@ -81,7 +81,7 @@ chat_port = 3000
 | `workspace` | array of strings | _(absent)_ | The registered workspace grants: absolute, symlink-resolved folders a task may be run against. Written by `villa workspace add` and `villa workspace remove`; `villa work` refuses any path not on this list. |
 | `sandbox_memory` | string | _(absent → `4g`)_ | The `--memory` limit of a task's microVM, in podman's syntax. Edit by hand; read at task launch. The default lives in `internal/orchestrate/sandbox.go`, not in `defaultConfig()`, so an absent key writes nothing to the file. |
 | `sandbox_cpus` | int | _(absent → `4`)_ | The `--cpus` limit of a task's microVM. Edit by hand; read at task launch; zero or negative renders the default. |
-| `voice_enabled` | bool | _(absent → false)_ | The voice subsystem's gate (ADR-0030): speech-to-text (`villa-stt`, whisper.cpp on Vulkan) plus text-to-speech (`villa-tts`, Kokoro-FastAPI on the CPU), proven together by one round trip. Written by `villa install --voice`, which also pre-stages the whisper model into the models dir. With it on, Open WebUI's voice input and read-aloud point at the two units by container DNS, `villa recommend` reserves the `stt` and `tts` rows off the envelope, and `villa verify voice` speaks a sentence, transcribes it back and reads villa-stt's journal to prove whisper ran on the GPU, failing on a CPU fallback (ADR-0037). Nothing leaves the box: the Kokoro image bakes its weights in and was proven to make no outbound call. |
+| `voice_enabled` | bool | _(absent → false)_ | The voice subsystem's gate (ADR-0030): speech-to-text (`villa-stt`, whisper.cpp on ROCm 10.0, villa-built) plus text-to-speech (`villa-tts`, Kokoro-FastAPI on the CPU), proven together by one round trip. Written by `villa install --voice`, which also pre-stages the whisper model into the models dir. With it on, Open WebUI's voice input and read-aloud point at the two units by container DNS, `villa recommend` reserves the `stt` and `tts` rows off the envelope, and `villa verify voice` speaks a sentence, transcribes it back and reads villa-stt's journal to prove whisper ran on the GPU, failing on a CPU fallback (ADR-0037). Nothing leaves the box: the Kokoro image bakes its weights in and was proven to make no outbound call. |
 | `image_enabled` | bool | _(absent → false)_ | The image-generation gate (`subsystem.Image`, ADR-0032). Written by `villa install --image`; nothing on the command line turns it off. With it on, the render appends the `villa-image` sd-server unit, Open WebUI's image generation is wired to it, and the image model's measured footprint is reserved off the envelope before the chat-model fit. See [Image generation](#image-generation). |
 | `image_model` | string | _(absent → `z-image-turbo`)_ | The image-table id `villa-image` serves: `z-image-turbo` (Z-Image-Turbo Q8_0) or `z-image-turbo-q4` (Q4_K, about 2.5 GiB less resident and 3 GiB less reserved). Edit by hand, then `villa install`; `catalog_path` never overrides the image table. Self-healed to the default on load and omitted from the file while `image_enabled` is off. |
 | `tool_server` | bool | _(absent → false)_ | The tool server's gate (`subsystem.ToolServer`, ADR-0042). Written by `villa install --tool-server`, which also raises `tools_mode`; nothing on the command line turns it off, and it is never self-healed. With it on, the render appends `villa-tools-web` (when web search is on) and `villa-tools-recall` (when memory is on), and Open WebUI registers each as a model-callable tool. See [The tool server](#the-tool-server). |
@@ -245,7 +245,8 @@ image_model = "z-image-turbo"
 
 `villa install --image` reserves the image model's measured footprint
 (`weight_bytes + compute_bytes` from `internal/catalog/images.json`) before the
-chat-model fit, pulls the entry's three weight files (the diffusion model, the
+chat-model fit, builds the sd-server image when this host does not hold it (see
+below), pulls the entry's three weight files (the diffusion model, the
 Qwen3-4B text encoder and the FLUX VAE, each verified by size and SHA-256) into
 the models dir, renders `villa-image.container`, wires Open WebUI's
 `automatic1111` engine to `http://villa-image:1234`, starts the unit after the
@@ -253,7 +254,32 @@ web-search stack and the voice units, and proves offload with one real 512x512 g
 reports success: the params placement line in the unit's journal must show
 every byte on `VRAM` and none in `RAM`, the GTT floor must clear the footprint,
 and `gpu_busy_percent` must be non-zero during the drive. A partial CPU
-placement is a FAIL that rolls the install back.
+placement, or a container with no ROCm device, is a FAIL that rolls the install
+back. The busy reading can only fail a 0%: beside a second ROCm process it reads
+100% at rest (#491), so the PASS rests on the placement line.
+
+**The sd-server image is built on the host** (ADR-0052). No published image runs
+sd-server on ROCm 10.0 for gfx1151, so villa carries the Containerfile
+(`build/sdserver`) and builds it on the `backend-rocm-10.0` pin this host
+resolves. `villa install --image` builds it when the pinned image is not in the
+local store, and records the digest as the effective pin before it renders the
+unit. `villa build image` rebuilds it: with image generation on, it moves the
+running unit onto the new image under the same prove, restart, prove and roll back
+transaction `villa update` runs, and needs a running stack; with it off, it records
+the digest for the next install. The build reaches AMD's ROCm repository, the
+Fedora mirrors and github.com through podman, on command, and takes a few minutes
+the first time. A dnf build is not byte-reproducible, so each host's digest is its
+own, and `villa update image` never offers one. Each build is tagged with its own
+digest (`e16d26a-<first 12 hex>`), and that reference is the pin, so a rebuild
+never takes the name off the image a failed move rolls back to.
+
+**After upgrading to a release that moved this pin, build the image once.** The
+vetted digest is the dev host's build, so no other host holds it. Until the host
+holds the image its config renders, every stack apply (`villa up`, `restart`, the
+swap verbs, `update`) refuses before writing a unit and names the command:
+`villa build image`, which builds and moves the unit even though the current
+pin's image is absent, proving the new image only. `villa doctor` reports the
+same gap as `built-images`. `villa install --image` builds it too.
 
 The unit eager-loads, so the footprint is held from the moment the service
 starts, which is what the reservation row claims. The model is picked from the
@@ -566,14 +592,23 @@ both bearers, so it lives in the 0600 file only. If no other group already rende
 trailing `ENABLE_PERSISTENT_CONFIG=False` is rendered, because the connection list is a
 persistent config value that Open WebUI would otherwise seed once and then ignore.
 
-**Voice (`voice_enabled = true`).** `villa-stt` runs `whisper-server` from the pinned
-ggml-org Vulkan image with `Entrypoint=` set to the server binary (the image's own
-entrypoint is a shell that would drop every argument after the first) and
+**Voice (`voice_enabled = true`).** `villa-stt` runs `whisper-server` v1.9.6 built on
+ROCm 10.0 by villa (`localhost/villa-stt:v1.9.6@sha256:…`, `build/whisper`, ADR-0052;
+`villa install --voice` builds it when the host lacks it, `villa build voice`
+rebuilds it under the update transaction; after an upgrade that moved this pin,
+`villa up` refuses until `villa build voice` has built it, as for image generation)
+with `Entrypoint=` set to the server
+binary and
 `-m /models/ggml-large-v3-turbo.bin --host 0.0.0.0 --port 8081 --inference-path /v1/audio/transcriptions --convert`:
 the inference path puts whisper's one handler on the OpenAI transcription route Open
 WebUI calls, and `--convert` lets the image's ffmpeg turn the browser's webm into WAV.
-The unit carries only `AddDevice=/dev/dri`, read from `inference.VulkanGPUAccess()`, and
-mounts the models volume read-only. `villa-tts` runs the pinned Kokoro-FastAPI CPU
+The unit carries `AddDevice=/dev/kfd` and `AddDevice=/dev/dri` and nothing else (no
+group, env or seccomp override), read from the inference seam, and mounts the
+models volume read-only. The two devices are one value: with `/dev/kfd` alone the
+HIP runtime segfaults instead of failing, and the unit crash-loops until systemd's
+start limit. `villa verify voice` reads that as a FAIL naming the device pair (the
+unit's last exit status is 139), and a CPU fallback with no device as a FAIL from
+whisper's `CPU total size` load line. `villa-tts` runs the pinned Kokoro-FastAPI CPU
 image with `DOWNLOAD_MODEL=false`, `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1`,
 so its entrypoint never re-runs the weight download. Open WebUI gets
 `AUDIO_STT_ENGINE=openai`, `AUDIO_STT_OPENAI_API_BASE_URL=http://villa-stt:8081/v1`,
@@ -655,18 +690,19 @@ group, and the trailing `ENABLE_PERSISTENT_CONFIG=False` gate covers it:
 switch to a single-model server, and `AUTOMATIC1111_PARAMS` stays unset because
 `cfg_scale` is sd-server's argv default.
 
-**The image server (`villa-image`)** runs `stable-diffusion.cpp`'s `sd-server`
-(`ghcr.io/leejet/stable-diffusion.cpp:master-vulkan@sha256:367ccc…`, a rolling
-tag pinned by digest, `internal/orchestrate/image.go`) with the entrypoint
-`/sd-server`, the `/dev/dri` and `keep-groups` device
-access `inference.VulkanGPUAccess()` returns, the read-only models mount, and no
-host port. Its flags come from `internal/inference/image_server.go`:
+**The image server (`villa-image`)** runs `stable-diffusion.cpp`'s `sd-server` at
+commit `e16d26a`, built on ROCm 10.0 by villa (`localhost/villa-image:e16d26a@sha256:…`,
+`internal/orchestrate/image.go`; ADR-0052), with the entrypoint
+`/usr/local/bin/sd-server`, the ROCm device pair `/dev/kfd` and `/dev/dri` read
+from the seam and nothing else (no group, no env, no seccomp override: measured
+unnecessary for sd-server, unlike the ROCm chat unit), the read-only models mount,
+and no host port. Its flags come from `internal/inference/image_server.go`:
 
 | Flag | Purpose |
 |------|---------|
 | `--listen-ip 0.0.0.0 --listen-port 1234` | Container-internal bind only; reachable from `villa-closed` alone (ADR-0036). |
 | `--diffusion-model`, `--llm`, `--vae` | The entry's three files under `/models`, each under its own flag. |
-| `--backend Vulkan0 --params-backend Vulkan0` | Explicit placement on the Vulkan device, which disables sd-server's auto-fit (the default places params on the GPU, RAM or disk by free memory, a silent CPU fallback). |
+| `--backend ROCm0 --params-backend ROCm0` | Explicit placement on the ROCm device, which disables sd-server's auto-fit (the default places params on the GPU, RAM or disk by free memory, a silent CPU fallback). |
 | `--eager-load` | Load every param at start, so the footprint is held from the first moment and the placement line is in the journal before the proof's first request. |
 | `--vae-tiling` | Keeps the 1024x1024 VAE decode at a 416 MB buffer instead of a 5.8 GB one the device refuses. |
 | `--diffusion-fa` | Flash attention in the diffusion model. |
@@ -765,8 +801,8 @@ villa preflight --backend rocm   # gate the host for ROCm bring-up
 villa bench                   # measure pp and tg on the running backend
 ```
 
-Vulkan still runs two other services, `villa-image` and `villa-stt`. Neither is an
-inference backend, and no `backend` value selects Vulkan.
+No unit runs Vulkan: `villa-image` and `villa-stt` run on villa-built ROCm 10.0
+images (ADR-0052), and no `backend` value selects Vulkan.
 
 **Removed backend names.** ADR-0048 removed `rocm-7.2.4`, `rocm-6.4.4`,
 `rocm-6.4.4-rocwmma` and `vulkan`, along with `villa backend set` and
@@ -833,6 +869,16 @@ villa speculation set off           # turn it back off
 captures the prior unit verbatim, persists `config.toml` and regenerates **only** the
 inference unit, restarts it, and proves the cutover. Any mutate error or a
 non-passing proof rolls back verbatim.
+
+Whether a mode pays is visible as the **draft acceptance**: accepted over drafted
+tokens since the unit started, read from llama-server's
+`spec_decode_num_accepted_tokens_total` and `spec_decode_num_draft_tokens_total`
+counters on `/metrics`. The dashboard's Models rail shows it per unit
+(`draft_acceptance` and `draft_acceptance_known` on `/api/metrics`, schema 3), and
+`villa status` shows the primary's (`draft_acceptance` in `status --json`, report
+`schema_version` 15). It is Unknown, never 0%, with speculation off, before the first
+draft, or when the scrape fails: the rail reads "draft Unknown" and `status` omits it.
+A measured 0% means drafts were made and none were accepted.
 
 ### ROCm bring-up policy
 

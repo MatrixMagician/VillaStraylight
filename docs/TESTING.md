@@ -205,12 +205,10 @@ to hold backend literals) is `internal/inference/` plus
   literal: they compose the swap cores plus the exported inference
   prove primitives instead.
 
-A second test in the same file, `TestVulkanAccessOnlyInImageAndSTT`, guards what is
-left of Vulkan (ADR-0048). It fails when a non-test `.go` file outside
-`internal/inference/` calls `inference.VulkanGPUAccess()` or
-`inference.VulkanMarkers()`, unless the file is one of the four that render or prove
-`villa-image` and `villa-stt` (`cmd/villa/install_image.go`, `cmd/villa/voice.go`,
-`internal/orchestrate/image.go`, `internal/orchestrate/voice.go`).
+A second test in the same file, `TestNoVulkanAccessOutsideInference`, guards what is
+left of Vulkan (ADR-0048). No unit runs it, so the test fails when a non-test `.go`
+file outside `internal/inference/` calls a Vulkan accessor such as
+`inference.VulkanMarkers()`.
 
 The gate is deliberately scoped to *imperative* leaks; it does not flag
 Phase-1 provenance/remediation **strings** that merely name these tools as

@@ -185,8 +185,8 @@ func TestForGroupsByProofUnit(t *testing.T) {
 // a moved whisper digest as a rebuild and a moved Kokoro digest against v0.9.0.
 func TestTheVoicePinsNameWhatTheirTagsSay(t *testing.T) {
 	w, ok := Lookup(Whisper)
-	if !ok || w.Shape != RollingDigest || w.Version != "" || w.Registry != registryGHCR {
-		t.Errorf("whisper entry = %+v, want a rolling ghcr.io digest with no version", w)
+	if !ok || w.Shape != RollingDigest || w.Version != "" || w.Registry != registryLocalhost {
+		t.Errorf("whisper entry = %+v, want a villa-built localhost rolling digest with no version", w)
 	}
 	k, ok := Lookup(Kokoro)
 	if !ok || k.Shape != VersionTag || k.Version != "0.9.0" || k.Registry != registryGHCR {
@@ -197,25 +197,40 @@ func TestTheVoicePinsNameWhatTheirTagsSay(t *testing.T) {
 	}
 }
 
-// TestTheSandboxPinIsVillaBuiltAndReproducible: the sandbox image is the only pin
-// whose bytes villa BUILDS rather than pulls, so its curated input is a file in
-// this tree rather than a tag upstream maintains. A pin with no Containerfile
-// beside it is a digest nobody can reproduce, and the table would be stating a
-// provenance it cannot back.
-func TestTheSandboxPinIsVillaBuiltAndReproducible(t *testing.T) {
-	e, ok := Lookup(SandboxImage)
-	if !ok {
-		t.Fatal("the table does not name the sandbox image; `villa update` could never see it")
+// TestVillaBuiltPinsAreReproducible: a pin whose bytes villa BUILDS rather than
+// pulls has its curated input in this tree rather than in a tag upstream
+// maintains. A villa-built pin with no Containerfile beside it is a digest nobody
+// can reproduce, and the table would be stating a provenance it cannot back. The
+// set is exactly the localhost-registry entries, so a new one cannot skip this.
+func TestVillaBuiltPinsAreReproducible(t *testing.T) {
+	contexts := map[ComponentID]string{
+		SandboxImage: "sandbox",
+		ImageServer:  "sdserver",
+		Whisper:      "whisper",
 	}
-	if e.Shape != RollingDigest {
-		t.Errorf("sandbox shape = %q, want %q — a dnf build is not byte-reproducible, so a rebuild at the same versions is a moved digest with no version to name",
-			e.Shape, RollingDigest)
+	for _, e := range Table() {
+		if e.Registry != registryLocalhost {
+			continue
+		}
+		dir, ok := contexts[e.Component]
+		if !ok {
+			t.Errorf("%s is villa-built (localhost) but names no build context", e.Component)
+			continue
+		}
+		delete(contexts, e.Component)
+		if e.Shape != RollingDigest {
+			t.Errorf("%s shape = %q, want %q — a dnf build is not byte-reproducible, so a rebuild at the same inputs is a moved digest with no version to name",
+				e.Component, e.Shape, RollingDigest)
+		}
+		if !strings.HasPrefix(e.Vetted().Ref, registryLocalhost+"/") || !strings.Contains(e.Vetted().Ref, "@sha256:") {
+			t.Errorf("the %s pin %q is not a digest-pinned localhost reference", e.Component, e.Vetted().Ref)
+		}
+		if _, err := os.Stat(filepath.Join("..", "..", "build", dir, "Containerfile")); err != nil {
+			t.Errorf("the %s pin's curated input is missing: %v", e.Component, err)
+		}
 	}
-	if !strings.Contains(e.Vetted().Ref, "@sha256:") {
-		t.Errorf("the sandbox pin %q is not digest-pinned; --check would have nothing to compare", e.Vetted().Ref)
-	}
-	if _, err := os.Stat(filepath.Join("..", "..", "build", "sandbox", "Containerfile")); err != nil {
-		t.Errorf("the sandbox pin's curated input is missing: %v", err)
+	for id := range contexts {
+		t.Errorf("%s has a build context but is not a localhost pin", id)
 	}
 }
 

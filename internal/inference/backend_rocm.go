@@ -21,6 +21,21 @@ import (
 // (rocm-policy.json imageDeny).
 const rocmImage100 = "docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5474b7aaf0c4fab5632527f5fb4eef5c4a9f7e8eed8045fd20fc79bb1"
 
+// rocmGPUAccess is the ROCm chat unit's device access as one value: the devices,
+// group, security option and ordered env ContainerArgs below emits.
+// TestROCmGPUAccessIsWhatTheChatUnitRenders holds the two together. villa-image and
+// villa-stt take its device pair alone (ImageGPUAccess, STTGPUAccess).
+var rocmGPUAccess = GPUAccess{
+	Devices:      []string{"/dev/kfd", "/dev/dri"},
+	Groups:       []string{"keep-groups"},
+	SecurityOpts: []string{"seccomp=unconfined"},
+	Env:          []string{"HSA_OVERRIDE_GFX_VERSION=11.5.1", "ROCBLAS_USE_HIPBLASLT=1"},
+}
+
+// ROCmGPUAccess returns the ROCm device access, copied so a caller cannot append
+// to the seam's own slices.
+func ROCmGPUAccess() GPUAccess { return rocmGPUAccess.clone() }
+
 // backendROCm is the ROCm (HIP) Backend implementation. Its only state is the name it
 // reports: "rocm" for the default spelling, "rocm-10.0" for the explicit one. Both
 // render the same image; it is selected through BackendFor, so it needs no exported

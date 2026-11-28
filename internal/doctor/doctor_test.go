@@ -1323,10 +1323,10 @@ func TestAgentCleanDriftPasses(t *testing.T) {
 // and 15→16 for the CAT-02/CAT-03 catalog-provenance findings (ADR-0041). The const is
 // the single source of truth — Aggregate stamps it on
 // every Report. INDEPENDENT of status's reportSchemaVersion.
-func TestDoctorSchemaVersionIsSixteen(t *testing.T) {
+func TestDoctorSchemaVersionIsSeventeen(t *testing.T) {
 	r := newDoctorDeps().aggregate()
-	if r.SchemaVersion != 16 {
-		t.Fatalf("Report.SchemaVersion = %d, want 16 (append-only bumps for the sandbox fold, TMD-01, the reranker row, the extractor row, orphan-units, networks, the capability findings, the tool server and its proof, and the catalog-provenance findings)", r.SchemaVersion)
+	if r.SchemaVersion != 17 {
+		t.Fatalf("Report.SchemaVersion = %d, want 17 (append-only bumps for the sandbox fold, TMD-01, the reranker row, the extractor row, orphan-units, networks, the capability findings, the tool server and its proof, the catalog-provenance findings and the built-images finding)", r.SchemaVersion)
 	}
 }
 
@@ -2094,5 +2094,57 @@ func TestUpdatesFindingReadsTheRecordedCheck(t *testing.T) {
 				t.Errorf("PASS carries remediation %q", f.Remediation)
 			}
 		})
+	}
+}
+
+// TestSkipDriversRunsNoWorkload guards the dashboard's poll: with every subsystem on and
+// Deps.SkipDrivers set, none of the five load-generating proofs and not the sandbox
+// microVM probe runs, and their findings are absent rather than defaulted to a PASS.
+// The reads (drift, health, host conditions) still fold. A run without the flag drives
+// them all, so the flag is the only thing that separates a poll from `villa doctor`.
+func TestSkipDriversRunsNoWorkload(t *testing.T) {
+	build := func() (*run, *[]string) {
+		d := newDoctorDeps()
+		d.cfg.MemoryEnabled = true
+		d.cfg.AgentEnabled = true
+		d.cfg.WebSearchEnabled = true
+		d.cfg.WorkspaceAgent = true
+		d.cfg.ImageEnabled = true
+		d.cfg.ImageModel = "z-image-turbo"
+		var drove []string
+		rec := func(name string) func() inference.Verdict {
+			return func() inference.Verdict { drove = append(drove, name); return passVerdict() }
+		}
+		d.ResidencyUnderLoad = rec("embed")
+		d.AgentToolCall = rec("tool-call")
+		d.AgentResidencyUnderLoad = rec("agent-residency")
+		d.SearchResidencyUnderLoad = rec("search")
+		d.ImageResidency = rec("image")
+		d.RunSandboxChecks = func(detect.HostProfile) []preflight.CheckResult {
+			drove = append(drove, "sandbox")
+			return nil
+		}
+		return d, &drove
+	}
+
+	d, drove := build()
+	d.SkipDrivers = true
+	r := d.aggregate()
+	if len(*drove) != 0 {
+		t.Errorf("SkipDrivers still ran %v", *drove)
+	}
+	for _, id := range []string{"MEM-DOC-residency", "agent-tool-call", "agent-residency", "search-residency", "IMG-DOC-residency"} {
+		if hasFinding(r, id) {
+			t.Errorf("SkipDrivers emitted %s, a proof that did not run", id)
+		}
+	}
+	if !hasFinding(r, "drift") || !hasFinding(r, "SBX-02") {
+		t.Error("SkipDrivers dropped a read finding (drift or SBX-02)")
+	}
+
+	d, drove = build()
+	d.aggregate()
+	if len(*drove) != 6 {
+		t.Errorf("without SkipDrivers drove %v, want all six", *drove)
 	}
 }
