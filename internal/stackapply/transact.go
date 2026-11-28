@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MatrixMagician/VillaStraylight/internal/busyguard"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/prove"
 	"github.com/MatrixMagician/VillaStraylight/internal/stacklock"
@@ -55,6 +56,15 @@ type TxDeps struct {
 	Prove func(ctx context.Context, backend string) prove.Verdict
 	// Service is the service Prove drives (villa-llama.service).
 	Service string
+	// Busy reads the served unit's /slots (through the inference client, ADR-0014) for
+	// the config the transaction is about to change, and says whether it is
+	// mid-request (#461). nil skips the guard.
+	Busy func(prior config.VillaConfig) busyguard.Verdict
+	// Force is the operator's --force: restart a busy unit anyway. The probe is
+	// not made at all.
+	Force bool
+	// Warn tells the operator a non-blocking guard finding. nil drops it.
+	Warn func(msg string)
 }
 
 // Outcome is the frame's typed result; each swap core embeds it in its own Result.
@@ -79,6 +89,9 @@ type Outcome struct {
 	FailedStep string
 	// Prove is the cutover verdict, on a switch and on a proof-triggered rollback.
 	Prove prove.Verdict
+	// Busy is the busy guard's verdict when it refused the change (#461); its Busy
+	// field is false on every other outcome.
+	Busy busyguard.Verdict
 }
 
 // A Change reads the locked config and returns the target config, or an Outcome that
@@ -108,6 +121,10 @@ func Transact(d TxDeps, change Change) Outcome {
 	}
 	next, stop := change(prior)
 	if stop != nil {
+		return *stop
+	}
+
+	if stop := busyRefusal(d, prior); stop != nil {
 		return *stop
 	}
 
@@ -171,6 +188,21 @@ func Transact(d TxDeps, change Change) Outcome {
 		return rollback("prove", v.Detail, nil, v)
 	}
 	return Outcome{Switched: true, Prove: v}
+}
+
+// busyRefusal is the busy guard (#461): the change is about to restart the served
+// unit, so a request in flight on it refuses the change, with nothing yet captured or
+// written. A stopped unit has no request to cut, an unreadable /slots warns and
+// proceeds, and Force skips the read.
+func busyRefusal(d TxDeps, prior config.VillaConfig) *Outcome {
+	if d.Busy == nil || !running(d.IsActive, d.Service) {
+		return nil
+	}
+	v, proceed := busyguard.Guard(d.Force, func() busyguard.Verdict { return d.Busy(prior) }, d.Warn)
+	if proceed {
+		return nil
+	}
+	return &Outcome{Refused: true, FailedStep: "busy", Reason: v.Refusal(true), Busy: v}
 }
 
 // RestartChanged is the restart rule of every apply that runs under a transaction

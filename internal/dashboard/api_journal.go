@@ -29,6 +29,9 @@ type JournalLine struct {
 	At      string `json:"at"`
 	Unit    string `json:"unit"`
 	Message string `json:"message"`
+	// Priority is the syslog severity journald recorded (0 emerg .. 7 debug), or -1
+	// when the record carried none: unknown stays distinct from a real 0.
+	Priority int `json:"priority"`
 }
 
 // journalRecord is one line of `journalctl -o json` output, narrowed to the three
@@ -39,6 +42,8 @@ type journalRecord struct {
 	RealTime string          `json:"__REALTIME_TIMESTAMP"`
 	Unit     string          `json:"_SYSTEMD_USER_UNIT"`
 	Message  json.RawMessage `json:"MESSAGE"`
+	// Priority is a string in journald's JSON ("6"); a record with none leaves it empty.
+	Priority string `json:"PRIORITY"`
 }
 
 // ParseJournalJSON reduces `journalctl -o json` output (one JSON object per line)
@@ -66,7 +71,8 @@ func ParseJournalJSON(text string, limit int) JournalView {
 			Unit: strings.TrimSuffix(rec.Unit, ".service"),
 			// A container logging through conmon keeps the newline it wrote, and the
 			// console renders one row per record.
-			Message: strings.TrimRight(msg, "\r\n"),
+			Message:  strings.TrimRight(msg, "\r\n"),
+			Priority: parseJournalPriority(rec.Priority),
 		})
 	}
 	if len(lines) == 0 {
@@ -76,6 +82,16 @@ func ParseJournalJSON(text string, limit int) JournalView {
 		lines = lines[len(lines)-limit:] // keep the most recent limit, oldest-first order intact
 	}
 	return JournalView{Available: true, Lines: lines}
+}
+
+// parseJournalPriority maps journald's PRIORITY string to 0..7, and anything else
+// (absent, non-numeric, out of range) to -1.
+func parseJournalPriority(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > 7 {
+		return -1
+	}
+	return n
 }
 
 // formatJournalTime converts journald's __REALTIME_TIMESTAMP (microseconds since

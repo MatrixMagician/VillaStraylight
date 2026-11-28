@@ -216,8 +216,32 @@
         <span class="jp" aria-hidden="true">ジャーナル</span>
         <span class="panel-note">journald · villa logs --follow</span>
       </div>
+      <div class="journal-filters" id="journal-filters">
+        <select id="journal-unit" aria-label="Filter journal by unit"><option value="">All units</option></select>
+        <select id="journal-priority" aria-label="Filter journal by priority">
+          <option value="7">All priorities</option>
+          <option value="6">Info and above</option>
+          <option value="4">Warning and above</option>
+          <option value="3">Error and above</option>
+        </select>
+        <input id="journal-text" type="search" placeholder="Search" aria-label="Search journal text" autocomplete="off" />
+      </div>
       <div id="journal-body" class="console">
         <p class="muted">Loading journal…</p>
+      </div>
+    </section>
+
+    <!-- Benchmarks — a read-only view of bench-reports.jsonl and eval-baselines.json
+         over GET /api/bench, grouped by model with the kernel column shown so numbers
+         from different kernels are never compared silently. Running a bench stays a
+         CLI action (villa bench, villa eval): no button and no upload here. -->
+    <section class="panel" id="bench-panel" aria-labelledby="bench-heading">
+      <div class="panel-head fade-rule">
+        <h2 class="panel-heading" id="bench-heading">Benchmarks</h2>
+        <span class="panel-note">villa bench · villa eval</span>
+      </div>
+      <div id="bench-body">
+        <p class="muted">Loading benchmarks…</p>
       </div>
     </section>
 
@@ -295,6 +319,7 @@
     </form>
   </dialog>
 
+  <script src="/journalfilter.js"></script>
   <script src="/dashboard.js"></script>
 </body>
 </html>

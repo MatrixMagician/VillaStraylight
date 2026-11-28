@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -53,16 +54,22 @@ func deterministicReport() SavedReport {
 			HostGfxID:     "gfx1151",
 			KernelVersion: "6.18.4",
 			Speculation:   "ngram",
+			GPUTempC:      ptr(61.5),
+			GPUPowerW:     ptr(78.2),
+			GPUClockMHz:   ptr(2100),
 		},
 	})
 }
+
+// ptr returns a pointer to v, for the optional GPU sample fields.
+func ptr[T any](v T) *T { return &v }
 
 // TestSchemaVersion locks the on-disk contract self-version at 2 (#119b: draft
 // acceptance + speculation fingerprint, append-only over the v1 BENCH-03 contract)
 // and proves NewSavedReport stamps it, mirroring detect/profile_test.go.
 func TestSchemaVersion(t *testing.T) {
-	if savedReportSchemaVersion != 2 {
-		t.Fatalf("savedReportSchemaVersion = %d, want 2", savedReportSchemaVersion)
+	if savedReportSchemaVersion != 3 {
+		t.Fatalf("savedReportSchemaVersion = %d, want 3", savedReportSchemaVersion)
 	}
 	r := NewSavedReport(SavedReport{})
 	if r.SchemaVersion != savedReportSchemaVersion {
@@ -117,7 +124,7 @@ func TestVoidRoundTrip(t *testing.T) {
 	if got.Single == nil || got.Single.PredictedPerSec != want.Single.PredictedPerSec {
 		t.Errorf("Single band lost in round-trip: %+v", got.Single)
 	}
-	if got.Fingerprint != want.Fingerprint {
+	if !reflect.DeepEqual(got.Fingerprint, want.Fingerprint) {
 		t.Errorf("Fingerprint = %+v, want %+v", got.Fingerprint, want.Fingerprint)
 	}
 	if got.SchemaVersion != savedReportSchemaVersion {
@@ -380,7 +387,7 @@ func TestLoadSkipsCorruptLine(t *testing.T) {
 // protect: an unknown schema must not be reinterpreted as a current one (fail-closed
 // read path).
 func TestLoadSkipsUnknownSchemaVersion(t *testing.T) {
-	// A supported v2 record (deterministicReport stamps SchemaVersion=2 via the ctor).
+	// A supported v2 record (deterministicReport stamps SchemaVersion=3 via the ctor).
 	v2, _ := Marshal(deterministicReport())
 
 	// A supported v1 record: the pre-#119b shape, no draft/speculation fields at all.
@@ -393,8 +400,8 @@ func TestLoadSkipsUnknownSchemaVersion(t *testing.T) {
 
 	// A future-schema record: one past the current contract.
 	future := deterministicReport()
-	future.SchemaVersion = 3
-	v3, _ := Marshal(future)
+	future.SchemaVersion = 4
+	v4, _ := Marshal(future)
 
 	// An unstamped record: schema_version=0 (e.g. a struct literal that never went
 	// through Append/NewSavedReport). Must NOT be parsed as a supported version.
@@ -403,7 +410,7 @@ func TestLoadSkipsUnknownSchemaVersion(t *testing.T) {
 	v0, _ := Marshal(unstamped)
 
 	var buf bytes.Buffer
-	buf.Write(v3)     // unknown/future — skipped
+	buf.Write(v4)     // unknown/future — skipped
 	buf.Write(v2)     // supported (current) — kept
 	buf.Write(v1Line) // supported (v1, no #119b fields) — kept
 	buf.Write(v0)     // unstamped/zero — skipped
@@ -417,8 +424,8 @@ func TestLoadSkipsUnknownSchemaVersion(t *testing.T) {
 		t.Fatalf("Load returned %d records, want 2 (the supported v1 and v2 records kept)", len(got))
 	}
 	for _, r := range got {
-		if r.SchemaVersion != 1 && r.SchemaVersion != 2 {
-			t.Errorf("surviving record SchemaVersion = %d, want 1 or 2", r.SchemaVersion)
+		if r.SchemaVersion != 1 && r.SchemaVersion != 3 {
+			t.Errorf("surviving record SchemaVersion = %d, want 1 or 3", r.SchemaVersion)
 		}
 	}
 }

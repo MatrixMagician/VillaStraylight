@@ -107,6 +107,8 @@ func TestShellCarriesTheIDsThePollLoopWrites(t *testing.T) {
 		"pins-serial", "pins-lastcheck", "pins-body",
 		// Journal: the bounded tail from /api/journal.
 		"journal-body",
+		// Benchmarks: bench reports and eval baselines from /api/bench.
+		"bench-body",
 		// Task detail (ticket #184) — the record, its guarded actions and the SSE
 		// narration log the detail panel streams into.
 		"task-detail-panel", "task-detail-body", "task-detail-actions",

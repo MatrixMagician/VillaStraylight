@@ -103,6 +103,21 @@ jobs:
       - name: race gate (CR-01 — concurrency invariant)
         run: CGO_ENABLED=1 go test -race ./...
 
+      # The published pin manifest must still verify and pass CheckAllowlist
+      # against the pins.Table this tree compiles. A change that removes or
+      # reshapes a component the signed manifest names fails here, before merge,
+      # instead of shipping a release every host refuses. The fix is a new serial,
+      # signed offline (docs/RELEASING.md): CI only verifies, it never signs.
+      # The latest release is the manifest `villa update --check` fetches.
+      - name: published pin manifest still passes the allowlist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          gh release download --pattern 'pins.json*' -D "${dir}"
+          go run ./cmd/villa-manifest-sign check --sig "${dir}/pins.json.sig" "${dir}/pins.json"
+
       - name: go mod verify (supply-chain integrity)
         run: go mod verify
 

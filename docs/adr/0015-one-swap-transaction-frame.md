@@ -149,3 +149,9 @@ stopped.
   an unreadable `IsActive` as not running, so a stopped resident is never started by
   a state the frame could not read (`TestTransactRestartsTheProvenServiceWhenOnlyAnotherUnitChanged`,
   `TestTransactNeverStartsAServiceItCannotReadTheStateOf`).
+
+## Addendum: the busy guard (#461)
+
+- Between the Change and the capture the frame asks `TxDeps.Busy` whether the served unit is mid-request, through `busyguard.Guard` (`internal/busyguard`, the one shared check). A busy unit is refused with `Outcome.Busy` set and a reason naming the model, the count and `--force`; `TxDeps.Force` skips the read; an unreadable `/slots` goes to `TxDeps.Warn` and proceeds; a stopped service is not read. The refusal comes before any capture or write, so it is a no-op to the stack.
+- `model resident rm` stops a unit outside the frame and calls `busyguard.Guard` on the slot itself. The dashboard answers a busy refusal with 409 and has no `--force`.
+- `TestEveryUnitStoppingInferenceVerbGuardsBusy` fails the build if a `TxDeps` is built outside `liveTxDeps` or `liveTxDeps` stops binding `Busy`.

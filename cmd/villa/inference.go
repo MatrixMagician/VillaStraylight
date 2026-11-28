@@ -7,15 +7,18 @@ import (
 	"io"
 	"os"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/MatrixMagician/VillaStraylight/internal/busyguard"
 	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/recommend"
+	"github.com/MatrixMagician/VillaStraylight/internal/stackapply"
 )
 
 // inference.go wires the user-facing close of the Phase-2 slice: the `inference`
@@ -42,6 +45,35 @@ func inferenceClient(cfg config.VillaConfig) inference.Client {
 func inNetworkInferenceClient(cfg config.VillaConfig) inference.Client {
 	return inference.NewClient(orchestrate.LlamaInNetworkRoot(), cfg.InferenceSecret)
 }
+
+// busyProbeTimeout bounds the one /slots read the busy guard makes (#461). The unit
+// is local, so a read that takes longer is unreadable, which warns and proceeds.
+const busyProbeTimeout = 3 * time.Second
+
+// servedBusy is the busy guard's live probe for the primary inference unit: its
+// /slots through inferenceClient, named for the model cfg serves (coding mode serves
+// the coder). It is stackapply.TxDeps.Busy's binding.
+func servedBusy(cfg config.VillaConfig) busyguard.Verdict {
+	model, _ := stackapply.ServedTarget(cfg)
+	return busyOf(inferenceClient(cfg), model)
+}
+
+// residentBusy is the same probe for one resident slot, on the slot's own port.
+func residentBusy(cfg config.VillaConfig, r config.ResidentModel) busyguard.Verdict {
+	return busyOf(inference.HostClientOnPort(r.Port, cfg.InferenceSecret), r.Model)
+}
+
+// busyOf reads c's /slots and folds it for the unit serving model.
+func busyOf(c inference.Client, model string) busyguard.Verdict {
+	ctx, cancel := context.WithTimeout(context.Background(), busyProbeTimeout)
+	defer cancel()
+	slots, ok := c.Slots(ctx)
+	return busyguard.Check(model, slots, ok)
+}
+
+// warnToStderr is the guard's warning sink: the CLI's stderr, or the dashboard
+// service's journal.
+func warnToStderr(msg string) { fmt.Fprintln(os.Stderr, msg) }
 
 // validateFn is the validation seam. It defaults to runValidation (which wires the
 // real container Runner + live sysfs reads) and is overridden in tests so the verb's

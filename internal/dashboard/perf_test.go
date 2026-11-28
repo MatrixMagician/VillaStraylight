@@ -246,3 +246,35 @@ func TestMetricsGPURoutesExist(t *testing.T) {
 		}
 	}
 }
+
+// TestHandleGPUHwmon asserts the hwmon sample is converted to degrees C (one
+// decimal), watts (one decimal) and MHz, and that an Unknown field stays unavailable
+// rather than rendering as zero.
+func TestHandleGPUHwmon(t *testing.T) {
+	cfg := metricsConfig(t)
+	cfg.GPUHwmon = func() detect.GPUHwmonReading {
+		return detect.GPUHwmonReading{
+			TempMilliC:  detect.KnownInt(45250, "test"),
+			PowerMicroW: detect.KnownInt(12345000, "test"),
+			ClockHz:     detect.UnknownInt("absent", ""),
+		}
+	}
+	srv := mustNewServer(t, cfg)
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, newAPIRequest(http.MethodGet, "/api/gpu", nil))
+
+	var v gpuView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !v.TempAvailable || v.TempC != 45.3 {
+		t.Errorf("temp = %v (available=%v), want 45.3", v.TempC, v.TempAvailable)
+	}
+	if !v.PowerAvailable || v.PowerW != 12.3 {
+		t.Errorf("power = %v (available=%v), want 12.3", v.PowerW, v.PowerAvailable)
+	}
+	if v.ClockAvailable || v.ClockMHz != 0 {
+		t.Errorf("clock = %d (available=%v), want unavailable zero", v.ClockMHz, v.ClockAvailable)
+	}
+}

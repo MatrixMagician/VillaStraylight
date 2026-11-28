@@ -143,6 +143,7 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 		MemUsed:     detect.GTTUsedBytes,
 		MemEnvelope: func() detect.Bytes { return detect.Probe().UsableEnvelopeBytes },
 		GPUBusy:     detect.GPUBusyPercent,
+		GPUHwmon:    detect.GPUHwmon,
 
 		// Models: the catalog-vs-config list + the SHARED fit-math.
 		Models: liveModelsView,
@@ -176,6 +177,9 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 		// Doctor: doctor.Aggregate with the load-generating proofs skipped, so a
 		// poll never drives the stack; cached by the server (api_doctor.go).
 		Doctor: liveDoctorView(ctx),
+		// Bench: read-only projection of bench-reports.jsonl and
+		// eval-baselines.json (cmd/villa/dashboard_bench.go).
+		Bench: liveBenchView,
 	}, nil
 }
 
