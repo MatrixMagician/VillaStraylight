@@ -37,9 +37,9 @@ func TestParseJournalJSONRealFixture(t *testing.T) {
 		t.Fatalf("expected Available=true, got %+v", got)
 	}
 	want := []JournalLine{
-		{At: formatJournalTime("1000000"), Unit: "villa-llama", Message: "server started"},
-		{At: formatJournalTime("2000000"), Unit: "villa-openwebui", Message: "listening on :8080"},
-		{At: formatJournalTime("3000000"), Unit: "villa-llama", Message: "model loaded"},
+		{At: formatJournalTime("1000000"), Unit: "villa-llama", Message: "server started", Priority: -1},
+		{At: formatJournalTime("2000000"), Unit: "villa-openwebui", Message: "listening on :8080", Priority: -1},
+		{At: formatJournalTime("3000000"), Unit: "villa-llama", Message: "model loaded", Priority: -1},
 	}
 	if len(got.Lines) != len(want) {
 		t.Fatalf("got %d lines, want %d: %+v", len(got.Lines), len(want), got.Lines)
@@ -115,7 +115,7 @@ func TestParseJournalJSONMaxBound(t *testing.T) {
 // TestHandleJournalFoldsInjectedSeam asserts GET /api/journal serializes whatever
 // the injected Journal seam returns, unmodified — the handler does no parsing.
 func TestHandleJournalFoldsInjectedSeam(t *testing.T) {
-	want := JournalView{Available: true, Lines: []JournalLine{{At: "10:00:00", Unit: "villa-llama", Message: "hello"}}}
+	want := JournalView{Available: true, Lines: []JournalLine{{At: "10:00:00", Unit: "villa-llama", Message: "hello", Priority: 6}}}
 	srv := mustNewServer(t, Config{
 		StatusDeps:    stubStatusDeps(t),
 		ChatPort:      3000,
@@ -177,5 +177,23 @@ func TestParseJournalJSONTrimsTheTrailingNewline(t *testing.T) {
 	}
 	if got, want := view.Lines[0].Message, "GET /sw.js HTTP/1.1 404"; got != want {
 		t.Errorf("Message = %q, want %q", got, want)
+	}
+}
+
+// TestParseJournalJSONCarriesPriority asserts journald's PRIORITY string reaches the
+// view as a number, and that an absent or out-of-range one is -1 rather than a real 0
+// (emerg): the panel's priority filter must not read "unknown" as "emergency".
+func TestParseJournalJSONCarriesPriority(t *testing.T) {
+	text := strings.Join([]string{
+		`{"__REALTIME_TIMESTAMP":"1000000","_SYSTEMD_USER_UNIT":"a.service","MESSAGE":"x","PRIORITY":"3"}`,
+		`{"__REALTIME_TIMESTAMP":"2000000","_SYSTEMD_USER_UNIT":"a.service","MESSAGE":"y","PRIORITY":"0"}`,
+		`{"__REALTIME_TIMESTAMP":"3000000","_SYSTEMD_USER_UNIT":"a.service","MESSAGE":"z"}`,
+		`{"__REALTIME_TIMESTAMP":"4000000","_SYSTEMD_USER_UNIT":"a.service","MESSAGE":"w","PRIORITY":"9"}`,
+	}, "\n")
+	got := ParseJournalJSON(text, 10)
+	for i, want := range []int{3, 0, -1, -1} {
+		if got.Lines[i].Priority != want {
+			t.Errorf("line[%d].Priority = %d, want %d", i, got.Lines[i].Priority, want)
+		}
 	}
 }

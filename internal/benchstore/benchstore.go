@@ -33,7 +33,11 @@ import (
 // v2 (#119b) added SavedSide.DraftAcceptance/Drafted and Fingerprint.Speculation —
 // purely additive over v1, which is why Load (below) keeps reading v1 lines rather
 // than treating them as an unknown schema.
-const savedReportSchemaVersion = 2
+//
+// v3 (#465) added Fingerprint.GPUTempC/GPUPowerW/GPUClockMHz, the amdgpu hwmon
+// sample taken when the report was recorded; a nil pointer means the sensor was
+// Unknown, and v1/v2 lines decode to nil.
+const savedReportSchemaVersion = 3
 
 // savedReportSchemaVersionMin is the oldest on-disk schema Load still parses. v1
 // records predate the #119b draft/speculation fields; they decode to that struct's
@@ -142,6 +146,12 @@ type Fingerprint struct {
 	// record decodes to (the key was absent) — so an off v2 report and a v1 report
 	// are Comparable, never spuriously flagged as a speculation mismatch.
 	Speculation string `json:"speculation,omitempty"`
+	// GPUTempC, GPUPowerW and GPUClockMHz are the amdgpu hwmon reading at record
+	// time (v3, #465): what the GPU was doing. nil means that sensor was Unknown.
+	// They are context, never part of Comparable.
+	GPUTempC    *float64 `json:"gpu_temp_c,omitempty"`
+	GPUPowerW   *float64 `json:"gpu_power_w,omitempty"`
+	GPUClockMHz *int     `json:"gpu_clock_mhz,omitempty"`
 }
 
 // NewSavedReport stamps the current schema version onto a report. The cmd tier may

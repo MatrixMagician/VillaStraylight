@@ -105,6 +105,12 @@ func (c Client) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String(
 // inference unit and the transient validate run both publish on.
 func HostClient(key string) Client { return NewClient(endpointURL(), key) }
 
+// HostClientOnPort is the client for a resident slot's host loopback port, which each
+// slot publishes on its own (config.ResidentModel.Port).
+func HostClientOnPort(port int, key string) Client {
+	return NewClient(fmt.Sprintf("http://%s:%d", hostPublishAddr, port), key)
+}
+
 // Health does one GET /health and returns the status code: 200 is ready, 503 is
 // still loading the model. It sends no key: /health is llama-server's documented
 // public route, so readiness reads the same with or without a credential.

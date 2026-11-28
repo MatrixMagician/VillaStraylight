@@ -881,12 +881,49 @@
   // renderJournal fills the console from /api/journal. An unavailable tail renders
   // the page's "unavailable" copy — never an empty console, which would read as a
   // quiet stack rather than as a journal villa could not read.
+  var journalUnitSel = document.getElementById("journal-unit");
+  var journalPrioSel = document.getElementById("journal-priority");
+  var journalTextIn = document.getElementById("journal-text");
+  var lastJournal = null;
+
+  // syncJournalUnits rebuilds the unit menu from the lines in hand, keeping the
+  // selection even when its unit has scrolled out of the tail.
+  function syncJournalUnits(lines) {
+    if (!journalUnitSel) { return; }
+    var chosen = journalUnitSel.value;
+    var units = window.VillaJournalFilter.unitsOf(lines);
+    if (chosen && units.indexOf(chosen) < 0) { units.push(chosen); units.sort(); }
+    journalUnitSel.textContent = "";
+    var all = document.createElement("option");
+    all.value = "";
+    all.textContent = "All units";
+    journalUnitSel.appendChild(all);
+    units.forEach(function (u) {
+      var o = document.createElement("option");
+      o.value = u;
+      o.textContent = u;
+      journalUnitSel.appendChild(o);
+    });
+    journalUnitSel.value = chosen;
+  }
+
   function renderJournal(view) {
     if (!view || !journalBody) { return; }
+    lastJournal = view;
     journalBody.textContent = "";
-    var lines = view.lines || [];
-    if (!view.available || lines.length === 0) {
+    var all = view.lines || [];
+    if (!view.available || all.length === 0) {
       journalBody.appendChild(mutedP("unavailable"));
+      return;
+    }
+    syncJournalUnits(all);
+    var lines = window.VillaJournalFilter.filterLines(all, {
+      unit: journalUnitSel ? journalUnitSel.value : "",
+      maxPriority: journalPrioSel ? Number(journalPrioSel.value) : 7,
+      text: journalTextIn ? journalTextIn.value : ""
+    });
+    if (lines.length === 0) {
+      journalBody.appendChild(mutedP("no lines match the filters"));
       return;
     }
 
@@ -921,6 +958,14 @@
     cursorRow.appendChild(cursor);
     journalBody.appendChild(cursorRow);
   }
+
+  [journalUnitSel, journalPrioSel, journalTextIn].forEach(function (el) {
+    if (el) {
+      el.addEventListener(el === journalTextIn ? "input" : "change", function () {
+        renderJournal(lastJournal);
+      });
+    }
+  });
 
   // --- Footer -------------------------------------------------------------
 
@@ -1405,6 +1450,17 @@
       busyRow.appendChild(badge);
       gpuBody.appendChild(busyRow);
       gpuBody.appendChild(mutedP("GPU utilization isn't reliably reported on this hardware."));
+    }
+
+    // amdgpu hwmon sensors: each row appears only when its own reading is available.
+    if (g.temp_available) {
+      gpuBody.appendChild(metricRow("temperature", g.temp_c.toFixed(1) + " °C"));
+    }
+    if (g.power_available) {
+      gpuBody.appendChild(metricRow("power", g.power_w.toFixed(1) + " W"));
+    }
+    if (g.clock_available) {
+      gpuBody.appendChild(metricRow("clock", g.clock_mhz + " MHz"));
     }
   }
 

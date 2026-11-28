@@ -759,6 +759,30 @@ func TestCaptureBenchFingerprintSpeculation(t *testing.T) {
 	}
 }
 
+// TestCaptureBenchFingerprintGPU guards the #465 record: the hwmon sample lands in
+// the fingerprint as degrees C, watts and MHz, and an Unknown sensor stays nil.
+func TestCaptureBenchFingerprintGPU(t *testing.T) {
+	old := benchGPUHwmon
+	t.Cleanup(func() { benchGPUHwmon = old })
+	benchGPUHwmon = func() detect.GPUHwmonReading {
+		return detect.GPUHwmonReading{
+			TempMilliC:  detect.KnownInt(61500, "test"),
+			PowerMicroW: detect.UnknownInt("absent", ""),
+			ClockHz:     detect.KnownInt(2100000000, "test"),
+		}
+	}
+	fp := captureBenchFingerprint(config.VillaConfig{Model: "qwen3"}, "vulkan")
+	if fp.GPUTempC == nil || *fp.GPUTempC != 61.5 {
+		t.Errorf("GPUTempC = %v, want 61.5", fp.GPUTempC)
+	}
+	if fp.GPUPowerW != nil {
+		t.Errorf("GPUPowerW = %v, want nil for an Unknown sensor", *fp.GPUPowerW)
+	}
+	if fp.GPUClockMHz == nil || *fp.GPUClockMHz != 2100 {
+		t.Errorf("GPUClockMHz = %v, want 2100", fp.GPUClockMHz)
+	}
+}
+
 // TestSavedSideFromStatsAcceptance mirrors TestSideFromStatsAcceptance for the
 // persisted benchstore.SavedSide: DraftAcceptance is populated ONLY when Drafted > 0.
 func TestSavedSideFromStatsAcceptance(t *testing.T) {

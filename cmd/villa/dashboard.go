@@ -143,6 +143,7 @@ func liveDashboardDeps(ctx context.Context) (dashboard.Config, error) {
 		MemUsed:     detect.GTTUsedBytes,
 		MemEnvelope: func() detect.Bytes { return detect.Probe().UsableEnvelopeBytes },
 		GPUBusy:     detect.GPUBusyPercent,
+		GPUHwmon:    detect.GPUHwmon,
 
 		// Models: the catalog-vs-config list + the SHARED fit-math.
 		Models: liveModelsView,

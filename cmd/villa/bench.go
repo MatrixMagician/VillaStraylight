@@ -360,7 +360,7 @@ func captureBenchFingerprint(cfg config.VillaConfig, backend string) benchstore.
 	if spec == config.SpeculationOff {
 		spec = ""
 	}
-	return benchstore.Fingerprint{
+	fp := benchstore.Fingerprint{
 		Model:         cfg.Model,
 		Quant:         cfg.Quant,
 		Ctx:           cfg.Ctx,
@@ -369,7 +369,27 @@ func captureBenchFingerprint(cfg config.VillaConfig, backend string) benchstore.
 		KernelVersion: kver,
 		Speculation:   spec,
 	}
+	// The GPU's state when the report was recorded: context for the throughput
+	// figures, read once here (after the measured runs), nil per Unknown sensor.
+	hw := benchGPUHwmon()
+	if hw.TempMilliC.Known {
+		c := float64(hw.TempMilliC.Value) / 1000
+		fp.GPUTempC = &c
+	}
+	if hw.PowerMicroW.Known {
+		w := float64(hw.PowerMicroW.Value) / 1e6
+		fp.GPUPowerW = &w
+	}
+	if hw.ClockHz.Known {
+		mhz := hw.ClockHz.Value / 1_000_000
+		fp.GPUClockMHz = &mhz
+	}
+	return fp
 }
+
+// benchGPUHwmon is the hwmon read captureBenchFingerprint uses; a var so tests
+// need no sysfs.
+var benchGPUHwmon = detect.GPUHwmon
 
 // benchstoreWrite is the package-level indirection runBench fires AFTER a successful
 // measurement to persist one saved report (BENCH-03). It mirrors benchBackendSwap/benchRun

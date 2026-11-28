@@ -114,7 +114,8 @@ func runToolsModeShow(cmd *cobra.Command, asJSON bool) int {
 
 // newToolsModeEnter builds `villa tools-mode enter`.
 func newToolsModeEnter() *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "enter",
 		Short: "Serve the chat unit for tool calling (transactional cutover)",
 		Long: "Turn tool calling on for the served chat model: check that the context floor tools mode " +
@@ -124,15 +125,20 @@ func newToolsModeEnter() *cobra.Command {
 			"Exits 0 on switch/no-op, 1 on refusal/error/rollback.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			os.Exit(runToolsMode(cmd, true, liveToolsModeDeps(true)))
+			d := liveToolsModeDeps(true)
+			d.Tx.Force = force
+			os.Exit(runToolsMode(cmd, true, d))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
+	return cmd
 }
 
 // newToolsModeExit builds `villa tools-mode exit`.
 func newToolsModeExit() *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "exit",
 		Short: "Stop serving the chat unit for tool calling (transactional cutover)",
 		Long: "Turn tool calling off again under the same transactional discipline as enter: capture, " +
@@ -141,10 +147,14 @@ func newToolsModeExit() *cobra.Command {
 			"is a separate opt-in and is NOT cleared here.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			os.Exit(runToolsMode(cmd, false, liveToolsModeDeps(false)))
+			d := liveToolsModeDeps(false)
+			d.Tx.Force = force
+			os.Exit(runToolsMode(cmd, false, d))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
+	return cmd
 }
 
 // runToolsMode performs the transactional switch and RETURNS the exit code, mapping

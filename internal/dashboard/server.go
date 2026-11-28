@@ -89,6 +89,9 @@ type Config struct {
 	MemEnvelope func() detect.Bytes
 	// GPUBusy is the best-effort iGPU utilization 0..100 (typed-Unknown when absent).
 	GPUBusy func() detect.Int
+	// GPUHwmon is the best-effort amdgpu hwmon sample (temp, power, clock); each
+	// field is typed-Unknown when its file is absent or unparseable.
+	GPUHwmon func() detect.GPUHwmonReading
 
 	// --- Models seam ---------------------------------------------
 	// Models lists the full catalog marked loaded/on-disk/catalog-only with a per-row
@@ -178,6 +181,7 @@ type Server struct {
 	memUsed       func() detect.Bytes
 	memEnvelope   func() detect.Bytes
 	gpuBusy       func() detect.Int
+	gpuHwmon      func() detect.GPUHwmonReading
 
 	// Models seam (Plan 04). Defaulted to an always-unavailable empty list when Config
 	// leaves it nil, so a partially-wired Server renders the "No models in catalog"
@@ -271,6 +275,7 @@ func NewServer(cfg Config) (*Server, error) {
 		memUsed:       cfg.MemUsed,
 		memEnvelope:   cfg.MemEnvelope,
 		gpuBusy:       cfg.GPUBusy,
+		gpuHwmon:      cfg.GPUHwmon,
 		listModels:    cfg.Models,
 		swapDeps:      cfg.SwapDeps,
 		readUsage:     cfg.ReadUsage,
@@ -299,6 +304,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if s.memEnvelope == nil {
 		s.memEnvelope = func() detect.Bytes { return detect.UnknownBytes("envelope reader not wired", "") }
+	}
+	if s.gpuHwmon == nil {
+		s.gpuHwmon = func() detect.GPUHwmonReading { return detect.GPUHwmonReading{} }
 	}
 	if s.gpuBusy == nil {
 		s.gpuBusy = func() detect.Int { return detect.UnknownInt("busy% reader not wired", "") }

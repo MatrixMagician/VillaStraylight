@@ -76,6 +76,8 @@ func liveTxDeps(lock func() (*stacklock.Lock, error)) stackapply.TxDeps {
 		Restart:      sys.Restart,
 		Prove:        liveProve,
 		Service:      installServiceName,
+		Busy:         servedBusy,
+		Warn:         warnToStderr,
 	}
 }
 
@@ -312,7 +314,7 @@ func runBackendShow(cmd *cobra.Command, asJSON bool) int {
 // transactional cutover. RunE returns the mapped exit code via os.Exit; the body of
 // runBackendSet returns the int so tests drive it without a subprocess.
 func newBackendSet() *cobra.Command {
-	var dryRun bool
+	var dryRun, force bool
 	cmd := &cobra.Command{
 		Use:   "set <backend>",
 		Short: "Switch the inference backend transactionally (capture → mutate → prove → rollback)",
@@ -326,12 +328,14 @@ func newBackendSet() *cobra.Command {
 			"--dry-run previews target/fit/preflight and mutates nothing.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			code := runBackendSet(cmd, args[0], dryRun, liveBackendSwapDeps())
-			os.Exit(code)
+			d := liveBackendSwapDeps()
+			d.Tx.Force = force
+			os.Exit(runBackendSet(cmd, args[0], dryRun, d))
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview target/fit/preflight without persisting, regenerating, or restarting anything")
+	cmd.Flags().BoolVar(&force, "force", false, "restart the inference unit even if it is mid-request (the request is cut)")
 	return cmd
 }
 
