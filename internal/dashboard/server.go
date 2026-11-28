@@ -153,6 +153,10 @@ type Config struct {
 	// Journal tails the villa units' rootless user journal. nil → an unavailable
 	// view.
 	Journal func() JournalView
+
+	// Bench projects the bench-report and eval-baseline stores for the Benchmarks
+	// panel. nil → an empty view (the panel renders its empty state).
+	Bench func() BenchView
 }
 
 // Server holds the composed dashboard configuration and exposes the HTTP handler and
@@ -208,6 +212,7 @@ type Server struct {
 	// Config.Journal), defaulted below when Config leaves them nil.
 	pins    func() PinsView
 	journal func() JournalView
+	bench   func() BenchView
 
 	// usageMu serializes the whole read-modify-write of usage.json in handleMetrics so two
 	// concurrent /api/metrics scrapes can never interleave the non-atomic
@@ -277,6 +282,7 @@ func NewServer(cfg Config) (*Server, error) {
 		researchOn:    cfg.ResearchOn,
 		pins:          cfg.Pins,
 		journal:       cfg.Journal,
+		bench:         cfg.Bench,
 	}
 
 	// Default any unset collector seam to an always-unavailable / typed-Unknown no-op,
@@ -324,6 +330,9 @@ func NewServer(cfg Config) (*Server, error) {
 	// nil-panicking in handlePins/handleJournal.
 	if s.pins == nil {
 		s.pins = func() PinsView { return PinsView{} }
+	}
+	if s.bench == nil {
+		s.bench = func() BenchView { return BenchView{} }
 	}
 	if s.journal == nil {
 		s.journal = func() JournalView { return JournalView{} }
