@@ -33,7 +33,12 @@ import (
 	"time"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/manifest"
+	"github.com/MatrixMagician/VillaStraylight/internal/manifestverify"
 )
+
+// verifyKey is the public key `check --sig` verifies against: the one compiled into
+// villa. A var so a test can substitute a throwaway key; nothing else assigns it.
+var verifyKey = manifestverify.PublicKey
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
@@ -73,7 +78,9 @@ func usage(w io.Writer) {
   keygen --out DIR                       write ed25519.key (0600) and ed25519.pub
   build  --serial N --valid-until DATE    render the compiled-in table as a manifest
   sign   --key FILE MANIFEST              write MANIFEST.sig beside MANIFEST
-  check  MANIFEST                         allowlist-check a manifest without signing
+  check  [--sig FILE] MANIFEST            allowlist-check a manifest without signing;
+                                          with --sig, also verify the signature against
+                                          the compiled-in key (the CI and release gate)
 
 The private key must live on this machine only. It must never reach CI, a shared
 runner, or a secrets store a workflow can read.
@@ -234,6 +241,7 @@ func runSign(args []string, out io.Writer) error {
 func runCheck(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(out)
+	sigPath := fs.String("sig", "", "signature file: verify it against the compiled-in key, as a host would")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -244,6 +252,9 @@ func runCheck(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("check: read manifest: %w", err)
 	}
+	if *sigPath != "" {
+		return checkCarried(data, *sigPath, out)
+	}
 	doc, err := manifest.Parse(data)
 	if err != nil {
 		return fmt.Errorf("check: %w", err)
@@ -252,6 +263,40 @@ func runCheck(args []string, out io.Writer) error {
 		return fmt.Errorf("check: this manifest would be refused on every host:\n%s", bullets(problems))
 	}
 	fmt.Fprintf(out, "ok: %d components, serial %d, valid until %s\n", len(doc.Components), doc.Serial, doc.ValidUntil)
+	return nil
+}
+
+// checkCarried is the gate for an already-published manifest: it reaches the verdict
+// a host would, so a signature that does not verify, or a component this build's
+// table no longer carries, fails here instead of on every installed host.
+//
+// Expiry is out of scope. A host treats an expired manifest as absent, which is not a
+// fault, and a gate that failed on the calendar would block releases for a reason
+// unrelated to the change under test. The clock is the zero time, before any
+// valid_until, so only the signature and the allowlist can fail it.
+func checkCarried(data []byte, sigPath string, out io.Writer) error {
+	text, err := os.ReadFile(sigPath)
+	if err != nil {
+		return fmt.Errorf("check: read signature: %w", err)
+	}
+	// The published signature is hex text, as `sign` writes it.
+	sig, err := hex.DecodeString(strings.TrimSpace(string(text)))
+	if err != nil {
+		return fmt.Errorf("check: the signature is not valid hex: %w", err)
+	}
+	v := manifestverify.Verify(manifestverify.Input{
+		Data:      data,
+		Signature: sig,
+		PublicKey: verifyKey(),
+		Now:       time.Time{},
+	})
+	if v.Outcome != manifestverify.Accepted {
+		return fmt.Errorf("check: the published pin manifest is refused (%s): %s\n"+
+			"Every host refuses a manifest this build cannot accept, so a new serial must be signed "+
+			"offline and published (docs/RELEASING.md) before this change ships", v.Reason, v.Message)
+	}
+	fmt.Fprintf(out, "ok: signature verified, %d components, serial %d, accepted by this build's allowlist\n",
+		len(v.Doc.Components), v.Doc.Serial)
 	return nil
 }
 

@@ -81,6 +81,14 @@ release carried a manifest the step prints a warning and every install reports
 over the carried copy only when a pin moved; carrying the old one forward is the
 usual case.
 
+Before the upload, the step runs `villa-manifest-sign check --sig` on the carried
+copy: the signature must verify against the compiled-in key and every component
+must pass `CheckAllowlist` against the `pins.Table` of the tag being released. CI
+runs the same check on every push and pull request against the latest release's
+manifest. A change that removes or reshapes a component the published manifest
+names fails both, naming the component; the fix is to sign and publish a new
+serial (steps 3 to 6) first, since hosts refuse a manifest this build cannot accept.
+
 ## Publishing the pin manifest
 
 ### 3. Re-vet the pins, on hardware

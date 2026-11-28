@@ -166,4 +166,9 @@ jobs:
           fi
           echo "carrying the pin manifest forward from ${carried}"
           sha256sum "${dir}/pins.json" "${dir}/pins.json.sig"
+          # The carried manifest must still verify and pass the allowlist against
+          # the pins.Table compiled into THIS tag. A release that removed a
+          # component the manifest names would otherwise publish a manifest every
+          # host refuses, and the job would stay green. Fails before the upload.
+          go run ./cmd/villa-manifest-sign check --sig "${dir}/pins.json.sig" "${dir}/pins.json"
           gh release upload "${GITHUB_REF_NAME}" "${dir}/pins.json" "${dir}/pins.json.sig" --clobber
