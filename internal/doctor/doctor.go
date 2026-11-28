@@ -138,7 +138,12 @@ const (
 //     the configured model is operator-supplied or operator-edited, and CAT-03 only when
 //     an external catalog lacks entries the embedded seed ships, so a host on the
 //     embedded seed is byte-identical except this bump.
-const reportSchemaVersion = 16
+//   - v17: the built-images finding (ADR-0052) — a NEW doctor-owned finding type,
+//     emitted only when a rendered unit names a villa-built image: a FAIL naming the
+//     unit, the reference and `villa build <subsystem>` while this host's store lacks
+//     it, else a PASS. A host with image generation and voice off is byte-identical
+//     except this bump.
+const reportSchemaVersion = 17
 
 // The three typed-Unknown ROCm host-prep check IDs that a PROVEN ROCm residency
 // supersedes (down-ranks, never deletes). They INTENTIONALLY duplicate the preflight
@@ -305,6 +310,11 @@ type Deps struct {
 	ContainerNetworks func() (map[string][]string, error)
 	// NetworkInternal maps every podman network on the host to its Internal flag.
 	NetworkInternal func() (map[string]bool, error)
+
+	// BuiltImages reports, for each rendered unit that names a villa-built image
+	// (ADR-0052), whether this host's image store holds it and the command that
+	// builds it. nil emits no built-images finding.
+	BuiltImages func([]orchestrate.Unit) ([]BuiltImage, error)
 
 	// The coding-agent drift inputs (agent), read from the host.
 	//
@@ -711,6 +721,9 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// host agrees with the units. No unit dir means no stack to judge.
 	if err == nil {
 		findings = append(findings, d.networks(slices.Concat(plan.Unchanged, plan.Changed)))
+		if f, ok := d.builtImagesFinding(slices.Concat(plan.Unchanged, plan.Changed)); ok {
+			findings = append(findings, f)
+		}
 	}
 
 	// 3a. MOVED BINARY — the running villa's path is host state, not config state, so it

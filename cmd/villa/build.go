@@ -16,11 +16,18 @@ package main
 //
 // Both build stages start from the RESOLVED backend-rocm-10.0 pin, passed as BASE,
 // so the service loads the ROCm bytes villa-llama runs. No image literal is typed
-// here: the tag is the vetted reference with its digest dropped.
+// here: the tags derive from the vetted reference with its digest dropped.
+//
+// Every build gets a tag of its own, the vetted tag plus the digest's first 12 hex,
+// and that is the reference recorded. podman moves a tag a build reuses, and an
+// image left with no name in its repository cannot be reached by reference, so a
+// shared tag would leave the superseded image, the one a failed move restores,
+// unreachable. The build itself writes a staging tag that no pin names.
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -77,6 +84,31 @@ func (t buildTarget) tag() string {
 	return tag
 }
 
+// stagingTag is the name a build writes. It moves on every build, so no recorded
+// pin ever names it.
+func (t buildTarget) stagingTag() string { return t.tag() + "-build" }
+
+// builtTag is the name a build of digest keeps for good: unique per digest, so no
+// later build moves it.
+func (t buildTarget) builtTag(digest string) string {
+	return t.tag() + "-" + strings.TrimPrefix(digest, "sha256:")[:12]
+}
+
+// imageRepo is a reference's repository: its tag and digest dropped.
+func imageRepo(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i]
+	}
+	return ref
+}
+
+// refDigest is a reference's digest, or "" for a reference that pins none.
+func refDigest(ref string) string {
+	_, digest, _ := strings.Cut(ref, "@")
+	return digest
+}
+
 // serviceBuildArgs builds the FIXED-ARG argv for one service image build, run with
 // the materialised context as the working directory. Pure builder.
 func serviceBuildArgs(tag, base string) []string {
@@ -90,6 +122,10 @@ type serviceBuildDeps struct {
 	Build func(ctx context.Context, contextDir string, argv []string, out io.Writer) error
 	// Digest reads the digest of the image tagged tag.
 	Digest func(ctx context.Context, tag string) (string, error)
+	// Tag adds the name dst to the image named src.
+	Tag func(ctx context.Context, src, dst string) error
+	// Exists reports whether the local store holds the image a reference names.
+	Exists func(ref string) (bool, error)
 	// Base is the image both build stages start from.
 	Base func() string
 	// Current is the pin this host resolves for a component now.
@@ -102,7 +138,9 @@ type serviceBuildDeps struct {
 	// subsystem needs.
 	StackRunning func() bool
 	// Move runs the update transaction onto ref and returns its exit code.
-	Move func(ctx context.Context, t buildTarget, ref string, out, errOut io.Writer) int
+	// currentAbsent says the image the current pin names is not on this host, so
+	// there is no current state to prove first.
+	Move func(ctx context.Context, t buildTarget, ref string, currentAbsent bool, out, errOut io.Writer) int
 }
 
 // liveServiceBuildDeps wires the verb to the real host: fixed-arg podman, never a
@@ -127,6 +165,14 @@ func liveServiceBuildDeps() serviceBuildDeps {
 			}
 			return strings.TrimSpace(stdout.String()), nil
 		},
+		Tag: func(ctx context.Context, src, dst string) error {
+			out, err := exec.CommandContext(ctx, "podman", "tag", src, dst).CombinedOutput() // fixed args, no shell
+			if err != nil {
+				return fmt.Errorf("podman tag %s %s: %w: %s", src, dst, err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
+		Exists: livePodmanImageExists,
 		Base: func() string {
 			res, _ := liveResolver().Resolve(pins.BackendROCm100)
 			return res.Current.Ref
@@ -144,31 +190,53 @@ func liveServiceBuildDeps() serviceBuildDeps {
 	}
 }
 
+// livePodmanImageExists asks podman whether the store holds ref. Exit 1 is
+// "absent"; any other failure is an error, never a guess either way.
+func livePodmanImageExists(ref string) (bool, error) {
+	err := exec.Command("podman", "image", "exists", ref).Run() // fixed args, no shell
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	}
+	return false, fmt.Errorf("podman image exists %s: %w", ref, err)
+}
+
 // liveBuildMove moves a running subsystem onto a just-built image under the stack
-// lock, through the same transaction `villa update` runs. The pull step is a no-op:
-// the build produced the image, and a localhost reference has no registry to pull
-// from.
-func liveBuildMove(ctx context.Context, t buildTarget, ref string, out, errOut io.Writer) int {
+// lock, through the same transaction `villa update` runs.
+func liveBuildMove(ctx context.Context, t buildTarget, ref string, currentAbsent bool, out, errOut io.Writer) int {
 	lock, err := acquireStackLock()
 	if err != nil {
 		fmt.Fprintf(errOut, "build: %v\n", err)
 		return exitBlocked
 	}
 	defer func() { _ = lock.Release() }()
+	return buildMove(ctx, liveUpdateFlowDeps(ctx), t, ref, currentAbsent, out, errOut)
+}
 
-	fd := liveUpdateFlowDeps(ctx)
+// buildMove runs the update transaction for one built image. The pull step is a
+// no-op: the build produced the image, and a localhost reference has no registry to
+// pull from. Nothing here prunes the image the move supersedes: until the new one
+// commits it is the rollback target, and after that it is the retained previous.
+func buildMove(ctx context.Context, fd updateflow.Deps, t buildTarget, ref string, currentAbsent bool, out, errOut io.Writer) int {
 	fd.Pull = func(context.Context, map[string]string) error { return nil }
-	res := updateflow.Run(ctx, fd, []updateflow.Target{{Subsystem: t.subsystem, Pins: map[string]string{string(t.component): ref}}})
+	res := updateflow.Run(ctx, fd, []updateflow.Target{{
+		Subsystem:          t.subsystem,
+		Pins:               map[string]string{string(t.component): ref},
+		CurrentImageAbsent: currentAbsent,
+	}})
 	if ctx.Err() != nil {
 		return exitInterrupted
 	}
 	return printApplyResult(out, errOut, res)
 }
 
-// buildServiceImage materialises the target's context, builds it on base, and
-// returns the digest-pinned reference of the image it produced. It records
-// nothing: a failed build or an untrusted digest leaves the host resolving what it
-// resolved before.
+// buildServiceImage materialises the target's context, builds it on base, names
+// the image with its own digest-suffixed tag, and returns that digest-pinned
+// reference. It records nothing: a failed build or an untrusted digest leaves the
+// host resolving what it resolved before.
 func buildServiceImage(ctx context.Context, t buildTarget, d serviceBuildDeps, progress io.Writer) (string, error) {
 	base := d.Base()
 	if base == "" {
@@ -182,17 +250,22 @@ func buildServiceImage(ctx context.Context, t buildTarget, d serviceBuildDeps, p
 	if err := os.CopyFS(dir, t.context); err != nil {
 		return "", fmt.Errorf("write the build context: %w", err)
 	}
-	if err := d.Build(ctx, dir, serviceBuildArgs(t.tag(), base), progress); err != nil {
+	staging := t.stagingTag()
+	if err := d.Build(ctx, dir, serviceBuildArgs(staging, base), progress); err != nil {
 		return "", fmt.Errorf("the image build failed: %w", err)
 	}
-	digest, err := d.Digest(ctx, t.tag())
+	digest, err := d.Digest(ctx, staging)
 	if err != nil {
 		return "", fmt.Errorf("read the built image digest: %w", err)
 	}
 	if !sandboxDigestPattern.MatchString(digest) {
 		return "", fmt.Errorf("podman reported %q as the built digest, want sha256:<64 hex>", digest)
 	}
-	return t.tag() + "@" + digest, nil
+	tag := t.builtTag(digest)
+	if err := d.Tag(ctx, staging, tag); err != nil {
+		return "", fmt.Errorf("name the built image: %w", err)
+	}
+	return tag + "@" + digest, nil
 }
 
 // liveServiceImageBuilt is install's presence check: the image the subsystem's
@@ -203,8 +276,69 @@ func liveServiceImageBuilt(k subsystem.Kind) bool {
 	if !ok {
 		return true
 	}
-	ref := liveServiceBuildDeps().Current(t.component)
-	return exec.Command("podman", "image", "exists", ref).Run() == nil // fixed args, no shell
+	held, _ := livePodmanImageExists(liveServiceBuildDeps().Current(t.component))
+	return held
+}
+
+// builtImage is a rendered unit that names a villa-built image.
+type builtImage struct {
+	unit, ref string
+	target    buildTarget
+}
+
+// builtImagesIn returns the units that name a villa-built image: an image in a
+// build target's repository.
+func builtImagesIn(units []orchestrate.Unit) []builtImage {
+	var found []builtImage
+	for _, u := range units {
+		for _, line := range strings.Split(u.Text, "\n") {
+			ref, ok := strings.CutPrefix(strings.TrimSpace(line), "Image=")
+			if !ok {
+				continue
+			}
+			for _, t := range buildTargets() {
+				if imageRepo(ref) == imageRepo(t.vetted()) {
+					found = append(found, builtImage{unit: u.Name, ref: ref, target: t})
+				}
+			}
+		}
+	}
+	return found
+}
+
+// checkBuiltImages refuses units that name a villa-built image the local store
+// lacks. No registry holds one, so the unit's next start would fail; a store villa
+// cannot read refuses too. It is every stack apply's CheckImages (ADR-0052).
+func checkBuiltImages(units []orchestrate.Unit, exists func(ref string) (bool, error)) error {
+	var missing []builtImage
+	for _, b := range builtImagesIn(units) {
+		held, err := exists(b.ref)
+		if err != nil {
+			return fmt.Errorf("refusing to write units: cannot read whether %s, which %s names, is in this host's image store: %w", b.ref, b.unit, err)
+		}
+		if !held {
+			missing = append(missing, b)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	var msg strings.Builder
+	msg.WriteString("refusing to write units that name an image this host does not hold.\n" +
+		"A villa-built image is built on each host, so after an upgrade it is built once (ADR-0052):\n")
+	for _, b := range missing {
+		fmt.Fprintf(&msg, "  %s names %s\n", b.unit, b.ref)
+	}
+	msg.WriteString("\n")
+	for _, b := range missing {
+		fmt.Fprintf(&msg, "  villa build %-8s build it and move %s onto it\n", b.target.name, b.target.subsystem)
+	}
+	return errors.New(strings.TrimSuffix(msg.String(), "\n"))
+}
+
+// liveCheckBuiltImages is liveStackDeps' CheckImages.
+func liveCheckBuiltImages(units []orchestrate.Unit) error {
+	return checkBuiltImages(units, livePodmanImageExists)
 }
 
 // liveBuildServiceImage is install's pre-stage: build the subsystem's image and
@@ -250,7 +384,9 @@ func newBuild() *cobra.Command {
 			"loads the ROCm runtime villa-llama runs.\n\n" +
 			"With the subsystem on, the new image goes live the way `villa update` moves a pin: villa " +
 			"proves the running subsystem, renders and restarts it on the new image, proves it again, " +
-			"and commits the pin or rolls back. That needs a running stack. With the subsystem off, the " +
+			"and commits the pin or rolls back. That needs a running stack. When this host does not hold " +
+			"the image the current pin names, as after an upgrade, no unit can be running it, so villa " +
+			"proves the new image only; until then every stack apply refuses. With the subsystem off, the " +
 			"digest is recorded as the effective pin and the next `villa install` renders and proves it.\n\n" +
 			"THIS REACHES THE NETWORK. The build installs packages from AMD's ROCm repository and the " +
 			"Fedora mirrors and fetches the pinned source from github.com, performed by podman rather " +
@@ -308,7 +444,7 @@ func runBuild(cmd *cobra.Command, arg string, d serviceBuildDeps) int {
 		return exitBlocked
 	}
 	fmt.Fprintf(out, "built %s\n", ref)
-	if ref == t.vetted() {
+	if refDigest(ref) == refDigest(t.vetted()) {
 		fmt.Fprintf(out, "the digest matches the vetted pin\n")
 	}
 
@@ -320,11 +456,22 @@ func runBuild(cmd *cobra.Command, arg string, d serviceBuildDeps) int {
 		fmt.Fprintf(out, "recorded as the effective %s pin; %s is off, so `villa install %s` renders and proves it\n", t.component, t.subsystem, t.installFlag)
 		return exitPass
 	}
-	if ref == d.Current(t.component) {
+	current := d.Current(t.component)
+	if refDigest(ref) == refDigest(current) {
 		fmt.Fprintf(out, "nothing to move: %s already runs this image\n", t.subsystem)
 		return exitPass
 	}
-	return d.Move(ctx, t, ref, out, errOut)
+	held, err := d.Exists(current)
+	if err != nil {
+		fmt.Fprintf(errOut, "build: %v — the built image is %s, nothing recorded\n", err, ref)
+		return exitBlocked
+	}
+	if !held {
+		// The upgrade case: the vetted digest is another host's build. No unit can
+		// run a pin whose image is absent, so there is no current state to prove.
+		fmt.Fprintf(out, "the current %s pin %s is not on this host, so villa proves the new image only\n", t.component, current)
+	}
+	return d.Move(ctx, t, ref, !held, out, errOut)
 }
 
 // buildTargetNames lists the subsystems `villa build` accepts.

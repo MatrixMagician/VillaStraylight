@@ -158,6 +158,12 @@ type Target struct {
 	// Pins is the target pin per component id. A subsystem with several components
 	// moves them together, because they are proven together.
 	Pins map[string]string
+	// CurrentImageAbsent says the image the current pin names is not in this host's
+	// image store: a villa-built image (ADR-0052) the host never built. No unit can
+	// run that pin, so there is no current state of it to prove, and step (1) is
+	// skipped. The capture is still the rollback point and only a pass of the new
+	// state commits.
+	CurrentImageAbsent bool
 }
 
 // Capture is the rollback point taken strictly before any mutation.
@@ -258,6 +264,9 @@ type SubsystemResult struct {
 	// Proof carries the verdict that decided this outcome, so the caller renders
 	// wording that came from the thing that observed the state.
 	Proof Proof
+	// CurrentNotProven is true when step (1) was skipped for a target whose current
+	// image is absent, so the caller never narrates a pre-check that did not run.
+	CurrentNotProven bool
 	// Committed and Previous are the pins now running and the retained rollback
 	// target, on a committed subsystem.
 	Committed map[string]string
@@ -341,7 +350,7 @@ func Run(ctx context.Context, d Deps, targets []Target) Result {
 //	                   │                          │
 //	                   └──── rollback ────────────┘
 func runOne(ctx context.Context, d Deps, t Target) SubsystemResult {
-	sr := SubsystemResult{Subsystem: t.Subsystem}
+	sr := SubsystemResult{Subsystem: t.Subsystem, CurrentNotProven: t.CurrentImageAbsent}
 
 	if len(t.Pins) == 0 {
 		sr.Outcome = NothingToDo
@@ -365,10 +374,16 @@ func runOne(ctx context.Context, d Deps, t Target) SubsystemResult {
 	// was already broken. Note that a REJECT refuses too: villa cannot demonstrate
 	// the subsystem is healthy, and mutating something it cannot vouch for would
 	// make any later failure unattributable.
-	if p := d.ProveCurrent(subCtx, t.Subsystem); !p.Pass() {
-		sr.Outcome = RefusedUnhealthy
-		sr.Proof = p
-		return sr
+	//
+	// The one exception is a current pin whose image the host does not hold
+	// (CurrentImageAbsent): no unit can be running that pin, so there is nothing
+	// to prove, and refusing would leave the host with no way onto any image.
+	if !t.CurrentImageAbsent {
+		if p := d.ProveCurrent(subCtx, t.Subsystem); !p.Pass() {
+			sr.Outcome = RefusedUnhealthy
+			sr.Proof = p
+			return sr
+		}
 	}
 
 	// (2) CAPTURE, strictly before any mutation. An uncapturable prior state

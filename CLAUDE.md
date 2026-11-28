@@ -156,7 +156,10 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   a FAIL). The sd-server image is villa-built on ROCm 10.0 (ADR-0052): `build/sdserver`
   is its embedded context, and `villa build image` (`cmd/villa/build.go`) builds it on
   the resolved `backend-rocm-10.0` pin and moves a running subsystem onto it through
-  `updateflow`; `install --image` builds it first when the host lacks it. `cmd/villa/install_image.go` holds the
+  `updateflow`; `install --image` builds it first when the host lacks it. Each build
+  gets its own `<tag>-<digest12>` tag, the recorded pin, so a rebuild never orphans
+  the rollback target, and every stack apply refuses a unit naming a villa-built image
+  the host lacks (`stackapply.Deps.CheckImages`, wired to `checkBuiltImages`). `cmd/villa/install_image.go` holds the
   pre-stage and THE image proof install, doctor (`IMG-DOC-residency`) and
   `update image` share.
 

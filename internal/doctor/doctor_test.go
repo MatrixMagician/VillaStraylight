@@ -1323,10 +1323,10 @@ func TestAgentCleanDriftPasses(t *testing.T) {
 // and 15→16 for the CAT-02/CAT-03 catalog-provenance findings (ADR-0041). The const is
 // the single source of truth — Aggregate stamps it on
 // every Report. INDEPENDENT of status's reportSchemaVersion.
-func TestDoctorSchemaVersionIsSixteen(t *testing.T) {
+func TestDoctorSchemaVersionIsSeventeen(t *testing.T) {
 	r := newDoctorDeps().aggregate()
-	if r.SchemaVersion != 16 {
-		t.Fatalf("Report.SchemaVersion = %d, want 16 (append-only bumps for the sandbox fold, TMD-01, the reranker row, the extractor row, orphan-units, networks, the capability findings, the tool server and its proof, and the catalog-provenance findings)", r.SchemaVersion)
+	if r.SchemaVersion != 17 {
+		t.Fatalf("Report.SchemaVersion = %d, want 17 (append-only bumps for the sandbox fold, TMD-01, the reranker row, the extractor row, orphan-units, networks, the capability findings, the tool server and its proof, the catalog-provenance findings and the built-images finding)", r.SchemaVersion)
 	}
 }
 
