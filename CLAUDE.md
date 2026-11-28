@@ -148,8 +148,8 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   translation), `orchestrate/image.go` + `image.container.tmpl` (the `villa-image`
   sd-server unit and Open WebUI's `automatic1111` env group), and in `inference`
   `ImageServerArgs` (the sd-server flags; explicit `--backend/--params-backend` on the
-  ROCm device token, `--eager-load`), `ImageGPUAccess` (the ROCm device-access set,
-  `ROCmGPUAccess`, which a test holds equal to the ROCm chat unit's) and
+  ROCm device token, `--eager-load`), `ImageGPUAccess` (the ROCm device pair, `/dev/kfd` and
+  `/dev/dri`, with no group, env or seccomp override: measured unnecessary) and
   `ImageOffloadVerdict` (the placement-line fold: RAM > 0 is a FAIL, no ROCm device is
   a FAIL). The sd-server image is villa-built on ROCm 10.0 (ADR-0052): `build/sdserver`
   is its embedded context, and `villa build image` (`cmd/villa/build.go`) builds it on
@@ -513,8 +513,9 @@ route off-box; Open WebUI joins both it and `villa.network`. An in-network probe
 on its target's network (`probeCurl` takes it; inference and the proxy are probed on
 `villa-closed`, while `verify agent`'s egress control stays routed and uses Open
 WebUI's `/health` as its sanity target), and doctor's `networks` finding compares the
-running containers and networks with the rendered units. The Vulkan chat unit carries no security option since #343; ROCm units,
-`villa-image` among them, keep `seccomp=unconfined`. No container unit for the task
+running containers and networks with the rendered units. The Vulkan chat unit and
+`villa-image` carry no security option (#343; `villa-image` re-measured on ROCm
+in #474); the ROCm chat units keep `seccomp=unconfined`. No container unit for the task
 itself: each task is one `podman run --runtime=krun` named `villa-task-<id>`,
 rendered by `orchestrate.RenderSandboxRun`, which bind-mounts the `villa` binary
 the same way (the second reason the CGO-free gate is load-bearing).

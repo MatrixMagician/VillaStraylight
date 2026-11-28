@@ -90,6 +90,11 @@ placement line. Replacing the busy signal is #491's question, not this ADR's.
   runs no prune.
 - `villa update image` still answers from the manifest, which never offers a
   villa-built digest, so it reports image generation as current.
-- The ROCm device access is one value, `inference.ROCmGPUAccess()`, which the
-  image unit renders and a test holds equal to the ROCm chat unit's argv. Whether
-  sd-server needs less than the full set is unmeasured.
+- The image unit renders the ROCm device pair, `/dev/kfd` and `/dev/dri`, and
+  nothing else (`inference.ImageGPUAccess`). Scratch containers on the dev host
+  (2026-11-28) placed every param on ROCm0 and rendered under podman's default
+  seccomp profile with the two devices alone, so the unit keeps the least
+  privilege #343 gave it. The devices are taken from the ROCm chat unit's set, so
+  the pair cannot drift, and a render test asserts the unit carries no seccomp
+  option, group or env. A host whose device nodes are 0660 rather than 0666 is
+  untested; it would need `keep-groups`.

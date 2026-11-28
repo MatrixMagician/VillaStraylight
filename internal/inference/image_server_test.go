@@ -50,9 +50,9 @@ func TestGPUAccessIsCopied(t *testing.T) {
 	}
 }
 
-// TestImageRunsOnROCm: villa-image's device access and residency markers are the
-// ROCm backend's (ADR-0048, #474), so the unit, the Exec's device token and the
-// proof's fold all name one runtime.
+// TestImageRunsOnROCm: villa-image's residency markers are the ROCm backend's
+// (ADR-0048, #474), so the Exec's device token and the proof's fold name one
+// runtime.
 func TestImageRunsOnROCm(t *testing.T) {
 	b, err := BackendFor("rocm")
 	if err != nil {
@@ -61,8 +61,21 @@ func TestImageRunsOnROCm(t *testing.T) {
 	if got, want := ImageResidencyMarkers(), b.ResidencyProof(); got != want {
 		t.Errorf("image markers = %+v, want the ROCm backend's %+v", got, want)
 	}
-	if got, want := ImageGPUAccess(), ROCmGPUAccess(); !slices.Equal(got.deviceArgs(), want.deviceArgs()) {
-		t.Errorf("image GPU access = %+v, want the ROCm set %+v", got, want)
+}
+
+// TestImageGPUAccessIsTheDevicePairAlone: villa-image gets /dev/kfd and /dev/dri,
+// always together, and nothing else: no group, no env and no security option.
+// Measured on the dev host (2026-11-28): sd-server placed every param on ROCm0 and
+// rendered under podman's default seccomp profile with the two devices alone, so
+// the unit keeps the least privilege #343 gave it. kfd without dri crashes the HIP
+// runtime instead of failing (#475), so the pair is one value.
+func TestImageGPUAccessIsTheDevicePairAlone(t *testing.T) {
+	g := ImageGPUAccess()
+	if !slices.Equal(g.Devices, ROCmGPUAccess().Devices) || !slices.Equal(g.Devices, []string{"/dev/kfd", "/dev/dri"}) {
+		t.Errorf("image devices = %v, want the ROCm pair /dev/kfd and /dev/dri", g.Devices)
+	}
+	if len(g.SecurityOpts) != 0 || len(g.Groups) != 0 || len(g.Env) != 0 {
+		t.Errorf("image GPU access = %+v, want no security option, group or env", g)
 	}
 }
 

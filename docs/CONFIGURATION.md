@@ -693,10 +693,10 @@ switch to a single-model server, and `AUTOMATIC1111_PARAMS` stays unset because
 **The image server (`villa-image`)** runs `stable-diffusion.cpp`'s `sd-server` at
 commit `e16d26a`, built on ROCm 10.0 by villa (`localhost/villa-image:e16d26a@sha256:…`,
 `internal/orchestrate/image.go`; ADR-0052), with the entrypoint
-`/usr/local/bin/sd-server`, the ROCm chat unit's device access (`/dev/kfd` and
-`/dev/dri`, `keep-groups`, `seccomp=unconfined`, `HSA_OVERRIDE_GFX_VERSION=11.5.1`
-and `ROCBLAS_USE_HIPBLASLT=1`) read from the seam, the read-only models mount, and
-no host port. Its flags come from `internal/inference/image_server.go`:
+`/usr/local/bin/sd-server`, the ROCm device pair `/dev/kfd` and `/dev/dri` read
+from the seam and nothing else (no group, no env, no seccomp override: measured
+unnecessary for sd-server, unlike the ROCm chat unit), the read-only models mount,
+and no host port. Its flags come from `internal/inference/image_server.go`:
 
 | Flag | Purpose |
 |------|---------|

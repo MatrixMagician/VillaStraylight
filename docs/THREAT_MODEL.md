@@ -85,10 +85,12 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
    A launch with no route is a design question, not code.
 3. **ROCm units run with `seccomp=unconfined`** ([#343]). ROCm is the default
    backend and its flag is in `internal/inference/backend_rocm.go`. Nobody has
-   measured whether it can go. `villa-image` moved to ROCm 10.0 (#474) and
-   carries it again, with the ROCm chat unit's device access (`rocmGPUAccess`);
-   whether sd-server on ROCm needs it is unmeasured. The Vulkan chat unit does not
-   carry it (`vulkanGPUAccess`, `internal/inference/backend_vulkan.go`): measured on
+   measured whether it can go for the chat model. `villa-image` moved to ROCm
+   10.0 (#474) without it: on the dev host on 2026-11-28, sd-server on the
+   villa-built image placed every param on ROCm0 and rendered under podman's
+   default seccomp profile with `/dev/kfd` and `/dev/dri` alone, so the unit
+   renders the device pair and nothing else (`ImageGPUAccess`). The Vulkan chat
+   unit does not carry it either (`vulkanGPUAccess`, `internal/inference/backend_vulkan.go`): measured on
    the dev host on 2026-11-14, it served the live model with its projector and
    n-gram speculation without the flag.
 4. **The inference port is published on loopback** ([ADR-0043]). `villa-llama` and

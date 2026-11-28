@@ -24,8 +24,9 @@ func imageFixtureInput() RenderInput {
 
 // TestRenderImageUnit: with image generation on, villa-image.container matches its
 // golden byte-for-byte and carries the measured Exec: explicit ROCm placement,
-// eager load, VAE tiling, the preset as argv, the sd-server entrypoint, the ROCm
-// device access, the read-only models mount and no host port.
+// eager load, VAE tiling, the preset as argv, the sd-server entrypoint, the two ROCm
+// devices and no group, env or seccomp override, the read-only models mount and no
+// host port.
 func TestRenderImageUnit(t *testing.T) {
 	units, err := Render(imageFixtureInput())
 	if err != nil {
@@ -57,27 +58,18 @@ func TestRenderImageUnit(t *testing.T) {
 	if !slices.Equal(devices, gpu.Devices) {
 		t.Errorf("image unit devices = %v, want %v:\n%s", devices, gpu.Devices, c.Text)
 	}
-	for _, kv := range gpu.Env {
-		if !strings.Contains(c.Text, "Environment="+kv+"\n") {
-			t.Errorf("image unit missing Environment=%s:\n%s", kv, c.Text)
-		}
-	}
-	for _, g := range gpu.Groups {
-		if !strings.Contains(c.Text, "GroupAdd="+g) {
-			t.Errorf("image unit missing GroupAdd=%s:\n%s", g, c.Text)
-		}
-	}
-	for _, forbidden := range []string{"PublishPort=", "EnvironmentFile=", "--offload-to-cpu"} {
+	for _, forbidden := range []string{"PublishPort=", "EnvironmentFile=", "--offload-to-cpu", "PodmanArgs=", "seccomp", "GroupAdd=", "Environment=HSA", "Environment=ROCBLAS"} {
 		if strings.Contains(c.Text, forbidden) {
 			t.Errorf("image unit must not carry %q:\n%s", forbidden, c.Text)
 		}
 	}
 }
 
-// TestRenderImageUnitSharesTheChatUnitsDeviceAccess: the image unit's AddDevice,
-// GroupAdd, Environment and PodmanArgs lines are the ROCm chat unit's own, so the
-// two GPU consumers cannot drift apart on the rootless device contract.
-func TestRenderImageUnitSharesTheChatUnitsDeviceAccess(t *testing.T) {
+// TestRenderImageUnitSharesTheChatUnitsDevices: the image unit's AddDevice lines
+// are the ROCm chat unit's own, /dev/kfd and /dev/dri together, and the chat unit's
+// group, env and seccomp override stay on the chat unit: sd-server was measured to
+// place and render under podman's default seccomp profile with the devices alone.
+func TestRenderImageUnitSharesTheChatUnitsDevices(t *testing.T) {
 	in := imageFixtureInput()
 	rocm, err := inference.BackendFor("rocm")
 	if err != nil {
@@ -88,14 +80,19 @@ func TestRenderImageUnitSharesTheChatUnitsDeviceAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	img := unitByName(t, units, "villa-image.container").Text
-	chat := unitByName(t, units, "villa-llama.container").Text
-	for _, line := range strings.Split(chat, "\n") {
-		if strings.HasPrefix(line, "AddDevice=") || strings.HasPrefix(line, "GroupAdd=") || strings.HasPrefix(line, "PodmanArgs=") || strings.HasPrefix(line, "Environment=HSA") || strings.HasPrefix(line, "Environment=ROCBLAS") {
-			if !strings.Contains(img, line+"\n") {
-				t.Errorf("chat unit line %q is absent from the image unit", line)
+	devices := func(text string) []string {
+		var out []string
+		for _, line := range strings.Split(text, "\n") {
+			if d, ok := strings.CutPrefix(line, "AddDevice="); ok {
+				out = append(out, d)
 			}
 		}
+		return out
+	}
+	img := devices(unitByName(t, units, "villa-image.container").Text)
+	chat := devices(unitByName(t, units, "villa-llama.container").Text)
+	if !slices.Equal(img, chat) || !slices.Equal(img, []string{"/dev/kfd", "/dev/dri"}) {
+		t.Errorf("image devices = %v, chat devices = %v; want both the ROCm pair", img, chat)
 	}
 }
 

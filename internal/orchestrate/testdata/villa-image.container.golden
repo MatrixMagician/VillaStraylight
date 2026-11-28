@@ -9,11 +9,7 @@ Image=localhost/villa-image:e16d26a@sha256:04734a51ce6b9753bf1e01e69343ebb879d84
 Network=villa-closed.network
 AddDevice=/dev/kfd
 AddDevice=/dev/dri
-GroupAdd=keep-groups
-Environment=HSA_OVERRIDE_GFX_VERSION=11.5.1
-Environment=ROCBLAS_USE_HIPBLASLT=1
 Volume=villa-models:/models:ro,z
-PodmanArgs=--security-opt seccomp=unconfined
 Entrypoint=/usr/local/bin/sd-server
 Exec=--listen-ip 0.0.0.0 --listen-port 1234 --diffusion-model /models/z_image_turbo-Q8_0.gguf --llm /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf --vae /models/z-image-turbo-ae.safetensors --backend ROCm0 --params-backend ROCm0 --eager-load --vae-tiling --diffusion-fa --cfg-scale 1 --steps 8 -W 1024 -H 1024
 

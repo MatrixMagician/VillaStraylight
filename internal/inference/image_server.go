@@ -17,9 +17,14 @@ import (
 // device access and the proof's fold name one runtime.
 var imageBackend = backendROCm{}
 
-// ImageGPUAccess is the device access villa-image renders: the ROCm set the chat
-// unit was proven with. Whether sd-server needs less of it is unmeasured.
-func ImageGPUAccess() GPUAccess { return rocmGPUAccess.clone() }
+// ImageGPUAccess is the device access villa-image renders: the ROCm device pair,
+// /dev/kfd and /dev/dri together, and nothing else. Measured on the dev host
+// (2026-11-28): sd-server placed every param on ROCm0 and rendered under podman's
+// default seccomp profile with no group and no env, so the unit carries no
+// override the chat unit needs (#343).
+func ImageGPUAccess() GPUAccess {
+	return GPUAccess{Devices: append([]string(nil), rocmGPUAccess.Devices...)}
+}
 
 // ImageResidencyMarkers are the markers the image proof folds the journal with.
 func ImageResidencyMarkers() ResidencyMarkers { return imageBackend.ResidencyProof() }
