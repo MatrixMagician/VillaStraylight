@@ -1,0 +1,12 @@
+# proto-473: the shared build stage. The pinned inference image is a RUNTIME image
+# (fedora-minimal:44 + AMD's amdrocm10.0-gfx1151 meta-package): it has hipcc and
+# ROCm clang but no HIP/hipBLAS/rocBLAS headers or CMake packages, no cmake and no
+# host compiler. AMD's stable repo is already configured in it, so the devel
+# meta-package and a toolchain are one dnf transaction on top.
+ARG BASE=docker.io/kyuz0/amd-strix-halo-toolboxes@sha256:3893b3e5474b7aaf0c4fab5632527f5fb4eef5c4a9f7e8eed8045fd20fc79bb1
+FROM ${BASE}
+RUN dnf -y --nodocs --setopt=install_weak_deps=False install \
+      make gcc gcc-c++ cmake ninja-build git-core rdma-core-devel \
+      amdrocm-core-devel10.0-gfx1151 \
+    && dnf clean all && rm -rf /var/cache/dnf/* \
+    && rpm -qa | grep -E '^amdrocm' | sort > /amdrocm-devel-rpms.txt
