@@ -608,6 +608,18 @@ body {
 .pin-effective.diverged { color: var(--status-warn); }
 
 /* ---- Journal console ---- */
+.journal-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.journal-filters select,
+.journal-filters input {
+  background: var(--bg-dominant);
+  color: var(--neutral-300);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.journal-filters input { flex: 1 1 140px; min-width: 0; }
 .console {
   background: var(--bg-dominant);
   border: 1px solid var(--border);
