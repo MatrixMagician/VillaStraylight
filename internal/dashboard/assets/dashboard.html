@@ -203,6 +203,16 @@
         <span class="jp" aria-hidden="true">ジャーナル</span>
         <span class="panel-note">journald · villa logs --follow</span>
       </div>
+      <div class="journal-filters" id="journal-filters">
+        <select id="journal-unit" aria-label="Filter journal by unit"><option value="">All units</option></select>
+        <select id="journal-priority" aria-label="Filter journal by priority">
+          <option value="7">All priorities</option>
+          <option value="6">Info and above</option>
+          <option value="4">Warning and above</option>
+          <option value="3">Error and above</option>
+        </select>
+        <input id="journal-text" type="search" placeholder="Search" aria-label="Search journal text" autocomplete="off" />
+      </div>
       <div id="journal-body" class="console">
         <p class="muted">Loading journal…</p>
       </div>
@@ -282,6 +292,7 @@
     </form>
   </dialog>
 
+  <script src="/journalfilter.js"></script>
   <script src="/dashboard.js"></script>
 </body>
 </html>
