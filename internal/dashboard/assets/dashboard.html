@@ -95,6 +95,19 @@
       </div>
     </section>
 
+    <!-- Needs attention — the non-PASS findings of a doctor run over GET /api/doctor,
+         each with its tier, remediation and provenance. Ships hidden and shows only
+         while something needs the operator: an all-PASS run leaves no trace. The
+         server caches the run and skips the load-generating proofs. -->
+    <section class="panel" id="attention-panel" aria-labelledby="attention-heading" hidden>
+      <div class="panel-head fade-rule">
+        <h2 class="panel-heading" id="attention-heading">Needs attention</h2>
+        <span class="jp" aria-hidden="true">要対応</span>
+        <span class="panel-note" id="attention-note"></span>
+      </div>
+      <div id="attention-body"></div>
+    </section>
+
     <div class="grid">
       <!-- Performance (DASH-02) — filled by the poll loop from /api/metrics. -->
       <section class="panel" id="performance-panel" aria-labelledby="performance-heading">
@@ -219,6 +232,20 @@
       </div>
       <div id="journal-body" class="console">
         <p class="muted">Loading journal…</p>
+      </div>
+    </section>
+
+    <!-- Benchmarks — a read-only view of bench-reports.jsonl and eval-baselines.json
+         over GET /api/bench, grouped by model with the kernel column shown so numbers
+         from different kernels are never compared silently. Running a bench stays a
+         CLI action (villa bench, villa eval): no button and no upload here. -->
+    <section class="panel" id="bench-panel" aria-labelledby="bench-heading">
+      <div class="panel-head fade-rule">
+        <h2 class="panel-heading" id="bench-heading">Benchmarks</h2>
+        <span class="panel-note">villa bench · villa eval</span>
+      </div>
+      <div id="bench-body">
+        <p class="muted">Loading benchmarks…</p>
       </div>
     </section>
 

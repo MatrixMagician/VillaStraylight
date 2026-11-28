@@ -1,0 +1,50 @@
+{
+  "reports": [
+    {
+      "captured_at": "2026-11-03T10:00:00Z",
+      "model": "qwen-b",
+      "quant": "Q8_0",
+      "backend": "vulkan",
+      "speculation": "",
+      "pp": 700,
+      "tg": 30,
+      "kernel": "6.19.1",
+      "void": true
+    },
+    {
+      "captured_at": "2026-11-02T10:00:00Z",
+      "model": "qwen-a",
+      "quant": "Q4_K_M",
+      "backend": "rocm",
+      "speculation": "ngram",
+      "pp": 950,
+      "tg": 42,
+      "kernel": "6.19.1",
+      "void": false
+    }
+  ],
+  "evals": [
+    {
+      "model": "qwen-a",
+      "quant": "Q4_K_M",
+      "suite_version": 2,
+      "backend": "rocm",
+      "verdict": "pass",
+      "passed": 2,
+      "failed": 0,
+      "unconducted": 0,
+      "skipped": 1
+    },
+    {
+      "model": "qwen-b",
+      "quant": "Q4_K_M",
+      "suite_version": 2,
+      "backend": "rocm",
+      "verdict": "fail",
+      "passed": 1,
+      "failed": 1,
+      "unconducted": 1,
+      "skipped": 0
+    }
+  ]
+}

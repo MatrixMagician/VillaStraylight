@@ -735,6 +735,66 @@
     // the renderer never fabricates a 0 / "never" / placeholder.
   }
 
+  // --- Needs attention ----------------------------------------------------
+  // GET /api/doctor carries only the non-PASS findings of a doctor run that drove no
+  // proof. The panel is hidden until one exists, so an all-PASS run leaves no trace;
+  // a failed fetch (null) or an unavailable run keeps whatever was last shown.
+  var attentionPanel = document.getElementById("attention-panel");
+  var attentionBody = document.getElementById("attention-body");
+  var attentionNote = document.getElementById("attention-note");
+
+  // attentionLine builds one labelled line of a finding (remediation, provenance).
+  function attentionLine(label, text, cls) {
+    var p = document.createElement("p");
+    p.className = cls;
+    var key = document.createElement("span");
+    key.className = "attention-key";
+    key.textContent = label;
+    p.appendChild(key);
+    p.appendChild(document.createTextNode(" " + text));
+    return p;
+  }
+
+  function renderAttention(view) {
+    if (!view || !view.available || !attentionPanel || !attentionBody) { return; }
+    var findings = view.findings || [];
+    attentionPanel.hidden = findings.length === 0;
+    if (findings.length === 0) { return; }
+    if (attentionNote) {
+      attentionNote.textContent = "villa doctor · proofs not run here · " + (view.checked_at || "");
+    }
+    attentionBody.textContent = "";
+    findings.forEach(function (f) {
+      var item = document.createElement("div");
+      item.className = "attention-item";
+
+      var head = document.createElement("div");
+      head.className = "attention-head";
+      head.appendChild(badgeOnly(f.tier, f.tier === "BLOCK" ? "down" : "warn"));
+      var id = document.createElement("span");
+      id.className = "attention-id";
+      id.textContent = f.id;
+      head.appendChild(id);
+      var name = document.createElement("span");
+      name.className = "attention-name";
+      name.textContent = f.name;
+      head.appendChild(name);
+      item.appendChild(head);
+
+      if (f.detail) {
+        var detail = document.createElement("p");
+        detail.className = "attention-detail";
+        detail.textContent = f.detail;
+        item.appendChild(detail);
+      }
+      item.appendChild(attentionLine("Fix", f.remediation, "attention-fix"));
+      if (f.provenance) {
+        item.appendChild(attentionLine("Source", f.provenance, "attention-prov"));
+      }
+      attentionBody.appendChild(item);
+    });
+  }
+
   // --- Update · Pins ------------------------------------------------------
   // The panel answers two different questions from two different sources: when villa
   // last CHECKED for updates (report.updates, on the /api/status poll) and what this
@@ -1832,10 +1892,122 @@
     // changes only when an update lands. Both still run on the FIRST poll, so the
     // two panels are filled by the time the operator has read the strip.
     if (slowTick % SLOW_EVERY === 0) {
+      // Doctor is cached server-side for a minute, so most of these are free.
+      getJSON("/api/doctor").then(renderAttention);
       getJSON("/api/pins").then(renderPins);
       getJSON("/api/journal").then(renderJournal);
+      getJSON("/api/bench").then(renderBench);
     }
     slowTick++;
+  }
+
+  // --- Benchmarks ---------------------------------------------------------
+
+  var benchBody = document.getElementById("bench-body");
+
+  function benchCell(text, cls) {
+    var td = document.createElement("td");
+    if (cls) { td.className = cls; }
+    td.textContent = text;
+    return td;
+  }
+
+  function benchTable(heads, numFrom) {
+    var table = document.createElement("table");
+    table.className = "bench-table";
+    var tr = document.createElement("tr");
+    heads.forEach(function (h, i) {
+      var th = document.createElement("th");
+      th.scope = "col";
+      if (i >= numFrom) { th.className = "bench-num"; }
+      th.textContent = h;
+      tr.appendChild(th);
+    });
+    var thead = document.createElement("thead");
+    thead.appendChild(tr);
+    table.appendChild(thead);
+    return table;
+  }
+
+  function benchRate(n) { return (Math.round(n * 10) / 10).toString(); }
+
+  // renderBench fills the Benchmarks panel from /api/bench: bench reports grouped by
+  // model (the kernel column stays visible), then the eval baselines. Absent stores
+  // arrive as empty lists and render an empty state. null is a failed fetch: keep the
+  // last-good rows under the global stale dimming.
+  function renderBench(view) {
+    if (!view || !benchBody) { return; }
+    benchBody.textContent = "";
+    var reports = view.reports || [];
+    var evals = view.evals || [];
+    if (reports.length === 0 && evals.length === 0) {
+      benchBody.appendChild(mutedP("No bench reports or eval baselines recorded yet. Run villa bench or villa eval."));
+      return;
+    }
+
+    benchBody.appendChild(eyebrowP("Bench reports"));
+    if (reports.length === 0) {
+      benchBody.appendChild(mutedP("none recorded"));
+    } else {
+      var table = benchTable(["Captured", "Quant", "Backend", "Speculation", "Kernel", "pp tok/s", "tg tok/s"], 5);
+      var body = document.createElement("tbody");
+      var groups = {};
+      var order = [];
+      reports.forEach(function (r) {
+        if (!groups[r.model]) { groups[r.model] = []; order.push(r.model); }
+        groups[r.model].push(r);
+      });
+      order.forEach(function (model) {
+        var head = document.createElement("tr");
+        head.className = "bench-model";
+        var th = benchCell(model || "unknown model");
+        th.colSpan = 7;
+        head.appendChild(th);
+        body.appendChild(head);
+        groups[model].forEach(function (r) {
+          var row = document.createElement("tr");
+          row.appendChild(benchCell(r.captured_at));
+          row.appendChild(benchCell(r.quant));
+          row.appendChild(benchCell(r.backend));
+          row.appendChild(benchCell(r.speculation || "off"));
+          row.appendChild(benchCell(r.kernel || "unknown", "bench-kernel"));
+          row.appendChild(benchCell(benchRate(r.pp) + (r.void ? " (void)" : ""), r.void ? "bench-num bench-void" : "bench-num"));
+          row.appendChild(benchCell(benchRate(r.tg), "bench-num"));
+          body.appendChild(row);
+        });
+      });
+      table.appendChild(body);
+      var scroll = document.createElement("div");
+      scroll.className = "bench-scroll";
+      scroll.appendChild(table);
+      benchBody.appendChild(scroll);
+    }
+
+    benchBody.appendChild(eyebrowP("Eval baselines"));
+    if (evals.length === 0) {
+      benchBody.appendChild(mutedP("none recorded"));
+      return;
+    }
+    var etable = benchTable(["Model", "Quant", "Suite", "Backend", "Verdict", "Passed", "Failed", "Unconducted", "Skipped"], 5);
+    var ebody = document.createElement("tbody");
+    evals.forEach(function (e) {
+      var row = document.createElement("tr");
+      row.appendChild(benchCell(e.model));
+      row.appendChild(benchCell(e.quant));
+      row.appendChild(benchCell("v" + e.suite_version));
+      row.appendChild(benchCell(e.backend));
+      row.appendChild(benchCell(e.verdict, e.verdict === "pass" ? "bench-pass" : "bench-fail"));
+      row.appendChild(benchCell(String(e.passed), "bench-num"));
+      row.appendChild(benchCell(String(e.failed), "bench-num"));
+      row.appendChild(benchCell(String(e.unconducted), "bench-num"));
+      row.appendChild(benchCell(String(e.skipped), "bench-num"));
+      ebody.appendChild(row);
+    });
+    etable.appendChild(ebody);
+    var escroll = document.createElement("div");
+    escroll.className = "bench-scroll";
+    escroll.appendChild(etable);
+    benchBody.appendChild(escroll);
   }
 
   // --- Lifecycle (visibilitychange pause / D-05) --------------------------
