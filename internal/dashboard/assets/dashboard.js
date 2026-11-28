@@ -735,6 +735,66 @@
     // the renderer never fabricates a 0 / "never" / placeholder.
   }
 
+  // --- Needs attention ----------------------------------------------------
+  // GET /api/doctor carries only the non-PASS findings of a doctor run that drove no
+  // proof. The panel is hidden until one exists, so an all-PASS run leaves no trace;
+  // a failed fetch (null) or an unavailable run keeps whatever was last shown.
+  var attentionPanel = document.getElementById("attention-panel");
+  var attentionBody = document.getElementById("attention-body");
+  var attentionNote = document.getElementById("attention-note");
+
+  // attentionLine builds one labelled line of a finding (remediation, provenance).
+  function attentionLine(label, text, cls) {
+    var p = document.createElement("p");
+    p.className = cls;
+    var key = document.createElement("span");
+    key.className = "attention-key";
+    key.textContent = label;
+    p.appendChild(key);
+    p.appendChild(document.createTextNode(" " + text));
+    return p;
+  }
+
+  function renderAttention(view) {
+    if (!view || !view.available || !attentionPanel || !attentionBody) { return; }
+    var findings = view.findings || [];
+    attentionPanel.hidden = findings.length === 0;
+    if (findings.length === 0) { return; }
+    if (attentionNote) {
+      attentionNote.textContent = "villa doctor · proofs not run here · " + (view.checked_at || "");
+    }
+    attentionBody.textContent = "";
+    findings.forEach(function (f) {
+      var item = document.createElement("div");
+      item.className = "attention-item";
+
+      var head = document.createElement("div");
+      head.className = "attention-head";
+      head.appendChild(badgeOnly(f.tier, f.tier === "BLOCK" ? "down" : "warn"));
+      var id = document.createElement("span");
+      id.className = "attention-id";
+      id.textContent = f.id;
+      head.appendChild(id);
+      var name = document.createElement("span");
+      name.className = "attention-name";
+      name.textContent = f.name;
+      head.appendChild(name);
+      item.appendChild(head);
+
+      if (f.detail) {
+        var detail = document.createElement("p");
+        detail.className = "attention-detail";
+        detail.textContent = f.detail;
+        item.appendChild(detail);
+      }
+      item.appendChild(attentionLine("Fix", f.remediation, "attention-fix"));
+      if (f.provenance) {
+        item.appendChild(attentionLine("Source", f.provenance, "attention-prov"));
+      }
+      attentionBody.appendChild(item);
+    });
+  }
+
   // --- Update · Pins ------------------------------------------------------
   // The panel answers two different questions from two different sources: when villa
   // last CHECKED for updates (report.updates, on the /api/status poll) and what this
@@ -1713,6 +1773,8 @@
     // changes only when an update lands. Both still run on the FIRST poll, so the
     // two panels are filled by the time the operator has read the strip.
     if (slowTick % SLOW_EVERY === 0) {
+      // Doctor is cached server-side for a minute, so most of these are free.
+      getJSON("/api/doctor").then(renderAttention);
       getJSON("/api/pins").then(renderPins);
       getJSON("/api/journal").then(renderJournal);
     }

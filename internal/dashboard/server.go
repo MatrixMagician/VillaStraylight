@@ -153,6 +153,11 @@ type Config struct {
 	// Journal tails the villa units' rootless user journal. nil → an unavailable
 	// view.
 	Journal func() JournalView
+
+	// Doctor runs doctor.Aggregate over poll-safe seams (api_doctor.go) and projects
+	// the report to the Needs attention view. The server caches its answer for
+	// doctorTTL. nil → an unavailable view.
+	Doctor func() DoctorView
 }
 
 // Server holds the composed dashboard configuration and exposes the HTTP handler and
@@ -208,6 +213,10 @@ type Server struct {
 	// Config.Journal), defaulted below when Config leaves them nil.
 	pins    func() PinsView
 	journal func() JournalView
+
+	// doctor is Config.Doctor behind doctorCache (api_doctor.go).
+	doctor      func() DoctorView
+	doctorCache doctorCache
 
 	// usageMu serializes the whole read-modify-write of usage.json in handleMetrics so two
 	// concurrent /api/metrics scrapes can never interleave the non-atomic
@@ -277,6 +286,11 @@ func NewServer(cfg Config) (*Server, error) {
 		researchOn:    cfg.ResearchOn,
 		pins:          cfg.Pins,
 		journal:       cfg.Journal,
+		doctor:        cfg.Doctor,
+	}
+	s.doctorCache.now = time.Now
+	if s.doctor == nil {
+		s.doctor = func() DoctorView { return DoctorView{} }
 	}
 
 	// Default any unset collector seam to an always-unavailable / typed-Unknown no-op,
