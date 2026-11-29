@@ -19,7 +19,7 @@ import (
 // status renders it, and require a probe for every container.
 func TestEveryRenderedContainerHasAStatusRow(t *testing.T) {
 	cfg := config.VillaConfig{
-		Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "vulkan",
+		Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm",
 		MemoryEnabled: true, EmbeddingModel: "nomic-embed-text-v1.5", EmbeddingDim: 768, Reranker: true, Extractor: true,
 		WebSearchEnabled: true,
 		AgentEnabled:     true,
@@ -36,7 +36,7 @@ func TestEveryRenderedContainerHasAStatusRow(t *testing.T) {
 		}
 	}
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
+		Backend:   inference.ROCmBackendForTest(),
 		Cfg:       cfg,
 		ModelFile: "qwen3-35b-a3b-moe-64.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",

@@ -18,7 +18,6 @@ func TestEveryGuardedVerbOffersForce(t *testing.T) {
 	for name, cmd := range map[string]*cobra.Command{
 		"model swap":        newModelSwap(),
 		"model resident rm": newModelResidentRm(),
-		"backend set":       newBackendSet(),
 		"speculation set":   newSpeculationSet(),
 		"tools-mode enter":  newToolsModeEnter(),
 		"tools-mode exit":   newToolsModeExit(),
@@ -35,7 +34,7 @@ func TestEveryGuardedVerbOffersForce(t *testing.T) {
 // that stops or restarts an inference unit reaches the busy guard, or it can cut a
 // live request without saying so. Three facts hold the line:
 //
-//   - every swap verb (backend set, speculation set, tools-mode, coding-mode,
+//   - every swap verb (speculation set, tools-mode, coding-mode,
 //     model swap, the dashboard's switch) runs through stackapply.Transact, whose frame
 //     runs busyRefusal; the frame is tested in internal/stackapply;
 //   - the frame's host, stackapply.TxDeps, is built in exactly one place in cmd/villa,

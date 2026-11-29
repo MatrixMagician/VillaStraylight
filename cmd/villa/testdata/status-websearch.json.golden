@@ -6,13 +6,13 @@
       "health": "ready",
       "offload": {
         "status": 0,
-        "detail": "offload proven (log + sysfs) — log: Vulkan0 model buffer 21504.49 MiB resident on the iGPU; sysfs: GTT-used 23068672000 bytes ≥ 22548578304 weight footprint (resident)",
+        "detail": "offload proven (log + sysfs) — log: ROCm0 model buffer 21504.49 MiB resident on the iGPU; sysfs: GTT-used 23068672000 bytes ≥ 22548578304 weight footprint (resident)",
         "remediation": "",
-        "provenance": "journald load_tensors Vulkan0 residency + point-in-time mem_info_gtt_used floor",
+        "provenance": "journald load_tensors ROCm0 residency + point-in-time mem_info_gtt_used floor",
         "log_offload": {
           "value": true,
           "known": true,
-          "source": "load_tensors Vulkan0 model buffer size"
+          "source": "load_tensors ROCm0 model buffer size"
         },
         "sysfs_offload": {
           "value": true,
@@ -128,8 +128,8 @@
   "loopback_only": true,
   "no_telemetry": "no telemetry; outbound = image/model pulls only",
   "overall": "PASS",
-  "backend": "vulkan",
-  "image": "docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd5994e73d40d9af168a81f560ebb13590c060ee0ea62262388ef3ecfc5ab",
+  "backend": "rocm",
+  "image": "docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5474b7aaf0c4fab5632527f5fb4eef5c4a9f7e8eed8045fd20fc79bb1",
   "rocm_readiness": "unknown",
   "model": "qwen3",
   "web_search": {

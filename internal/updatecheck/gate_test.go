@@ -46,7 +46,7 @@ func memoryComponents(t *testing.T, cfg config.VillaConfig, state pinstate.State
 // exactly the pin set it had before the extractor existed; with the gate on the
 // extractor's pin joins it.
 func TestTheMemoryPinSetFollowsTheExtractorGate(t *testing.T) {
-	off := config.VillaConfig{Backend: "vulkan", MemoryEnabled: true}
+	off := config.VillaConfig{Backend: "rocm", MemoryEnabled: true}
 	if got, want := memoryComponents(t, off, pinstate.State{}), []string{"qdrant", "embedder"}; !slices.Equal(got, want) {
 		t.Errorf("memory row with the extractor off = %v, want %v (the host renders no villa-extract unit)", got, want)
 	}
@@ -75,7 +75,7 @@ func TestAStrayExtractorPinIsNotDivergenceWithTheGateOff(t *testing.T) {
 		return names
 	}
 
-	cfg := config.VillaConfig{Backend: "vulkan", MemoryEnabled: true}
+	cfg := config.VillaConfig{Backend: "rocm", MemoryEnabled: true}
 	if got := divergedNames(cfg); slices.Contains(got, string(pins.Extractor)) {
 		t.Errorf("diverged = %v on a host whose config renders no extractor", got)
 	}

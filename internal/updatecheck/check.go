@@ -15,9 +15,9 @@
 //
 // # Rebuilt is not a new version
 //
-// A moved digest on `rocm-7.2.4` means THE SAME DECLARED VERSION WAS REBUILT
-// upstream — the image villa validated on hardware is no longer the image that tag
-// names, while nothing about "ROCm 7.2.4" changed. A moved digest on `:main` means
+// A moved digest on `qdrant:v1.18.2-unprivileged` means THE SAME DECLARED VERSION WAS REBUILT
+// upstream — the image villa validated is no longer the image that tag names, while
+// nothing about "Qdrant 1.18.2" changed. A moved digest on `:main` means
 // a new upstream build, with no version to name. A new Crush release is a genuine
 // version bump. Flattening all three into "update available" is the dishonest
 // shortcut this verb exists to avoid, so Change is an enum carried into both the
@@ -283,9 +283,6 @@ func diverged(in Input) []Component {
 			continue
 		}
 		for _, e := range pins.For(k, in.Cfg) {
-			if k == subsystem.Inference && !isActiveBackend(in.Cfg, e.Component) {
-				continue
-			}
 			res, ok := in.Resolver.Resolve(e.Component)
 			if !ok || !res.Diverged() {
 				continue
@@ -324,13 +321,6 @@ func subsystemRow(in Input, k subsystem.Kind, available map[string]manifest.Comp
 
 	row := Subsystem{Name: k.String(), State: StateCurrent, Components: []Component{}}
 	for _, e := range entries {
-		// Only the ACTIVE backend is a row. Proving a non-active backend would
-		// require swapping to it, so four backends would mean four swaps and four
-		// residency proofs in one run — and freshening the vulkan landing spot
-		// unproven would degrade the very thing rollback depends on.
-		if k == subsystem.Inference && !isActiveBackend(in.Cfg, e.Component) {
-			continue
-		}
 		res, ok := in.Resolver.Resolve(e.Component)
 		if !ok {
 			continue
@@ -365,8 +355,8 @@ func subsystemRow(in Input, k subsystem.Kind, available map[string]manifest.Comp
 // something re-derived here:
 //
 //   - A version_tag whose declared version is unchanged is a REBUILD. This is the
-//     row that matters: `rocm-7.2.4` moving digest means the image villa validated
-//     on hardware is no longer the image that tag names, while nothing about the
+//     row that matters: `qdrant:v1.18.2-unprivileged` moving digest means the image villa
+//     validated is no longer the image that tag names, while nothing about the
 //     version changed. Calling it a new version would be false.
 //   - A version_tag whose version DID change, and any checksummed asset with a new
 //     ref, is a new version.
@@ -479,28 +469,6 @@ func declaredVersion(ref string) string {
 		return rest[colon+1:]
 	}
 	return ""
-}
-
-// isActiveBackend reports whether a backend component is the one this config runs.
-func isActiveBackend(cfg config.VillaConfig, id pins.ComponentID) bool {
-	want := map[string]pins.ComponentID{
-		"":                   pins.BackendROCm100,
-		"rocm":               pins.BackendROCm100,
-		"rocm-7.2.4":         pins.BackendROCm724,
-		"rocm-10.0":          pins.BackendROCm100,
-		"rocm-6.4.4":         pins.BackendROCm644,
-		"rocm-6.4.4-rocwmma": pins.BackendROCm644WMMA,
-		"vulkan":             pins.BackendVulkan,
-	}
-	active, ok := want[cfg.Backend]
-	if !ok {
-		// An unknown backend string never reaches here in practice — BackendFor
-		// fails closed on it long before — but reporting no active backend is the
-		// safe reading: a row villa cannot identify is a row it should not offer to
-		// update.
-		return false
-	}
-	return active == id
 }
 
 // villaRow builds the report-but-never-apply row.

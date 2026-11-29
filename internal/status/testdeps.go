@@ -27,7 +27,7 @@ import (
 
 // FixtureWeight is the model weight the stubbed deps report. It is under the
 // fixture GTT reading, so the default world is a stack whose offload proves.
-const FixtureWeight uint64 = 21504 * 1024 * 1024 // matches the Vulkan0 residency fixture
+const FixtureWeight uint64 = 21504 * 1024 * 1024 // matches the ROCm0 residency fixture
 
 // fixtureGTTUsed is the GTT reading the stub serves: above FixtureWeight, so the
 // residency floor is cleared.
@@ -53,7 +53,7 @@ func StubDeps(tempDir string, units []orchestrate.Unit) (Deps, error) {
 	}
 	return Deps{
 		LoadConfig: func() (config.VillaConfig, error) {
-			return config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan"}, nil
+			return config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm"}, nil
 		},
 		ModelFile: func(config.VillaConfig) (string, error) { return "qwen3.gguf", nil },
 		ResidentUnits: func(config.VillaConfig) ([]orchestrate.ResidentUnit, error) {
@@ -67,7 +67,7 @@ func StubDeps(tempDir string, units []orchestrate.Unit) (Deps, error) {
 		Probe:    func() detect.HostProfile { return detect.HostProfile{} },
 		IsActive: func(string) (string, error) { return "active", nil },
 		JournalText: func(string) (string, bool) {
-			return "load_tensors:      Vulkan0 model buffer size = 21504.49 MiB\n", true
+			return "load_tensors:      ROCm0 model buffer size = 21504.49 MiB\n", true
 		},
 		Props: func(config.VillaConfig) *inference.PropsInfo {
 			return &inference.PropsInfo{ModelPath: "/models/qwen3.gguf", NCtx: 131072}

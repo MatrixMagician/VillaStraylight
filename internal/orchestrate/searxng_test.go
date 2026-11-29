@@ -16,9 +16,9 @@ import (
 // appear in the rendered 0644 unit, only the EnvironmentFile= path does.
 func searxngFixtureInput() RenderInput {
 	return RenderInput{
-		Backend: inference.VulkanBackend(),
+		Backend: inference.ROCmBackendForTest(),
 		Cfg: config.VillaConfig{
-			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "vulkan",
+			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm",
 			WebSearchEnabled:     true,
 			SearxngSecret:        "testsecret_must_not_appear_in_the_0644_unit",
 			WebSearchResultCount: 3,

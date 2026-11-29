@@ -70,10 +70,10 @@ respect them:
   substring checks. Do not weaken or delete these assertions to make a change
   pass; the assertion is the contract.
 - **Backend-seam grep-gate** — `internal/inference/seam_test.go` enforces
-  backend-neutrality so a future ROCm/Metal backend (and macOS) drops in without
+  backend-neutrality so a future Metal backend (and macOS) drops in without
   touching callers. `TestSeamGrepGate` (negative gate) fails if imperative backend
   literals — `runtime.GOOS`/platform branches, container image tokens (kyuz0,
-  `docker.io/`, `server-vulkan`, `rocm-7.2.4`), container device args
+  `docker.io/`, `server-vulkan`, `rocm-10.0`), container device args
   (`--device /dev/dri`, `--group-add`, keep-groups), raw backend markers
   (`ROCm0`, `HSA_OVERRIDE_GFX_VERSION`, memory-access-fault), or `podman` process
   invocations — leak outside the seam (`internal/inference/` and
@@ -102,9 +102,8 @@ rejected even if tests are green.
   `0` = offload proven (and chat OK), `2` = offload unverifiable (warn), `1` =
   CPU fallback (fail). A model that would silently run on CPU must FAIL loudly,
   not degrade quietly. Preserve this assertion when touching the inference path.
-  ROCm is the default backend and Vulkan RADV is the fallback; the same
-  offload-assert contract applies to both, and backend-specific literals stay
-  behind the inference seam (see the backend-seam grep-gate above).
+  ROCm 10.0 is the only inference backend (ADR-0048), and backend-specific literals
+  stay behind the inference seam (see the backend-seam grep-gate above).
 - **Config is the source of truth** — runtime behavior derives from the resolved
   config, not from ad-hoc constants scattered through commands. Generated Quadlet
   units, dashboard wiring, and printed URLs must read from config. See

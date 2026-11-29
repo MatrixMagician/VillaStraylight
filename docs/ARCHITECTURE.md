@@ -8,8 +8,8 @@ Fedora host. It detects the host hardware, recommends a memory-fitting
 model/quant/context from a versioned catalog, gates installs behind a host-readiness
 preflight, renders rootless **Podman Quadlet** units from a single config source of
 truth, and orchestrates two integrated OSS containers, **llama.cpp `llama-server`**
-(OpenAI-compatible inference, **ROCm 10.0 by default with a Vulkan RADV
-fallback**) and **Open WebUI** (chat), plus a native, loopback-only Go **control
+(OpenAI-compatible inference on **ROCm 10.0**, the only inference backend,
+ADR-0048) and **Open WebUI** (chat), plus a native, loopback-only Go **control
 dashboard**. The Go code is the orchestrator only; the AI services are integrated
 upstream images, never rebuilt. The architectural style is a **layered pipeline of pure
 cores behind injectable host seams**: every package that makes a decision (`detect`,
@@ -21,19 +21,20 @@ file writes) are injected as function seams or confined to a small number of
 clearly-marked impure files. The command layer (`cmd/villa`) is the only place that
 prints, maps verdicts to exit codes, and calls `os.Exit`.
 
-As of **v1.1**, backend choice is a first-class, polymorphic seam. A single resolver,
-`inference.BackendFor(cfg.Backend)`, maps the persisted `backend` string
-(`""`/`"rocm"`/`"rocm-10.0"` → ROCm 10.0 (ADR-0022), `"rocm-7.2.4"` → the former default,
-`"rocm-6.4.4"` / `"rocm-6.4.4-rocwmma"` → the additive digest-pinned ROCm 6.4.4 variants, `"vulkan"` → the Vulkan RADV fallback) to a
+Since **v1.1**, the backend is a first-class seam. A single resolver,
+`inference.BackendFor(cfg.Backend)`, maps the persisted `backend` string to a
 `Backend` implementation and is the **only** place a concrete backend is chosen.
-Because the empty string resolves to ROCm, `inference.IsROCmFamily`, the single
-enumeration of the ROCm-name set that routes the ROCm preflight gate, counts `""` as
-ROCm-family too; the two must agree or an unset config would run ROCm while skipping
-its bring-up gate. It **fails closed**: an
-unknown/typo'd value returns an actionable error rather than silently defaulting to a
-privileged backend. Every inference call site depends on the `Backend` interface, so
-flipping `backend = "rocm"` in `config.toml` re-routes image, device-passthrough args,
-runtime flags, and offload-residency markers with no other change.
+`""`, `"rocm"` and `"rocm-10.0"` all resolve to ROCm 10.0, the only inference backend
+(ADR-0048). The resolver **fails closed**: any other value returns an actionable
+error, never a silent default. Every inference call site depends on the `Backend`
+interface, so the image, the device-passthrough args, the runtime flags, and the
+offload-residency markers each have one home.
+
+A backend name that ADR-0048 removed (`rocm-7.2.4`, `rocm-6.4.4`,
+`rocm-6.4.4-rocwmma`, `vulkan`) never reaches the resolver. `config.LoadVilla` reads
+it as `rocm` and records it in `VillaConfig.RemovedBackend`, and a save keeps writing
+the removed name until a swap transaction commits the migration (see
+[Data flow](#data-flow)).
 
 A defining cross-cutting contract is **typed-Unknown**: every detected signal is a
 `detect.Bytes`/`detect.Bool`/`detect.Int`/`detect.Str` carrying a `Known` flag and
@@ -96,8 +97,8 @@ graph TD
     stackapply --> catalog
     CLI --> modelswap["internal/modelswap<br/>guarded swap core"]
     CLI --> residentset["internal/residentset<br/>resident-set admission control (pure)"]
-    CLI --> backendswap["internal/backendswap<br/>backend / speculation / tools swap changes"]
-    CLI --> bench["internal/bench<br/>honest A/B core (pure)"]
+    CLI --> backendswap["internal/backendswap<br/>speculation / tools swap changes"]
+    CLI --> bench["internal/bench<br/>honest throughput core (pure)"]
     CLI --> status["internal/status<br/>read-model aggregation"]
     CLI --> dashboard["internal/dashboard<br/>loopback dashboard"]
     CLI --> updateflow["internal/updateflow<br/>per-subsystem transaction (pure)<br/>prove current → capture → mutate → prove → commit"]
@@ -111,10 +112,8 @@ graph TD
     download --> gguf
     catalog --> gguf
     CLI --> resolver["inference.BackendFor(name)<br/>single fail-closed resolver"]
-    resolver --> brc["backendROCm<br/>(10.0, default)"]
-    resolver --> bvk["backendVulkan<br/>(RADV, fallback)"]
-    bvk -.implements.-> inference["internal/inference<br/>Backend / Runner / ResidencyProof seam"]
-    brc -.implements.-> inference
+    resolver --> brc["backendROCm<br/>(ROCm 10.0)"]
+    brc -.implements.-> inference["internal/inference<br/>Backend / Runner / ResidencyProof seam"]
     orchestrate --> inference
     orchestrate --> config
     modelswap --> catalog
@@ -125,7 +124,6 @@ graph TD
     residentset -.cmd composes.-> orchestrate
     backendswap -.cmd composes.-> orchestrate
     backendswap -.cmd composes.-> config
-    bench -.--ab composes.-> backendswap
     status --> orchestrate
     status --> inference
     status --> detect
@@ -170,21 +168,29 @@ graph TD
 
     orchestrate -.writes.-> quadlet["~/.config/containers/systemd<br/>*.container/.network/.volume"]
     orchestrate -.systemctl --user.-> systemd["rootless user systemd"]
-    inference -.podman run.-> llama["llama-server (Vulkan/ROCm, gfx1151)"]
+    inference -.podman run.-> llama["llama-server (ROCm 10.0, gfx1151)"]
     systemd -.-> owui["Open WebUI"]
     systemd -.-> dashsvc["villa dashboard service"]
 ```
 
-Note on the GPU backend seam: backend selection is funneled through the single
+Note on the GPU backend seam: backend resolution is funneled through the single
 `inference.BackendFor(name)` resolver (`internal/inference/backend.go`), which is
-fail-closed; every other site depends on the `Backend` interface, never on a concrete
-`backendVulkan`/`backendROCm`. The only files permitted to hold imperative backend
-literals (the container image digest, `/dev/dri` device passthrough, `--group-add
-keep-groups`, the loopback publish, the mandatory `llama-server` flags, and the ROCm
-`HSA_OVERRIDE_GFX_VERSION` override) are the per-backend implementations
-`internal/inference/backend_vulkan.go` and `internal/inference/backend_rocm.go`, plus
+fail-closed; every other site depends on the `Backend` interface, never on the concrete
+`backendROCm`. The only files permitted to hold imperative backend
+literals (the container image digest, `/dev/kfd` and `/dev/dri` device passthrough,
+`--group-add keep-groups`, the loopback publish, the mandatory `llama-server` flags, and
+the ROCm `HSA_OVERRIDE_GFX_VERSION` override) are the files of `internal/inference`
+(`backend_rocm.go` for the ROCm backend, `llama_server.go` for the shared
+`llama-server` flags), plus
 the AMD detection seam `internal/detect/gpu_amd.go`. A future Metal backend slots in as
-a third sibling `Backend` implementation behind `BackendFor` without touching callers.
+a sibling `Backend` implementation behind `BackendFor` without touching callers.
+
+Vulkan is not an inference backend, and no unit runs it: `villa-image` and
+`villa-stt` run on villa-built ROCm 10.0 images (ADR-0052) and read their device pair
+and markers from `inference.ImageGPUAccess()` / `ImageResidencyMarkers()` and
+`inference.STTGPUAccess()` / `STTResidencyMarkers()`.
+`TestNoVulkanAccessOutsideInference` (`internal/inference/seam_test.go`) fails the
+build when a file outside `internal/inference` calls a Vulkan accessor.
 
 ## Data flow
 
@@ -210,8 +216,8 @@ emits through its `Emit` seam.
    `--cache-ram` cap villa renders into every chat llama-server unit
    (`inference.PromptCacheBytes`, 8 GiB, ADR-0021); a resident slot carries its own.
    It skips bootstrap and `unified_memory_safe:false`
-   entries, defaults the backend to `rocm` (falling back to `vulkan` only when the
-   host is confidently not ROCm-ready), re-validates manual overrides, and
+   entries, sets the backend to `rocm` (a host that is confidently not ROCm-ready
+   keeps `rocm` and gets a note that names the blocker), re-validates manual overrides, and
    degrades to a conservative RAM-fraction floor (or refuses) when the envelope is
    Unknown. Every term of the fit inequality is surfaced on the `Recommendation`.
 3. **Preflight gate**: `preflight.RunWithResources(profile, req)` runs the
@@ -289,23 +295,22 @@ reads (a unit file's bytes, whether the unit dir exists, a hash, the crush confi
 bytes, the rendered units, `podman ps` and `podman network ls`). `liveDoctorDeps` binds those reads, the four
 proofs that drive real workloads and the preflight gates, and gates nothing.
 
-A second v1.1 flow is the **transactional backend switch** (`villa backend set
-<rocm|rocm-10.0|rocm-7.2.4|rocm-6.4.4|rocm-6.4.4-rocwmma|vulkan>`, `cmd/villa/backend.go`). Since ADR-0015 it
-and every other swap (`speculation set`, `tools-mode`, `coding-mode`, `model swap`
-from the CLI or the dashboard, and `bench --ab`) run in ONE frame, the **swap
-transaction** `stackapply.Transact` (`internal/stackapply/transact.go`). The swap
+A second flow is the **swap transaction**. Since ADR-0015 every swap
+(`speculation set`, `tools-mode`, `coding-mode`, and `model swap`
+from the CLI or the dashboard) runs in ONE frame,
+`stackapply.Transact` (`internal/stackapply/transact.go`). The swap
 cores (`backendswap`, `codingmode`, `modelswap`) supply only a change: the no-op test,
 the guards, and the config fields they write. The frame owns the rest:
 
 1. **Lock**: the stack lock (ADR-0010) is taken before the config is read and held
    until the frame returns: blocking for the CLI, `TryAcquire` → 409 for the dashboard.
-2. **Change**: the swap refuses (fit, ROCm preflight, unknown model), is a no-op, or
+2. **Change**: the swap refuses (fit, unknown model), is a no-op, or
    names the target config, with zero mutation on a refusal.
 3. **Capture**: the prior config and the verbatim bytes of every unit the prior
    config renders are snapshotted **strictly before** any mutation.
 4. **Mutate**: persist the target, apply it through the stack-apply module, and
-   restart every changed service that is running (a backend switch rewrites the
-   resident units too, #251) plus villa-llama, which the proof needs serving.
+   restart every changed service that is running, plus villa-llama, which the proof
+   needs serving.
 5. **Prove**: the cutover is gated on an injected `Prove` verdict: a real
    generation-probe **and** a positive residency proof over the now-running server
    (`inference.Client`'s `PollHealth` + `GenerationProbe` + `RunningOffloadVerdict`),
@@ -314,6 +319,14 @@ the guards, and the config fields they write. The frame owns the rest:
    and the prior config, reloads, and restarts what the cutover restarted, naming
    every rollback step that failed, so a failed or degraded swap is a no-op to the
    running stack.
+
+The frame also commits a pending backend migration (ADR-0048). When the loaded config
+carries `RemovedBackend`, the frame saves `backend = "rocm"`, restarts villa-llama and
+runs the proof even when no unit file changed. A failed proof rolls back and re-saves
+the removed name. A swap whose change stops first, as a refusal or a no-op, does not
+commit the migration. `villa up` and `villa restart` run that migration through the frame
+first (`stackapply.MigrateRemovedBackend`), before their own apply, and `villa doctor`
+WARNs with the finding id `backend` until it is committed.
 
 The verbs that are not swaps (`up`, `restart`, `restore`, `update`, `install`, the
 resident verbs) keep their own flows and take the same lock in their cobra caller;
@@ -332,13 +345,11 @@ Unknown-versus-negative rule is part of that module's interface: an unevaluable 
 Warn, a contradicted one a Fail, and `residency.Cutover` is the single named boundary where
 the transactional callers collapse both to non-pass.
 
-The **honest A/B benchmark** (`villa bench [--ab]`, `cmd/villa/bench.go`) is the pure
-`bench.Run(ctx, Deps, Spec)` core (`internal/bench/bench.go`). Without `--ab` it
-measures the current backend non-disruptively; with `--ab` it **composes**
-`backendswap.Run` to flip backends rather than re-implementing any switching, so the
-switching logic stays locked in the one transactional core. Each measured run is gated
-on a residency proof (`RunningOffloadVerdict`) so only runs that genuinely executed on
-the GPU count toward the median/stddev `Stats` and the comparative `ABResult`.
+The **honest benchmark** (`villa bench`, `cmd/villa/bench.go`) is the pure
+`bench.Run(ctx, Deps, Spec)` core (`internal/bench/bench.go`). It measures the
+running backend and never restarts or switches anything. Each measured run is gated
+on a residency proof (`RunningOffloadVerdict`), so only runs that executed on
+the GPU count toward the median/stddev `Stats`.
 
 The **capability check** (`villa eval [--record]`, `cmd/villa/eval.go`; ADR-0018) asks
 the question bench never does: does the served model still answer *well*? The pure
@@ -420,17 +431,16 @@ second kind of job the same runner hosts, with the same record, state machine an
   returns typed BLOCK/WARN-tier PASS/WARN/FAIL results with remediation + provenance.
 - **`inference.BackendFor`** (`internal/inference/backend.go`), the single,
   fail-closed polymorphism point mapping the config `backend` string to a `Backend`.
-  `""`/`"rocm"`/`"rocm-6.4.4"`/`"rocm-6.4.4-rocwmma"` → `backendROCm`, `"vulkan"` →
-  `backendVulkan`; any other value is an error, never a silent default. Every backend
-  call site routes through here.
+  `""`/`"rocm"`/`"rocm-10.0"` → `backendROCm`; any other value is an error, never a
+  silent default. Every backend call site routes through here.
 - **`inference.Backend`** and **`inference.Runner`** (`internal/inference/inference.go`)
   are the backend-neutral seam. `Backend` (`Name`/`Image`/`ContainerArgs`/`ResidencyProof`)
   and `Runner` (start/stop/health/endpoint/logs) isolate every GPU/podman literal; the
-  default ROCm implementation lives in `backend_rocm.go` (image-parameterized across
-  the three pinned digests), the Vulkan RADV fallback in `backend_vulkan.go`, the podman runner in `runner_podman.go`.
+  ROCm 10.0 implementation lives in `backend_rocm.go`, the shared `llama-server` flags
+  in `llama_server.go`, the podman runner in `runner_podman.go`.
 - **`inference.ResidencyMarkers`** (`internal/inference/inference.go`), the
   backend-owned, log-shape-only descriptor returned by `Backend.ResidencyProof()`. It
-  carries only marker literals (device token e.g. `Vulkan0`/`ROCm0`, device label,
+  carries only marker literals (device token e.g. `ROCm0`, device label,
   start-log prefix, fault string, software-renderer-reject flag), so both offload-assert
   scrape paths (`offload.go`, `running_offload.go`) are parameterized by it: a new
   backend supplies its own markers without re-rolling the offload math.
@@ -493,14 +503,16 @@ second kind of job the same runner hosts, with the same record, state machine an
 - **`stackapply.Transact`** + `TxDeps` / `Change` / `Outcome`
   (`internal/stackapply/transact.go`), the one swap transaction frame: stack lock,
   capture, apply, restart of every changed running unit, proof, rollback (ADR-0015).
-  `backendswap.Run` (`internal/backendswap/backendswap.go`) is one of its changes, for
-  `villa backend set`; its `Result` embeds the `Outcome`. Imports neither `inference`
+  `backendswap.RunSpeculation` (`internal/backendswap/backendswap.go`) is one of its
+  changes, for `villa speculation set`; its `Result` embeds the `Outcome`. `Transact`
+  also commits a pending backend migration (`MigrateRemovedBackend`, ADR-0048).
+  Imports neither `inference`
   nor `detect`; markers and the real prove verdict arrive only through the `Prove`
   seam `liveTxDeps` wires in `cmd/villa/backend.go`.
-- **`bench.Run`** + `Spec` / `Stats` / `ABResult` / `Result`
-  (`internal/bench/bench.go`), the pure honest-A/B benchmark core. `--ab` composes
-  `backendswap.Run` (never re-implements switching); each kept run is residency-proven so
-  CPU-fallback runs are excluded from the median/stddev comparison.
+- **`bench.Run`** + `Spec` / `Stats` / `Result`
+  (`internal/bench/bench.go`), the pure honest benchmark core for the running backend.
+  Each kept run is residency-proven, so
+  CPU-fallback runs are excluded from the median and stddev.
 - **`dashboard.Server`** (`internal/dashboard/server.go`), the loopback-only
   `net/http` control dashboard; constructed to refuse any non-loopback bind, serves a read-only
   JSON API over the shared `status` core plus the `metrics` perf scrape, with its model
@@ -598,7 +610,7 @@ second kind of job the same runner hosts, with the same record, state machine an
   that wrote the document; a clean report is "the auditor found none".
 - **`backendswap.RunTools`** (`internal/backendswap`), the `villa tools-mode
   enter|exit` transaction: the same capture → persist → re-render → restart → prove
-  → rollback frame with the backend axis replaced by a boolean, the fit guard seeing
+  → rollback frame over a boolean axis, the fit guard seeing
   the context floor tools mode serves, and the proof including one real
   read-then-edit tool call on the way in.
 - **`taskrun.Runner`** + `Deps` / `Bridge` / `Narration` (`internal/taskrun`), the
@@ -638,7 +650,7 @@ internal/
   download/           Verified, resumable, per-shard-checksummed GGUF downloader.
   config/             config.toml store (0600, traversal-guarded); the source of truth.
   inference/          BackendFor resolver + Backend/Runner/ResidencyProof seam:
-                      ROCm (default) + Vulkan backends, podman runner, offload assert;
+                      the ROCm 10.0 backend, podman runner, offload assert;
                       Client, the one authenticated caller of llama-server (ADR-0014).
   stackapply/         Stack apply: every render input derived from the config, the
                       inference-secret heal, the crush.json heal (only a
@@ -650,8 +662,8 @@ internal/
                       WriteUnits + RemoveUnits +
                       systemd seam; Open WebUI managed-service render path.
   modelswap/          Guarded swap core (ordering-is-the-security-contract).
-  backendswap/        Transactional backend-switch core (capture→prove→rollback).
-  bench/              Pure honest-A/B benchmark core (--ab composes backendswap).
+  backendswap/        The speculation and tools-mode swap changes (run through stackapply.Transact).
+  bench/              Pure honest benchmark core for the running backend.
   eval/               Pure capability-suite core (ADR-0018): the embedded capability
                       cases, the grader table, Compare onto verify.Status, Record.
   evalstore/          eval-baselines.json on jsonstore: one eval baseline per model,

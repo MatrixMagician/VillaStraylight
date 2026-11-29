@@ -33,7 +33,7 @@ func newToolsStub(rec *backendRecorder, toolsOn bool) *backendswap.Deps {
 }
 
 func passingToolsRecorder() *backendRecorder {
-	return &backendRecorder{curBackend: "rocm", fits: true, preflightOK: true, proveStatus: prove.StatusPass}
+	return &backendRecorder{curBackend: "rocm", fits: true, proveStatus: prove.StatusPass}
 }
 
 // TestToolsModeRegistered guards that the noun and all three subcommands are wired

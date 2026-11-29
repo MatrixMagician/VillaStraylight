@@ -199,7 +199,7 @@ func TestRunningOffloadVerdictUnchangedByTheSharedFold(t *testing.T) {
 		JournalText:  readFixture(t, "load_tensors_vulkan.txt"),
 		GTTUsedBytes: detect.KnownBytes(23068672000, "mem_info_gtt_used"),
 		WeightBytes:  testWeightBytes,
-		Markers:      VulkanBackend().ResidencyProof(),
+		Markers:      VulkanMarkers(),
 	})
 	if v.Status != StatusPass {
 		t.Fatalf("status = %s (%s)", v.Status, v.Detail)

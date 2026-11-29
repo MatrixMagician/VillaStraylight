@@ -55,8 +55,8 @@ func TestMain(m *testing.M) {
 func stubStatusDeps(t *testing.T) status.Deps {
 	t.Helper()
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
-		Cfg:       config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan"},
+		Backend:   inference.ROCmBackendForTest(),
+		Cfg:       config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm"},
 		ModelFile: "qwen3.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",
 	})
@@ -175,7 +175,7 @@ func stubMemoryStatusDeps(t *testing.T) status.Deps {
 	cfg.Ctx = 131072
 	cfg.MemoryEnabled = true
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
+		Backend:   inference.ROCmBackendForTest(),
 		Cfg:       cfg,
 		ModelFile: "qwen3.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",

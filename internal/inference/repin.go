@@ -5,7 +5,7 @@ package inference
 //
 // `villa update` records an EFFECTIVE pin per component — what this host is
 // actually running — which may differ from the vetted pin compiled into
-// backend_rocm.go / backend_vulkan.go. The rendered unit must carry the effective
+// backend_rocm.go. The rendered unit must carry the effective
 // one, or an update would record a pin nothing ever uses.
 //
 // The seam discipline is what makes this a wrapper rather than a parameter.
@@ -78,6 +78,3 @@ func (r repinned) ContainerArgs(spec RunSpec) []string {
 
 // ResidencyProof is the wrapped backend's markers, unchanged — see the type doc.
 func (r repinned) ResidencyProof() ResidencyMarkers { return r.inner.ResidencyProof() }
-
-// ServesSpeculation is the wrapped backend's capability, unchanged.
-func (r repinned) ServesSpeculation() bool { return r.inner.ServesSpeculation() }

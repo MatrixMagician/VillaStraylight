@@ -86,8 +86,9 @@ in coding mode, the tool-calling sampling.
 _Avoid_: primary model, running model
 
 **Inference backend**:
-Which GPU stack llama.cpp runs on — ROCm or Vulkan — and the image, flags,
-device args and log markers that come with it. Always qualified.
+Which GPU stack llama.cpp runs on, and the image, flags, device args and log
+markers that come with it. ROCm 10.0 is the only one since ADR-0048. Always
+qualified.
 _Avoid_: backend (unqualified), driver, runtime, GPU mode
 
 **Inference client**:

@@ -242,7 +242,7 @@ func opener(b []byte) func() (io.ReadCloser, error) {
 }
 
 // validCfgTOML is a minimal config.toml the restore parses into a VillaConfig.
-var validCfgTOML = []byte("model = \"m\"\nbackend = \"vulkan\"\nctx = 4096\n")
+var validCfgTOML = []byte("model = \"m\"\nbackend = \"rocm\"\nctx = 4096\n")
 
 func passVerdict() prove.Verdict { return prove.Verdict{Status: prove.StatusPass} }
 
@@ -251,7 +251,7 @@ func passVerdict() prove.Verdict { return prove.Verdict{Status: prove.StatusPass
 func baseInput(t *testing.T, arch []byte) (*recDeps, RestoreInput) {
 	t.Helper()
 	r := &recDeps{
-		loadCfg:  config.VillaConfig{Backend: "vulkan", Model: "m"},
+		loadCfg:  config.VillaConfig{Backend: "rocm", Model: "m"},
 		prove:    passVerdict(),
 		readFile: map[string][]byte{},
 	}
@@ -777,7 +777,7 @@ func indexAfter(calls []string, prefix string, from int) int {
 
 // memCfgTOML is a restored config with the memory stack ENABLED, for the
 // posture-reporting assertions (Pitfall 5).
-var memCfgTOML = []byte("model = \"m\"\nbackend = \"vulkan\"\nctx = 4096\nmemory_enabled = true\n")
+var memCfgTOML = []byte("model = \"m\"\nbackend = \"rocm\"\nctx = 4096\nmemory_enabled = true\n")
 
 // TestRestoreQdrantMatrix drives ALL FOUR {entry present/absent} ×
 // {current volume present/absent} cells (Pitfall 4) on the happy path and

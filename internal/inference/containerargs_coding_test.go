@@ -11,19 +11,20 @@ import (
 // - non-nil ⇒ --jinja + the sampling preset + --cache-reuse 256 (gated),
 //     appended AFTER llamaServerFlags, with NO second -c (Pitfall 1);
 // - CacheReuseSafe == false ⇒ --cache-reuse ABSENT (fail-closed).
-// Both backends (Vulkan + ROCm) render the delta — the table runs against each.
+// The table runs against every backend name BackendFor resolves.
 
 // codingBackends is the set of seam backends the delta must be symmetric across.
 func codingBackends(t *testing.T) map[string]Backend {
 	t.Helper()
-	rocm, err := BackendFor("rocm")
-	if err != nil {
-		t.Fatalf("BackendFor(rocm): %v", err)
+	out := map[string]Backend{}
+	for _, name := range []string{"rocm", "rocm-10.0"} {
+		b, err := BackendFor(name)
+		if err != nil {
+			t.Fatalf("BackendFor(%s): %v", name, err)
+		}
+		out[name] = b
 	}
-	return map[string]Backend{
-		"vulkan": VulkanBackend(),
-		"rocm":   rocm,
-	}
+	return out
 }
 
 // baseSpec is a deterministic off-path RunSpec (CodingMode nil).

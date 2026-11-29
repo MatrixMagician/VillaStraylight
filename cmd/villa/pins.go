@@ -3,7 +3,7 @@ package main
 // pins.go is the cmd tier's binding between the pin resolver and the renderer.
 //
 // It is the ONE place a rendered unit learns what this host is actually running.
-// Every `villa` verb that renders — install, up, restart, backend set, model swap,
+// Every `villa` verb that renders — install, up, restart, speculation set, model swap,
 // coding-mode, restore, doctor, status, the resident set — goes through
 // livePinnedRender, so an effective pin recorded by an update reaches all of them
 // or none of them. Eight independently-wired call sites would eventually be seven.
@@ -78,11 +78,6 @@ func livePinFunc(r pinresolve.Resolver) func(string) string {
 // The backend takes this path rather than RenderInput.Pin because it already flows
 // through in.Backend, which is the seam that owns every image literal. Giving one
 // component two routes to a pin is how two answers eventually appear.
-//
-// ONLY the active backend is repinned, and only its own component id is consulted:
-// the other three backend images stay on their vetted pins because proving them
-// would require swapping to each in turn, and because the vulkan landing spot must
-// stay known-good — it is the rollback target precisely because it is proven.
 func livePinnedBackend(r pinresolve.Resolver, backend inference.Backend) inference.Backend {
 	if backend == nil {
 		return nil
@@ -108,14 +103,6 @@ func backendComponent(name string) (pins.ComponentID, bool) {
 	switch name {
 	case "rocm", "rocm-10.0":
 		return pins.BackendROCm100, true
-	case "rocm-7.2.4":
-		return pins.BackendROCm724, true
-	case "rocm-6.4.4":
-		return pins.BackendROCm644, true
-	case "rocm-6.4.4-rocwmma":
-		return pins.BackendROCm644WMMA, true
-	case "vulkan":
-		return pins.BackendVulkan, true
 	}
 	return "", false
 }

@@ -96,7 +96,7 @@ serial (steps 3 to 6) first, since hosts refuse a manifest this build cannot acc
 For each component whose pin you intend to move, resolve the current digest:
 
 ```bash
-skopeo inspect --no-tags docker://docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv
+skopeo inspect --no-tags docker://docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0
 ```
 
 This is the method `internal/inference/backend_rocm.go` already documents, and it
@@ -113,13 +113,40 @@ actually has:
 
 | Component | Proof |
 |---|---|
-| backend image | `villa backend set <target>`, a real generation probe **and** the residency proof |
+| backend image | a real generation probe **and** the residency proof, the gate that `villa update inference` and every swap verb run |
 | Open WebUI | `villa status` protocol probes, and `villa verify tools` when the tool server is on (the identity header and the tool-server list are Open WebUI's, so a pin bump can move them; the failure is closed: a 403, an empty result or a 502) |
 | Qdrant + embedder | `villa verify memory` |
 | extractor | `villa verify memory` (its closing probe PUTs a plain-text document to Tika; the smoke upload itself bypasses Tika) |
 | SearXNG + websafe | `villa verify search` |
 | Crush | `villa verify agent` |
 | whisper + Kokoro | `villa verify voice` |
+
+**Bringing up a candidate ROCm digest.** There is no verb that switches the chat
+unit to an unvetted image: `villa backend set` went with the other backends
+(ADR-0048), and `villa update inference` only moves to a pin a signed manifest
+names. The candidate therefore runs from a build that carries it:
+
+1. On the released binary, record the eval baseline (step 1 of the eval list below).
+2. In a branch, set `rocmImage100` in `internal/inference/backend_rocm.go` to the
+   candidate `tag@sha256:…` from step 3. It is the one source: `pins.Table()` reads
+   the vetted `backend-rocm-10.0` pin through `BackendFor`, so nothing else moves.
+3. Check that `pin-state.json` has no `backend-rocm-10.0` key under `pins`. An
+   effective pin, recorded by a `villa update inference`, outranks the compiled-in
+   one, so the candidate would not render.
+4. `make build-static`, then `podman pull` the candidate so the restart does not
+   wait on the pull.
+5. `./villa up --dry-run` must list `villa-llama.container` and one
+   `villa-llama-<slug>.container` per resident model, and nothing else except
+   `villa-websafe.container` when the binary is not the main tree's (that unit
+   bind-mounts the running binary). Then `./villa up` restarts each changed
+   running unit. `up` proves nothing itself.
+6. Prove it: `./villa status` must show every chat row PASS on its running
+   residency verdict (the ROCm0 buffer line and the GTT delta), `./villa doctor`
+   must have its `offload` findings PASS, and `./villa bench` must generate with pp
+   and tg in line with the last report for this kernel in `bench-reports.jsonl`.
+   Then the eval comparison below.
+7. Go back: `villa up` with the main tree's binary renders the vetted digest and
+   restarts the same units. A vetted candidate ships by committing step 2.
 
 For a backend image, also check that the model still **answers well**, not only that
 it answers (ADR-0018). The proofs above pass a broken chat template or a quantisation
@@ -142,9 +169,7 @@ regression in a rebuilt image:
    eval --record`, swapping in each one with `villa model swap`. The next vet then
    compares against the image it replaces, and a flip you already judged stops
    reporting as a regression.
-4. Paste the per-case diff (`villa eval --json`) into the re-vet PR.
-5. Once the pin is vetted, run `villa eval --record` on it, so the next
-   comparison starts from the pin users actually run.
+5. Paste the per-case diff (`villa eval --json`) into the re-vet PR.
 
 **A candidate that cannot be proven must not ship as vetted.** This is not
 bureaucracy: `villa update` treats an unprovable component as a Reject that rolls
@@ -152,7 +177,7 @@ back, so a pin that fails here would make that component **un-updatable for ever
 user** until a new villa ships.
 
 The specific hazard is **marker drift**. The residency proof scrapes llama.cpp
-startup logs for markers pinned in `backend_rocm.go` / `backend_vulkan.go`, and
+startup logs for markers pinned in `backend_rocm.go`, and
 ADR-0001 warns the log format drifts as the upstream image is rebuilt on llama.cpp
 master. A rebuilt backend image is exactly when that happens. If a candidate pin
 fails the residency proof:

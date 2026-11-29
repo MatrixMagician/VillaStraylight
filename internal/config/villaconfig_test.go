@@ -20,7 +20,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		Model:         "qwen3-35b-a3b-moe-64",
 		Quant:         "UD-Q4_K_M",
 		Ctx:           131072,
-		Backend:       "vulkan",
+		Backend:       "rocm-10.0",
 		CatalogPath:   "/srv/catalogs/newer.json", // persisted external-catalog choice
 		DashboardPort: 8888,                       // dashboard port
 		ChatPort:      3000,                       // chat link target
@@ -62,7 +62,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 }
 
 // TestLoadMissingReturnsDefaults asserts Load on an absent file returns typed
-// defaults (backend vulkan) with no error — read-only by default.
+// defaults (backend rocm) with no error — read-only by default.
 func TestLoadMissingReturnsDefaults(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "villa")
 	got, err := LoadVillaFrom(dir)
@@ -73,7 +73,7 @@ func TestLoadMissingReturnsDefaults(t *testing.T) {
 		t.Errorf("absent config = %+v, want defaults %+v", got, defaultConfig())
 	}
 	if got.Backend != "rocm" {
-		t.Errorf("default backend = %q, want rocm (ROCm 7.2.4 is the default backend)", got.Backend)
+		t.Errorf("default backend = %q, want rocm (ROCm 10.0 is the only backend, ADR-0048)", got.Backend)
 	}
 	// The dashboard/chat ports default to 8888 / chat 3000 when absent.
 	// The bind address is no longer persisted: it is the DashboardAddr constant.
@@ -100,7 +100,7 @@ func TestLoadNormalizesZeroPorts(t *testing.T) {
 	tomlBytes := `model = "qwen3-35b-a3b-moe-64"
 quant = "UD-Q4_K_M"
 ctx = 131072
-backend = "vulkan"
+backend = "rocm-10.0"
 dashboard_addr = ""
 dashboard_port = 0
 chat_port = 0
@@ -120,7 +120,7 @@ chat_port = 0
 		t.Errorf("zeroed ChatPort self-heal = %d, want 3000", got.ChatPort)
 	}
 	// The real selection must survive normalization untouched.
-	if got.Model != "qwen3-35b-a3b-moe-64" || got.Quant != "UD-Q4_K_M" || got.Ctx != 131072 || got.Backend != "vulkan" {
+	if got.Model != "qwen3-35b-a3b-moe-64" || got.Quant != "UD-Q4_K_M" || got.Ctx != 131072 || got.Backend != "rocm-10.0" {
 		t.Errorf("normalization mangled the real selection: %+v", got)
 	}
 }
@@ -136,7 +136,7 @@ func TestLoadPreservesExplicitNonZero(t *testing.T) {
 	tomlBytes := `model = "m"
 quant = "q"
 ctx = 4096
-backend = "vulkan"
+backend = "rocm-10.0"
 dashboard_addr = "::1"
 dashboard_port = 9999
 chat_port = 4000
@@ -238,7 +238,7 @@ func TestLoadMemoryDefaultsOff(t *testing.T) {
 	tomlBytes := `model = "qwen3-35b-a3b-moe-64"
 quant = "UD-Q4_K_M"
 ctx = 131072
-backend = "vulkan"
+backend = "rocm-10.0"
 dashboard_addr = "127.0.0.1"
 dashboard_port = 8888
 chat_port = 3000
@@ -258,7 +258,7 @@ chat_port = 3000
 		t.Errorf("v1.2 config did not get inert memory defaults:\n got %+v\nwant %+v", got, wantMem)
 	}
 	// The v1.2 selection must survive untouched.
-	if got.Model != "qwen3-35b-a3b-moe-64" || got.Backend != "vulkan" {
+	if got.Model != "qwen3-35b-a3b-moe-64" || got.Backend != "rocm-10.0" {
 		t.Errorf("v1.2 selection mangled: %+v", got)
 	}
 }
@@ -290,7 +290,7 @@ func TestNormalizeMemorySelfHeal(t *testing.T) {
 	tomlBytes := `model = "m"
 quant = "q"
 ctx = 4096
-backend = "vulkan"
+backend = "rocm-10.0"
 memory_enabled = true
 embedding_model = ""
 embedding_dim = 0
@@ -347,7 +347,7 @@ func TestMemoryPreservesExplicitNonDefault(t *testing.T) {
 	tomlBytes := `model = "m"
 quant = "q"
 ctx = 4096
-backend = "vulkan"
+backend = "rocm-10.0"
 memory_enabled = true
 embedding_model = "custom-embed-model"
 embedding_dim = 1024
@@ -387,7 +387,7 @@ func TestMemoryByteIdentical(t *testing.T) {
 	v12 := `model = "qwen3-35b-a3b-moe-64"
 quant = "UD-Q4_K_M"
 ctx = 131072
-backend = "vulkan"
+backend = "rocm-10.0"
 dashboard_addr = "127.0.0.1"
 dashboard_port = 8888
 chat_port = 3000
@@ -612,7 +612,7 @@ func TestCodingModeNotSelfHealed(t *testing.T) {
 	cfg := `model = "qwen3-35b-a3b-moe-64"
 quant = "UD-Q4_K_M"
 ctx = 131072
-backend = "vulkan"
+backend = "rocm-10.0"
 dashboard_addr = "127.0.0.1"
 dashboard_port = 8888
 chat_port = 3000
@@ -1304,7 +1304,7 @@ func TestWorkspaceSurvivesFullConfigRoundTrip(t *testing.T) {
 	cfg.Model = "qwen3.6-35b-a3b"
 	cfg.Quant = "UD-Q4_K_M"
 	cfg.Ctx = 32768
-	cfg.Backend = "vulkan"
+	cfg.Backend = "rocm-10.0"
 
 	cfg.MemoryEnabled = true
 	cfg.EmbeddingModel = "nomic-embed-text-v1.5"

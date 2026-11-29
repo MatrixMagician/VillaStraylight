@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/MatrixMagician/VillaStraylight/internal/inference"
 )
 
 // voiceFixtureInput is fixtureInput with only the voice gate on.
@@ -130,39 +128,26 @@ func TestRenderVoiceUnitsAfterInferproxyBeforeSandboxNetwork(t *testing.T) {
 }
 
 // TestSTTRendersTheROCmDevicePairAlone: villa-stt's device lines are the ROCm
-// chat unit's own, /dev/kfd and /dev/dri always together, whatever backend the chat
-// model runs on, and nothing else: no group, no env, no seccomp override. A unit
-// with /dev/kfd alone would crash-loop in the HSA runtime instead of failing (#475).
-// No device, group or security literal may be typed into the voice render path.
+// chat unit's own, /dev/kfd and /dev/dri always together, and nothing else: no
+// group, no env, no seccomp override. A unit with /dev/kfd alone would crash-loop in
+// the HSA runtime instead of failing (#475). No device, group or security literal
+// may be typed into the voice render path.
 func TestSTTRendersTheROCmDevicePairAlone(t *testing.T) {
-	rocmIn := voiceFixtureInput()
-	rocm, err := inference.BackendFor("rocm")
+	units, err := Render(voiceFixtureInput())
 	if err != nil {
-		t.Fatalf("BackendFor(rocm): %v", err)
+		t.Fatalf("Render: %v", err)
 	}
-	rocmIn.Backend, rocmIn.Cfg.Backend = rocm, "rocm"
-	rocmUnits, err := Render(rocmIn)
-	if err != nil {
-		t.Fatalf("Render(rocm): %v", err)
-	}
-	want := lines(unitByName(t, rocmUnits, "villa-llama.container").Text, "AddDevice=")
+	want := lines(unitByName(t, units, "villa-llama.container").Text, "AddDevice=")
 	if !slices.Equal(want, []string{"AddDevice=/dev/kfd", "AddDevice=/dev/dri"}) {
 		t.Fatalf("the ROCm chat unit's devices = %q, want the kfd and dri pair", want)
 	}
-
-	vulkan, err := Render(voiceFixtureInput())
-	if err != nil {
-		t.Fatalf("Render(vulkan): %v", err)
+	stt := unitByName(t, units, "villa-stt.container").Text
+	if got := lines(stt, "AddDevice="); !slices.Equal(got, want) {
+		t.Errorf("villa-stt AddDevice = %q, want the ROCm pair %q", got, want)
 	}
-	for name, units := range map[string][]Unit{"rocm chat": rocmUnits, "vulkan chat": vulkan} {
-		stt := unitByName(t, units, "villa-stt.container").Text
-		if got := lines(stt, "AddDevice="); !slices.Equal(got, want) {
-			t.Errorf("%s: villa-stt AddDevice = %q, want the ROCm pair %q", name, got, want)
-		}
-		for _, key := range []string{"GroupAdd=", "PodmanArgs=", "seccomp", "Environment=", "PublishPort="} {
-			if strings.Contains(stt, key) {
-				t.Errorf("%s: villa-stt carries %q; it needs the two devices and nothing more:\n%s", name, key, stt)
-			}
+	for _, key := range []string{"GroupAdd=", "PodmanArgs=", "seccomp", "Environment=", "PublishPort="} {
+		if strings.Contains(stt, key) {
+			t.Errorf("villa-stt carries %q; it needs the two devices and nothing more:\n%s", key, stt)
 		}
 	}
 

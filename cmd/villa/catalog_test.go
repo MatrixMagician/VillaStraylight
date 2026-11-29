@@ -269,7 +269,7 @@ func TestCatalogAddFlagsReachTheEntry(t *testing.T) {
 // back up, lose the catalog, restore, and the file is the backed-up bytes again, byte
 // for byte, so the restored config's model resolves instead of failing every apply.
 func TestBackupRestoreRoundTripsTheManagedCatalog(t *testing.T) {
-	scratchVillaHome(t, "backend = \"vulkan\"\n")
+	scratchVillaHome(t, "backend = \"rocm\"\n")
 	stubPodmanVolume(t, func([]string) (string, error) { return "", nil })
 	prev := catalogFetchFn
 	t.Cleanup(func() { catalogFetchFn = prev })

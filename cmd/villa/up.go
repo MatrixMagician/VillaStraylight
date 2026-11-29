@@ -37,7 +37,9 @@ func newUp() *cobra.Command {
 			"in place, so the change is applied; a running service whose unit did not change is left alone. " +
 			"A service that is not running is started even when its unit did not change; " +
 			"a second run with unchanged config and a running stack is a true no-op. " +
-			"--dry-run prints the rendered changes and writes nothing. Strictly local.",
+			"--dry-run prints the rendered changes and writes nothing. " +
+			"A config.toml that names a removed backend (ADR-0048) is first moved to rocm, with a residency proof. " +
+			"Strictly local.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			code := runUp(cmd, upOpts{dryRun: dryRun}, args, liveLifecycleDeps())
@@ -60,7 +62,11 @@ func runUp(cmd *cobra.Command, opts upOpts, args []string, d *lifecycleDeps) int
 
 	// The apply heals the inference secret with a config write, so a real run holds
 	// the stack lock (ADR-0010) from its first config read; a dry run writes nothing.
+	// A removed backend name is applied first, in its own transaction.
 	if !opts.dryRun {
+		if !d.applyRemovedBackend(out, errOut, "up") {
+			return exitBlocked
+		}
 		lock, err := acquireStackLock()
 		if err != nil {
 			fmt.Fprintf(errOut, "up: %v\n", err)

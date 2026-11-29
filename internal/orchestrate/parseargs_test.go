@@ -51,18 +51,4 @@ func TestParseContainerArgsMultiValue(t *testing.T) {
 	if !reflect.DeepEqual(cv.Env, wantEnv) {
 		t.Errorf("Env = %v, want %v (both env pairs, first-= split, order preserved)", cv.Env, wantEnv)
 	}
-
-	// Vulkan: single device, ZERO env, still passes the defensive check.
-	vk := inference.VulkanBackend()
-	cvv, err := parseContainerArgs(vk.Image(), vk.ContainerArgs(fixtureSpec()))
-	if err != nil {
-		t.Fatalf("parseContainerArgs(vulkan): %v (Vulkan zero-env must still pass the defensive check)", err)
-	}
-	wantVkDev := []string{"/dev/dri"}
-	if !reflect.DeepEqual(cvv.AddDevice, wantVkDev) {
-		t.Errorf("Vulkan AddDevice = %v, want %v (single element)", cvv.AddDevice, wantVkDev)
-	}
-	if len(cvv.Env) != 0 {
-		t.Errorf("Vulkan Env = %v, want empty (no --env case fires for Vulkan)", cvv.Env)
-	}
 }

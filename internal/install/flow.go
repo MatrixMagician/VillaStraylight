@@ -995,15 +995,15 @@ func warnRecallEmbeddingSkew(warn func(string, ...any), cfg config.VillaConfig, 
 		st.EmbeddingModel, st.EmbeddingDim, cfg.EmbeddingModel, cfg.EmbeddingDim)
 }
 
-// PersistedBackendChosen reports whether the persisted config carries a
-// DELIBERATELY-chosen backend a re-install must preserve: any ROCm-family name or
-// the explicit "vulkan" opt-out. Empty and unknown values fall through to the
-// recommendation. Names only, never an image literal.
+// PersistedBackendChosen reports whether the persisted config carries a backend a
+// re-install must preserve: a name BackendFor resolves. Empty and unknown values fall
+// through to the recommendation. Names only, never an image literal.
 func PersistedBackendChosen(name string) bool {
 	if name == "" {
 		return false
 	}
-	return inference.IsROCmFamily(name) || name == "vulkan"
+	_, err := inference.BackendFor(name)
+	return err == nil
 }
 
 // CoderShardFor resolves the GGUF shard to pre-stage for the picked coder: the

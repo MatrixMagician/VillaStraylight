@@ -32,8 +32,8 @@ That is host-conditional for a small number of tests:
   `go mod download` once if dependencies are not yet cached, then `go test`.
 - **Off-hardware by design:** the entire suite is pure cores plus frozen
   fixtures, so it passes on a runner with no GPU, podman, or journald. The
-  optional ROCm backend (v1.1) is no exception: its preflight gates, residency
-  parser, and A/B swap are all driven by fixtures, never a live gfx1151. The
+  ROCm backend is no exception: its preflight gates, residency
+  parser, and swap transaction are all driven by fixtures, never a live gfx1151. The
   on-hardware UAT that exercised a real Strix Halo (Phases 8/9/10) is a separate
   **manual** step, not part of `go test` (see [On-hardware UAT](#on-hardware-uat)).
 
@@ -93,7 +93,7 @@ Run a single test (or a group) by name with `-run` and a regexp:
 ```bash
 go test ./internal/inference/... -run TestRunningServerOffloadVerdict
 go test ./internal/modelswap/... -run TestSwapSaveBeforeReconcileAndInferenceOnlyRestart -v
-go test ./internal/backendswap/... -run TestRollbackVerbatim -v
+go test ./internal/stackapply/... -run TestTransactRollsBackEveryFailure -v
 ```
 
 Regenerate the byte-golden fixtures after an intentional change to rendered
@@ -147,16 +147,14 @@ Golden coverage lives in two places, each with its own `-update` flag scoped to
 that package:
 
 - `internal/orchestrate/testdata/`: the rendered Quadlet units
-  (`villa-llama.container.golden`, `villa-llama-rocm.container.golden`,
+  (`villa-llama.container.golden`,
   `villa.network.golden`, `villa-models.volume.golden`, the Open WebUI and
   dashboard units). The fixture input is a fixed, deterministic `RenderInput`
   with an absolute host `ModelsDir` (not live `$HOME`) so the golden is stable
   in CI. Crucially the container image digest is sourced **through the backend
-  seam** (e.g. `inference.VulkanBackend()`), never hand-typed, so the golden
-  tracks `Backend.Image()` automatically. These Vulkan-rendered fixtures pin
-  `backend = "vulkan"` explicitly rather than inheriting `DefaultVillaConfig()`,
-  whose default is now `rocm`. The ROCm backend adds its own
-  golden pair: `TestRenderROCmContainerGolden` (the rendered ROCm `.container`)
+  seam** (`inference.ROCmBackendForTest()`), never hand-typed, so the golden
+  tracks `Backend.Image()` automatically. Two tests guard the ROCm render:
+  `TestRenderContainerGolden` (the rendered `.container`)
   and `TestRenderROCmEnvGroupFrozen` (the ROCm env/`--group-add` block frozen
   byte-for-byte). Refreeze with `go test ./internal/orchestrate/... -update`.
 - `cmd/villa/testdata/`: command-output goldens
@@ -183,27 +181,34 @@ to hold backend literals) is `internal/inference/` plus
 - **Walk 1 (`internal/`):** every non-test `.go` file outside the seam is matched
   against five imperative-leak patterns:
   - `runtime.GOOS` / `GOOS ==` platform branching,
-  - container **image** literals (`kyuz0`, `docker.io/`, `server-vulkan`, and the
-    ROCm tags `rocm-10.0` / `rocm-7.2.4` / `rocm-6.4.4` / `rocm7-nightlies`). These anchor on the
+  - container **image** literals (`kyuz0`, `docker.io/`, `server-vulkan`, the
+    ROCm tags `rocm-10.0` / `rocm7-nightlies`, and the sd-server tokens `leejet` /
+    `stable-diffusion.cpp`). The `rocm-10.0` alternatives anchor on the
     IMAGE context (`:tag` / `tag@`), so a bare backend NAME as a config value
-    (`case "rocm-6.4.4":` in `render.go`) is deliberately not a hit,
+    (`case "rocm-10.0":`) is deliberately not a hit,
   - container **device** args (`--device /dev/dri`, `--group-add`,
     `keep-groups`),
   - `podman` **process** invocations (`exec.Command("podman", …)`),
-  - **coding-mode llama-server flags** (`codingModeFlagPattern`): the quoted
-    literals `"--jinja"`, `"--cache-reuse"`, `"--repeat-penalty"`, which belong
-    only to `appendCodingModeArgs` in the two backend files. The anchor on a
+  - **coding-mode and speculation llama-server flags** (`seamFlagPattern`): quoted
+    literals such as `"--jinja"`, `"--cache-reuse"`, `"--repeat-penalty"` and
+    `"--spec-type"`, which belong only to the helpers in
+    `internal/inference/llama_server.go`. The anchor on a
     leading double-quote is what lets a doc comment discuss `--cache-reuse` as
     prose without tripping the gate.
 - **Walk 2 (`cmd/villa`):** the OS-orchestration tier legitimately invokes
   podman, so the `podman` pattern is dropped here, but it adds a **backend
   marker** pattern (`ROCm0`, `HSA_OVERRIDE_GFX_VERSION`, `Memory access fault`)
-  alongside the platform/image/device/coding-mode patterns. A single
-  `codingModeFlagPattern` helper feeds both walks, so adding it to one map cannot
-  leave the other unguarded. This keeps the v1.1 cmd-tier
+  alongside the platform/image/device/flag patterns. A single
+  `seamFlagPattern` helper feeds both walks, so adding it to one map cannot
+  leave the other unguarded. This keeps the cmd-tier
   composers (`cmd/villa/backend.go` and siblings) free of any retyped backend
-  literal: they compose the `backendswap` core plus the exported inference
+  literal: they compose the swap cores plus the exported inference
   prove primitives instead.
+
+A second test in the same file, `TestNoVulkanAccessOutsideInference`, guards what is
+left of Vulkan (ADR-0048). No unit runs it, so the test fails when a non-test `.go`
+file outside `internal/inference/` calls a Vulkan accessor such as
+`inference.VulkanMarkers()`.
 
 The gate is deliberately scoped to *imperative* leaks; it does not flag
 Phase-1 provenance/remediation **strings** that merely name these tools as
@@ -288,15 +293,17 @@ Two high-value invariants are asserted this way:
   untouched). The test records every seam call into a `callOrder` slice and
   asserts `pullIdx < saveIdx < writeIdx < restartIdx`. A no-op swap skips the
   restart entirely (WR-06).
-- **Capture-before-mutate + verbatim rollback** (`internal/backendswap`, the
-  v1.1 ROCm A/B swap): a backend switch must snapshot the current state
-  before touching anything (`TestCaptureBeforeMutate`), restart **only** the
-  inference unit (`TestSwapInferenceOnly`), refuse the swap if the snapshot can't
-  be captured (`TestCaptureFailureRefuses`), and on a mid-swap error restore the
-  original units **byte-for-byte** (`TestRollbackVerbatim`,
-  `TestMutateErrorRollsBack`). A same-backend request is a no-op
-  (`TestNoOpSameBackend`); ROCm is gated behind a fit guard and a prove-flight
-  (`TestRefuseFitGuard`, `TestRefuseProveFlightROCm`, `TestProveGate`).
+- **Capture-before-mutate + verbatim rollback** (`internal/stackapply`, the
+  swap transaction frame): a swap must run capture, save, apply, restart and
+  prove in that order (`TestTransactCutsOverInOrder`), restart **only** the
+  changed services that are running (`TestTransactRestartsOnlyRunningChangedServices`),
+  refuse the swap if the snapshot can't
+  be captured (`TestTransactCaptureFailureRefuses`), and on any later failure restore
+  the prior units and config (`TestTransactRollsBackEveryFailure`). A swap that
+  changes no unit is a no-op (`TestTransactNoUnitChangedIsANoOp`). A removed backend
+  name is the exception: the frame saves `backend = "rocm"` and runs the proof even
+  with no unit changed (`TestTransactAppliesARemovedBackendUnderTheProof`), and a
+  failed proof keeps the old name (`TestTransactRemovedBackendRollbackKeepsTheOldName`).
 - **Block-before-side-effects** (`cmd/villa/lifecycle_test.go`,
   `internal/install/flow_test.go`): when an upstream step fails (e.g. the model
   file cannot be resolved from the catalog), the flow must return the blocked
@@ -316,8 +323,8 @@ These tests also pin the exit-code contract used by the cobra layer
 
 `exitInterrupted` is tree-wide rather than preflight-specific: `main` runs the
 command tree under a signal-cancelled context, so a Ctrl-C unwinds through each
-command's cleanup (notably `bench --ab`'s deferred backend restore) instead of
-killing the process mid-flip. It is deliberately distinct from the verdict codes
+command's cleanup instead of
+killing the process mid-run. It is deliberately distinct from the verdict codes
 above so a scripted caller can tell an interrupt from a BLOCK. See
 `cmd/villa/main_test.go`.
 
@@ -335,9 +342,9 @@ These tests drive frozen fixtures rather than a live server:
   (`≥ 0.5×weight → PASS`, `< 0.1×weight → FAIL`, in-between → WARN). It reads
   through the `detect` sysfs seam and never hard-codes `card0`.
 - `running_offload_test.go` covers the already-running-server verdict: residency
-  proven by the journald `load_tensors: Vulkan0 model buffer size = N MiB` line
-  (`ROCm0` for the default ROCm backend; `Vulkan0` for the Vulkan fallback,
-  `TestRunningServerROCmResidency`), corroborated by a point-in-time GTT floor
+  proven by the journald `load_tensors: <device> model buffer size = N MiB` line,
+  where the device token comes from the backend's markers (`ROCm0` for the ROCm
+  backend, `TestRunningServerROCmResidency`), corroborated by a point-in-time GTT floor
   (`TestGTTFloorCorroboration`), with `/props` used only as a config-identity
   drift overlay (`TestRunningServerOffloadPropsDrift`). A ROCm "Memory access
   fault" line forces FAIL (`TestScrapeLoadTensorsResidencyFault`). The v1.1
@@ -354,16 +361,15 @@ checks, each covering its FAIL and pass branches (e.g.
 plus `TestRunROCmOffHardwareNoFalseFail` proving the gates never over-block when
 run off a real gfx1151.
 
-### Honest A/B benchmark tests
+### Honest benchmark tests
 
-`internal/bench` (the v1.1 `villa bench` honest A/B harness) verifies the
+`internal/bench` (the `villa bench` core) verifies the
 measurement discipline itself rather than any host effect: warmup runs are
 discarded from the stats (`TestWarmupDiscarded`), prompt-processing and
 token-generation rates are reported separately (`TestSeparatePPTG`), a
 non-resident or memory-exhausted run is voided rather than scored
-(`TestVoidNonResident`, `TestVoidExhaustionWarn`), both arms of an A/B run use an
-identical spec (`TestIdenticalSpecBothSides`), and the harness restores the
-original backend/config after the run (`TestBenchABRestoresOriginal`).
+(`TestVoidNonResident`, `TestVoidExhaustionWarn`), and a cancelled context stops
+the run promptly (`TestCancelStopsMeasuringPromptly`, `TestCancelStopsWarmupPromptly`).
 
 When speculation is on, `villa bench` also reports draft acceptance (accepted
 drafts over drafted tokens) beside pp and tg, median over only the runs that
@@ -424,7 +430,7 @@ Whatever those print is an observed total, not an enforced threshold.
 
 The automated suite is entirely off-hardware. Validating that a recommended
 config actually loads and runs on a real AMD Strix Halo (gfx1151), the
-v1.1 ROCm backend and the honest A/B benchmark included, is a **separate, manual
+ROCm backend and the honest benchmark included, is a **separate, manual
 UAT step** performed against a live host (Phases 8/9/10 ran this on real
 gfx1151). It is not invoked by `go test` and is not required for CI: the unit
 suite proves the parsing, ordering, rendering, and verdict logic against frozen

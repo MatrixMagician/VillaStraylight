@@ -105,7 +105,7 @@ type Report struct {
 	// Overall is the aggregated PASS/WARN/FAIL across every service offload + health.
 	Overall string `json:"overall"`
 
-	// Backend is the active inference backend's short identifier (e.g. "vulkan"),
+	// Backend is the active inference backend's short identifier (e.g. "rocm"),
 	// and Image its digest-pinned container image — sourced from the RESOLVED
 	// inference.Backend (BackendFor(cfg.Backend)), never a literal. This is
 	// the single authoritative active-backend surface both `villa status` and the

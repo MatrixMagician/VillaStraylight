@@ -258,9 +258,8 @@ func TestLiveMemoryGateOffPath(t *testing.T) {
 }
 
 // TestPreflightGatesROCmRouting guards the load-bearing empty-string case in the
-// --backend router. ROCm is now the DEFAULT backend, so inference.IsROCmFamily("")
-// is true (an unset CONFIG value resolves to the default ROCm backend). But the
-// preflight flag's "" means "--backend was not passed", so a bare `villa preflight`
+// --backend router. inference.BackendFor("") resolves (an unset CONFIG value is the
+// default ROCm backend). But the preflight flag's "" means "--backend was not passed", so a bare `villa preflight`
 // must still run the STANDALONE host-prep gate. Folding the guard away would swap the
 // podman/linger/disk/memory BLOCK checks install depends on for the WARN-only ROCm
 // verdict, silently waving through a host with no rootless podman.
@@ -271,8 +270,8 @@ func TestPreflightGatesROCmRouting(t *testing.T) {
 	}{
 		{"", false}, // flag NOT passed → standalone host-prep gate, despite the rocm default
 		{"rocm", true},
-		{"rocm-6.4.4", true},
-		{"rocm-6.4.4-rocwmma", true},
+		{"rocm-10.0", true},
+		{"rocm-6.4.4", false}, // removed by ADR-0048: no longer a backend name
 		{"vulkan", false},
 		{"bogus", false},
 	}

@@ -1,8 +1,8 @@
 package inference
 
 // gpu_access.go is the shape of a rootless container's iGPU access, shared by the
-// backends and by the managed GPU services. Each backend file holds its own set
-// (vulkanGPUAccess, rocmGPUAccess); a managed service such as villa-image asks the
+// backend and by the managed GPU services. backend_rocm.go holds the one set
+// (rocmGPUAccess); a managed service such as villa-image asks the
 // seam for one instead of re-typing a device literal, so the chat unit and the
 // service cannot drift apart on the rootless device contract.
 

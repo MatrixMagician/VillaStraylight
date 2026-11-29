@@ -88,7 +88,7 @@ func servedCtx(t *testing.T, unit string) string {
 // on a number nothing rendered.
 func TestLivePinnedRenderServesTheToolsCtxFloor(t *testing.T) {
 	catalogPath := agentCtxCatalogFile(t)
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("BackendFor: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestLivePinnedRenderServesTheToolsCtxFloor(t *testing.T) {
 			units, err := livePinnedRender(orchestrate.RenderInput{
 				Backend: backend,
 				Cfg: config.VillaConfig{
-					Model: tc.model, Quant: "Q4_K_M", Ctx: tc.ctx, Backend: "vulkan",
+					Model: tc.model, Quant: "Q4_K_M", Ctx: tc.ctx, Backend: "rocm",
 					ToolsMode: tc.tools, CatalogPath: catalogPath,
 				},
 				ModelFile: "a.gguf",

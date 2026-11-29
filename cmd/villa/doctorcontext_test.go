@@ -50,7 +50,7 @@ func TestDoctorProofsHonourTheCommandContext(t *testing.T) {
 		t.Fatalf("status.StubDeps: %v", err)
 	}
 	cfg := config.VillaConfig{
-		Backend: "vulkan", Model: "qwen3", Ctx: 131072,
+		Backend: "rocm", Model: "qwen3", Ctx: 131072,
 		// All three subsystems on, so every proof clears its enabled/valid gate and
 		// actually reaches the drive this test is about interrupting.
 		MemoryEnabled: true, WebSearchEnabled: true, AgentEnabled: true,

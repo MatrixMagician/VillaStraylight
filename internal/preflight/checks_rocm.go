@@ -8,8 +8,8 @@ import (
 )
 
 // checks_rocm.go is the REFUSE-WITH-REMEDIATION ROCm bring-up gate (PRE-06). It is
-// the host-fitness verdict the Phase 8 `backend set rocm` verb consumes, and is
-// demoable now off-hardware via `villa preflight --backend rocm`.
+// the host-fitness verdict doctor, restore and `villa preflight --backend rocm`
+// consume.
 //
 // It reuses the existing CheckResult / Tier / Status vocabulary — there is
 // NO new verdict type. Every ROCm signal is a TierBlock check, but it FAILs ONLY on
@@ -80,7 +80,7 @@ func RunROCmWithPolicy(p detect.HostProfile, pol ROCmPolicy, requestedImage stri
 // usual off-hardware case, rocminfo absent) degrades to WARN.
 func checkROCmGfx(p detect.HostProfile) CheckResult {
 	const name = "ROCm iGPU is gfx1151"
-	const remediation = "ROCm on Strix Halo targets gfx1151 (RDNA 3.5); a different device is unsupported by this stack — use the Vulkan RADV backend instead."
+	const remediation = "ROCm on Strix Halo targets gfx1151 (RDNA 3.5); a different device is unsupported by this stack (ROCm 10.0 is its only inference backend, ADR-0048)."
 
 	gfx := p.IGPUGfxID
 	if !gfx.Known || gfx.Value == "" {

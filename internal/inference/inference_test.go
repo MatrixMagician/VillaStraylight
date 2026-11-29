@@ -21,13 +21,13 @@ func TestNewContainerRunnerReturnsTheInterface(t *testing.T) {
 	}
 }
 
-// TestLoopbackPublish is the bind-address assertion: the Vulkan
+// TestLoopbackPublish is the bind-address assertion: the ROCm
 // backend's rendered podman arg slice must host-publish 127.0.0.1:8080:8080
 // (loopback-only) and must NEVER host-publish a 0.0.0.0:-prefixed mapping. The
 // container-internal --host 0.0.0.0 is fine (it is not a host publish); the gate is
 // specifically on the host side of every -p / --publish mapping.
 func TestLoopbackPublish(t *testing.T) {
-	args := VulkanBackend().ContainerArgs(RunSpec{
+	args := ROCmBackendForTest().ContainerArgs(RunSpec{
 		ContainerName: "villa-inf-test",
 		ModelFile:     "qwen3.5-0.8b-instruct-q4_k_m.gguf",
 		ModelsDir:     "/home/user/.local/share/villa/models",
@@ -72,7 +72,7 @@ func containsPublish(args []string, mapping string) bool {
 // CLAUDE.md-mandatory Strix Halo flags and the digest-pinned image, so a future
 // edit cannot silently drop them.
 func TestContainerArgsCarryMandatoryFlags(t *testing.T) {
-	args := VulkanBackend().ContainerArgs(RunSpec{
+	args := ROCmBackendForTest().ContainerArgs(RunSpec{
 		ContainerName: "c", ModelFile: "m.gguf", ModelsDir: "/d", ContextLen: 8192,
 	})
 	joined := strings.Join(args, " ")
@@ -81,8 +81,8 @@ func TestContainerArgsCarryMandatoryFlags(t *testing.T) {
 			t.Errorf("ContainerArgs missing mandatory %q in: %s", want, joined)
 		}
 	}
-	if !strings.Contains(VulkanBackend().Image(), "@sha256:") {
-		t.Errorf("image not digest-pinned: %s", VulkanBackend().Image())
+	if !strings.Contains(ROCmBackendForTest().Image(), "@sha256:") {
+		t.Errorf("image not digest-pinned: %s", ROCmBackendForTest().Image())
 	}
 }
 
@@ -98,7 +98,7 @@ func TestContainerArgsSecretEnvFile(t *testing.T) {
 	withSecret := base
 	withSecret.SecretEnvFile = "/home/user/.config/villa/inference/llama.env"
 
-	for _, backend := range []Backend{VulkanBackend(), backendROCm{name: "rocm", image: "img"}} {
+	for _, backend := range []Backend{ROCmBackendForTest()} {
 		noSecretArgs := backend.ContainerArgs(base)
 		if strings.Contains(strings.Join(noSecretArgs, " "), "--env-file") {
 			t.Errorf("%s: empty SecretEnvFile must render no --env-file, got %v", backend.Name(), noSecretArgs)

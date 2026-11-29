@@ -53,7 +53,7 @@ func TestSpeculationShow(t *testing.T) {
 // config vocabulary BEFORE any dep is touched, so a typo never reaches the host.
 func TestSpeculationSetRejectsUnknownMode(t *testing.T) {
 	for _, arg := range []string{"", "yes"} {
-		rec := &backendRecorder{curBackend: "rocm", fits: true, preflightOK: true, proveStatus: prove.StatusPass}
+		rec := &backendRecorder{curBackend: "rocm", fits: true, proveStatus: prove.StatusPass}
 		cmd, _, errOut := newTestCmd()
 		if code := runSpeculationSet(cmd, arg, false, newBackendStub(rec)); code != exitBlocked {
 			t.Fatalf("arg %q: exit = %d, want 1", arg, code)
@@ -70,7 +70,7 @@ func TestSpeculationSetRejectsUnknownMode(t *testing.T) {
 // TestSpeculationSetDryRunMutatesNothing asserts --dry-run previews the target and
 // the fit and fires zero mutate seams.
 func TestSpeculationSetDryRunMutatesNothing(t *testing.T) {
-	rec := &backendRecorder{curBackend: "rocm", fits: true, preflightOK: true, proveStatus: prove.StatusPass}
+	rec := &backendRecorder{curBackend: "rocm", fits: true, proveStatus: prove.StatusPass}
 	cmd, out, _ := newTestCmd()
 	if code := runSpeculationSet(cmd, config.SpeculationNgram, true, newBackendStub(rec)); code != exitPass {
 		t.Fatalf("exit = %d, want 0", code)
@@ -85,7 +85,7 @@ func TestSpeculationSetDryRunMutatesNothing(t *testing.T) {
 
 // TestSpeculationSetSwitches asserts a proven cutover exits 0 and says what changed.
 func TestSpeculationSetSwitches(t *testing.T) {
-	rec := &backendRecorder{curBackend: "rocm", fits: true, preflightOK: true, proveStatus: prove.StatusPass}
+	rec := &backendRecorder{curBackend: "rocm", fits: true, proveStatus: prove.StatusPass}
 	cmd, out, _ := newTestCmd()
 	if code := runSpeculationSet(cmd, config.SpeculationNgram, false, newBackendStub(rec)); code != exitPass {
 		t.Fatalf("exit = %d, want 0", code)
@@ -104,7 +104,7 @@ func TestSpeculationSetRefusalExitsBlocked(t *testing.T) {
 	rec := &backendRecorder{
 		curBackend: "rocm", fits: false,
 		fitReason:   "speculation: ngram requested but m is not qualified for it; refusing",
-		preflightOK: true, proveStatus: prove.StatusPass,
+		proveStatus: prove.StatusPass,
 	}
 	cmd, _, errOut := newTestCmd()
 	if code := runSpeculationSet(cmd, config.SpeculationNgram, false, newBackendStub(rec)); code != exitBlocked {
@@ -126,7 +126,7 @@ func TestSpeculationSetDraftRefusesWithoutADraft(t *testing.T) {
 	rec := &backendRecorder{
 		curBackend: "rocm", fits: false,
 		fitReason:   "speculation: draft requested but m is not qualified for it; refusing",
-		preflightOK: true, proveStatus: prove.StatusPass,
+		proveStatus: prove.StatusPass,
 	}
 	cmd, _, errOut := newTestCmd()
 	if code := runSpeculationSet(cmd, config.SpeculationDraft, false, newBackendStub(rec)); code != exitBlocked {
@@ -145,7 +145,7 @@ func TestSpeculationSetDraftRefusesWithoutADraft(t *testing.T) {
 // catalog) previews the target/fit and fires zero mutate seams, the same
 // dry-run-mutates-nothing property ngram already has.
 func TestSpeculationSetDraftDryRunPreviewsWithoutMutating(t *testing.T) {
-	rec := &backendRecorder{curBackend: "rocm", fits: true, preflightOK: true, proveStatus: prove.StatusPass}
+	rec := &backendRecorder{curBackend: "rocm", fits: true, proveStatus: prove.StatusPass}
 	cmd, out, _ := newTestCmd()
 	if code := runSpeculationSet(cmd, config.SpeculationDraft, true, newBackendStub(rec)); code != exitPass {
 		t.Fatalf("exit = %d, want 0", code)

@@ -30,12 +30,12 @@ import (
 // It asserts the three things the loop exists to collect: the model override, the
 // per-gap consent keyed by check ID, and that it did not abort.
 func TestWizardPromptLoopDriver(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
 	rec := recommend.Recommendation{
-		Model: "qwen3.5-0.8b", Quant: "Q4_K_M", ContextLen: 4096, Backend: "vulkan",
+		Model: "qwen3.5-0.8b", Quant: "Q4_K_M", ContextLen: 4096, Backend: "rocm",
 		Alternatives: []recommend.Alternative{
 			{Model: "qwen3.5-2b", Quant: "Q4_K_M", ContextLen: 8192},
 		},
@@ -71,12 +71,12 @@ func TestWizardPromptLoopDriver(t *testing.T) {
 // TestWizardKeepsRecommendedPick asserts an empty answer takes the recommended
 // model and reports NO override, so runInstall does not needlessly re-run Pick.
 func TestWizardKeepsRecommendedPick(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
 	rec := recommend.Recommendation{
-		Model: "qwen3.5-0.8b", Quant: "Q4_K_M", ContextLen: 4096, Backend: "vulkan",
+		Model: "qwen3.5-0.8b", Quant: "Q4_K_M", ContextLen: 4096, Backend: "rocm",
 		Alternatives: []recommend.Alternative{{Model: "qwen3.5-2b", Quant: "Q4_K_M", ContextLen: 8192}},
 	}
 	in := wizardInput{rec: rec, alternatives: rec.Alternatives, backend: backend}
@@ -95,7 +95,7 @@ func TestWizardKeepsRecommendedPick(t *testing.T) {
 // final confirm, nor an input stream that simply ends, may be read as approval.
 // Both must return an error so runInstall aborts without mutating the host.
 func TestWizardCancelAndAbortNeverConsent(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestWizardCancelAndAbortNeverConsent(t *testing.T) {
 // TestWizardCancelledContextAborts proves Ctrl-C (a cancelled context) aborts
 // rather than falling through to a default answer.
 func TestWizardCancelledContextAborts(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestWizardCancelledContextAborts(t *testing.T) {
 // TestWizardRejectsOutOfRangeSelection asserts a bad model answer re-asks rather
 // than silently taking a default — a mistyped number must not choose a model.
 func TestWizardRejectsOutOfRangeSelection(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
@@ -207,12 +207,12 @@ func TestPreflightSummaryBlockIndent(t *testing.T) {
 // and that the "will pull:" line still renders backend.Image() via the accessor
 // (no re-typed image literal — TestSeamGrepGate).
 func TestReviewBlockIndent(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
 	in := wizardInput{
-		rec:     recommend.Recommendation{Model: "qwen3.5-0.8b", Quant: "Q4_K_M", ContextLen: 4096, Backend: "vulkan"},
+		rec:     recommend.Recommendation{Model: "qwen3.5-0.8b", Quant: "Q4_K_M", ContextLen: 4096, Backend: "rocm"},
 		backend: backend,
 	}
 	got := reviewBlock(in, "")
@@ -236,7 +236,7 @@ func TestReviewBlockIndent(t *testing.T) {
 // rendered fact is Known. The advisory augments (never replaces) the bare
 // per-field "unknown" token(s).
 func TestDetectedHostSummaryTypedUnknownAdvisory(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
@@ -309,7 +309,7 @@ func TestDetectedHostSummaryTypedUnknownAdvisory(t *testing.T) {
 // review must describe what will actually be installed, including that
 // alternative's own quant and context.
 func TestReviewBlockShowsTheChosenModel(t *testing.T) {
-	backend, err := inference.BackendFor("vulkan")
+	backend, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}

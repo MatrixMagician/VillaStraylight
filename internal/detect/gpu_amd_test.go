@@ -215,23 +215,19 @@ func TestRocmAbsentNeverPanics(t *testing.T) {
 	}
 }
 
-// TestRocmImagePolicyOK644 asserts rocmImagePolicyOK recognizes the rocm-6.4.4
-// images as pinned-stable (Pitfall 3 — honest rocm_readiness.image_policy_ok), the
-// rocm7-nightlies tag stays a confident KnownBool(false), and an unrecognized image
-// still degrades to UnknownBool (never a false confident verdict).
-func TestRocmImagePolicyOK644(t *testing.T) {
-	t.Run("rocm-6.4.4 is pinned stable", func(t *testing.T) {
-		got := rocmImagePolicyOK("docker.io/kyuz0/x:rocm-6.4.4@sha256:abc")
-		if !got.Known || !got.Value {
-			t.Errorf("rocm-6.4.4 → Known=%v Value=%v, want KnownBool(true)", got.Known, got.Value)
-		}
-	})
-	t.Run("rocm-6.4.4-rocwmma is pinned stable (substring superset)", func(t *testing.T) {
-		got := rocmImagePolicyOK("docker.io/kyuz0/x:rocm-6.4.4-rocwmma@sha256:def")
-		if !got.Known || !got.Value {
-			t.Errorf("rocm-6.4.4-rocwmma → Known=%v Value=%v, want KnownBool(true)", got.Known, got.Value)
-		}
-	})
+// TestRocmImagePolicyOK asserts rocmImagePolicyOK recognizes the rocm-10.0 image as
+// pinned-stable (Pitfall 3 — honest rocm_readiness.image_policy_ok), the
+// rocm7-nightlies tag stays a confident KnownBool(false), and an unrecognized image,
+// a tag ADR-0048 removed included, degrades to UnknownBool (never a false confident
+// verdict).
+func TestRocmImagePolicyOK(t *testing.T) {
+	for _, tag := range []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma"} {
+		t.Run(tag+" is no longer recognized", func(t *testing.T) {
+			if got := rocmImagePolicyOK("docker.io/kyuz0/x:" + tag + "@sha256:abc"); got.Known {
+				t.Errorf("%s → Known=%v Value=%v, want UnknownBool", tag, got.Known, got.Value)
+			}
+		})
+	}
 	t.Run("rocm-10.0 is pinned stable (ADR-0022)", func(t *testing.T) {
 		got := rocmImagePolicyOK("docker.io/kyuz0/x:rocm-10.0@sha256:abc")
 		if !got.Known || !got.Value {

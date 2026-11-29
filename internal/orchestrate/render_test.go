@@ -20,12 +20,12 @@ var update = flag.Bool("update", false, "regenerate golden unit fixtures")
 
 // fixtureInput is the deterministic RenderInput the goldens are frozen against.
 // ModelsDir is a fixed absolute host path (NOT live $HOME) so the golden is stable
-// in CI. The image digest is sourced THROUGH the Vulkan backend seam, never hand-
+// in CI. The image digest is sourced THROUGH the ROCm backend seam, never hand-
 // typed in the test (so the golden tracks Backend.Image()).
 func fixtureInput() RenderInput {
 	return RenderInput{
-		Backend:   inference.VulkanBackend(),
-		Cfg:       config.VillaConfig{Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "vulkan"},
+		Backend:   inference.ROCmBackendForTest(),
+		Cfg:       config.VillaConfig{Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm"},
 		ModelFile: "qwen3-35b-a3b-moe-64.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",
 	}
@@ -95,9 +95,9 @@ func TestRenderContainerGolden(t *testing.T) {
 // into the golden are A1-confirmed against build-9496 (llama-server --help).
 func codingFixtureInput(cacheReuseSafe bool) RenderInput {
 	return RenderInput{
-		Backend: inference.VulkanBackend(),
+		Backend: inference.ROCmBackendForTest(),
 		Cfg: config.VillaConfig{
-			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "vulkan",
+			Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm",
 			CodingMode: true, CoderModel: "qwen3-coder-30b", CoderQuant: "UD-Q4_K_M", CoderAgentCtx: 65536,
 		},
 		ModelFile: "qwen3-coder-30b.gguf",
@@ -179,82 +179,13 @@ func TestRenderCodingModeOffPathUnchanged(t *testing.T) {
 	}
 }
 
-// rocmFixtureInput is the deterministic RenderInput the ROCm golden is frozen against.
-// It mirrors fixtureInput() but selects the opt-in ROCm backend through the resolver
-// (BackendFor) — the image/device/group/env delta is sourced THROUGH the seam, never
-// hand-typed, so the golden tracks backend_rocm.go.
-func rocmFixtureInput(t *testing.T) RenderInput {
-	t.Helper()
-	rocm, err := inference.BackendFor("rocm")
-	if err != nil {
-		t.Fatalf("BackendFor(rocm): %v", err)
-	}
-	return RenderInput{
-		Backend:   rocm,
-		Cfg:       config.VillaConfig{Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm"},
-		ModelFile: "qwen3-35b-a3b-moe-64.gguf",
-		ModelsDir: "/home/villa/.local/share/villa/models",
-	}
-}
-
-// TestRenderROCmContainerGolden: the rendered ROCm .container equals
-// testdata/villa-llama-rocm.container.golden byte-for-byte (regen with -update). The
-// golden's delta over the Vulkan golden is exactly image + /dev/kfd + render group +
-// HSA/hipBLASLt env (ROCM-03) — a reviewer diffs the two units to see it.
-func TestRenderROCmContainerGolden(t *testing.T) {
-	units, err := Render(rocmFixtureInput(t))
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	c := unitByName(t, units, "villa-llama.container")
-	goldenCompare(t, "villa-llama-rocm.container.golden", c.Text)
-}
-
-// rocm644FixtureInput mirrors rocmFixtureInput but selects the v1.2 rocm-6.4.4
-// backend through the resolver, so the additive golden tracks backend_rocm.go's
-// 6.4.4 digest and render.go's widened backendLabel (Pitfall 2). The image/device/
-// group/env delta is sourced THROUGH the seam, never hand-typed.
-func rocm644FixtureInput(t *testing.T) RenderInput {
-	t.Helper()
-	rocm644, err := inference.BackendFor("rocm-6.4.4")
-	if err != nil {
-		t.Fatalf("BackendFor(rocm-6.4.4): %v", err)
-	}
-	return RenderInput{
-		Backend:   rocm644,
-		Cfg:       config.VillaConfig{Model: "qwen3-35b-a3b-moe-64", Quant: "UD-Q4_K_M", Ctx: 131072, Backend: "rocm-6.4.4"},
-		ModelFile: "qwen3-35b-a3b-moe-64.gguf",
-		ModelsDir: "/home/villa/.local/share/villa/models",
-	}
-}
-
-// TestRenderROCm644ContainerGolden: the rendered rocm-6.4.4 .container equals the
-// ADDITIVE testdata/villa-llama-rocm-6.4.4.container.golden byte-for-byte. This is a
-// NEW fixture (not a refreeze of the Vulkan/7.2.4 goldens, which stay byte-frozen
-// per). Its Description= must show the honest "ROCm 6.4.4 (HIP)" label, NOT the
-// misleading "Vulkan RADV" default (Pitfall 2).
-func TestRenderROCm644ContainerGolden(t *testing.T) {
-	units, err := Render(rocm644FixtureInput(t))
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	c := unitByName(t, units, "villa-llama.container")
-	if !strings.Contains(c.Text, "ROCm 6.4.4 (HIP)") {
-		t.Errorf("rocm-6.4.4 unit Description must show the honest ROCm label, got:\n%s", c.Text)
-	}
-	if strings.Contains(c.Text, "Vulkan RADV") {
-		t.Errorf("rocm-6.4.4 unit must NOT fall through to the Vulkan RADV label:\n%s", c.Text)
-	}
-	goldenCompare(t, "villa-llama-rocm-6.4.4.container.golden", c.Text)
-}
-
 // TestRenderROCmEnvGroupFrozen mirrors TestRenderOpenWebUITelemetryFrozen: it guards
 // against the Pitfall-1 silent drop of the second group-add or the env block even if
 // the golden were regenerated wrong. It asserts the rendered ROCm unit contains EXACTLY
 // the two expected Environment= lines AND both AddDevice= lines AND GroupAdd=render,
 // using a count + full-set match (not a subset).
 func TestRenderROCmEnvGroupFrozen(t *testing.T) {
-	units, err := Render(rocmFixtureInput(t))
+	units, err := Render(fixtureInput())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -641,55 +572,21 @@ func TestRenderedPublishLoopbackOnly(t *testing.T) {
 	}
 }
 
-// TestBackendLabelROCmFamily asserts backendLabel maps each ROCm-family name to a
-// distinct, honest ROCm Description= label (Pitfall 2) — a 6.4.4 unit must NOT
-// fall through to the misleading "Vulkan RADV" default — while the Vulkan default
-// and the existing rocm-7.2.4 label stay byte-unchanged (additivity).
-func TestBackendLabelROCmFamily(t *testing.T) {
-	cases := map[string]string{
-		"rocm":               "ROCm 10.0 (HIP)",
-		"rocm-6.4.4":         "ROCm 6.4.4 (HIP)",
-		"rocm-6.4.4-rocwmma": "ROCm 6.4.4 rocWMMA (HIP)",
-		"rocm-10.0":          "ROCm 10.0 (HIP)",
-		"rocm-7.2.4":         "ROCm 7.2.4 (HIP)",
-		"vulkan":             "Vulkan RADV",
-		"":                   "Vulkan RADV",
-	}
-	for name, want := range cases {
-		if got := backendLabel(name); got != want {
-			t.Errorf("backendLabel(%q) = %q, want %q", name, got, want)
-		}
-	}
-}
-
-// speculationFixtureInput mirrors fixtureInput/rocmFixtureInput but carries the
-// speculation descriptor, exactly what livePinnedRender populates once the config
-// names a mode. cfg.Speculation is set too (the persisted source of truth), though
-// it is RenderInput.Speculation that drives the render delta.
-func speculationFixtureInput(t *testing.T, backend string) RenderInput {
-	t.Helper()
+// speculationFixtureInput mirrors fixtureInput but carries the speculation
+// descriptor, exactly what livePinnedRender populates once the config names a mode.
+// cfg.Speculation is set too (the persisted source of truth), though it is
+// RenderInput.Speculation that drives the render delta.
+func speculationFixtureInput() RenderInput {
 	in := fixtureInput()
-	if backend == "rocm" {
-		in = rocmFixtureInput(t)
-	}
 	in.Cfg.Speculation = config.SpeculationNgram
 	in.Speculation = &inference.SpeculationSpec{Mode: config.SpeculationNgram}
 	return in
 }
 
-// TestRenderSpeculationVulkan: the Vulkan unit rendered with the ngram descriptor
-// matches the new append-only golden. The off-path goldens are NOT regenerated.
-func TestRenderSpeculationVulkan(t *testing.T) {
-	units, err := Render(speculationFixtureInput(t, "vulkan"))
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	goldenCompare(t, "villa-llama-ngram.container.golden", unitByName(t, units, "villa-llama.container").Text)
-}
-
-// TestRenderSpeculationROCm: the same delta on the ROCm unit.
+// TestRenderSpeculationROCm: the ROCm unit rendered with the ngram descriptor
+// matches its append-only golden.
 func TestRenderSpeculationROCm(t *testing.T) {
-	units, err := Render(speculationFixtureInput(t, "rocm"))
+	units, err := Render(speculationFixtureInput())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -701,12 +598,8 @@ func TestRenderSpeculationROCm(t *testing.T) {
 // resolve it: draft-mtp, n_max 3, p_min 0. cfg.Speculation is the literal
 // "draft" mode string, not a config.Speculation* constant — that constant is
 // internal/config's to add; this render-layer fixture only needs the string.
-func draftFixtureInput(t *testing.T, backend string) RenderInput {
-	t.Helper()
+func draftFixtureInput() RenderInput {
 	in := fixtureInput()
-	if backend == "rocm" {
-		in = rocmFixtureInput(t)
-	}
 	in.Cfg.Speculation = "draft"
 	in.Speculation = &inference.SpeculationSpec{
 		Mode:      "draft",
@@ -718,19 +611,10 @@ func draftFixtureInput(t *testing.T, backend string) RenderInput {
 	return in
 }
 
-// TestRenderSpeculationDraftVulkan: the Vulkan unit rendered with the draft
-// descriptor matches the new append-only golden (ADR-0009).
-func TestRenderSpeculationDraftVulkan(t *testing.T) {
-	units, err := Render(draftFixtureInput(t, "vulkan"))
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	goldenCompare(t, "villa-llama-draft.container.golden", unitByName(t, units, "villa-llama.container").Text)
-}
-
-// TestRenderSpeculationDraftROCm: the same draft delta on the ROCm unit.
+// TestRenderSpeculationDraftROCm: the ROCm unit rendered with the draft descriptor
+// matches its append-only golden (ADR-0009).
 func TestRenderSpeculationDraftROCm(t *testing.T) {
-	units, err := Render(draftFixtureInput(t, "rocm"))
+	units, err := Render(draftFixtureInput())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -752,7 +636,7 @@ func TestRenderNilSpeculationIsByteIdentical(t *testing.T) {
 // speculation off even when the primary unit has it on: a resident model has no
 // qualification of its own in the render input, so claiming one would be a guess.
 func TestRenderResidentUnitsIgnoreSpeculation(t *testing.T) {
-	in := speculationFixtureInput(t, "vulkan")
+	in := speculationFixtureInput()
 	in.Resident = []ResidentUnit{{Model: "alt", ModelFile: "alt.gguf", Ctx: 8192, Port: 8081}}
 	units, err := Render(in)
 	if err != nil {

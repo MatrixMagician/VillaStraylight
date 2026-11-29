@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/MatrixMagician/VillaStraylight/internal/backendswap"
 	"github.com/MatrixMagician/VillaStraylight/internal/bench"
 	"github.com/MatrixMagician/VillaStraylight/internal/benchstore"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
@@ -27,9 +26,8 @@ import (
 // pure internal/bench honest-methodology core (Plan 09-02). It holds liveMeasure
 // a clone of backend.go:liveProve that swaps the GenerationProbe for the new
 // llm.Complete per-request timings source while keeping the residency gate — plus the
-// cobra surface (--ab / -n / --warmup / --n-predict / --json), the Result→exit
-// mapping, and liveBenchDeps (the seam-wiring template, --ab Switch/Restore delegating
-// to backendswap.Run, LOCKED — never re-implement switching).
+// cobra surface (-n / --warmup / --n-predict / --json), the Result→exit mapping, and
+// liveBenchDeps. It benches the running backend and never switches it.
 //
 // CRITICAL — backend-marker discipline: this file must stay LITERAL-FREE of
 // backend marker tokens (the per-backend residency device token, the HSA override env
@@ -52,7 +50,7 @@ const benchBusySampleInterval = 100 * time.Millisecond
 
 // benchPrompt is the fixed prompt every measured run sends (reproducibility,
 // BENCH-02). It is a neutral, deterministic instruction so pp/tg are comparable
-// across runs and across --ab sides. It carries no backend marker.
+// across runs. It carries no backend marker.
 const benchPrompt = "Summarize the water cycle in three concise sentences."
 
 // liveMeasure is the injected per-run measurement (bench.Deps.Measure). It is a clone
@@ -191,20 +189,12 @@ sampleLoop:
 	return rt, v.Status == inference.StatusPass, v.Detail, nil
 }
 
-// liveBenchDeps wires the pure bench core to the real host. Measure is always set
-// (the single-backend, non-disruptive path benches ONLY the running backend).
-// The spec is captured in the Measure closure (the run's flags ride the closure); the
-// caller's SIGINT-cancellable context is threaded through bench.Run into every
-// Measure/Switch/Restore call so a Ctrl-C aborts an in-flight bench, while liveMeasure
-// still derives the per-run load_tensors-hang timeout from it. For --ab ONLY,
-// Switch/Restore/LoadConfig are wired so the flip DELEGATES to
-// backendswap.Run (the LOCKED Phase-8 transactional core, never re-implemented) and
-// the original backend is restored on every exit path. For plain `villa bench`,
-// Switch/Restore/LoadConfig stay nil so the core takes the single-backend branch.
-func liveBenchDeps(ab bool, spec bench.Spec) *bench.Deps {
-	d := &bench.Deps{
-		// Measure benches the currently-configured (running) backend. liveMeasure
-		// re-loads cfg each call so an --ab flip is observed on the next side.
+// liveBenchDeps wires the pure bench core to the real host: Measure benches the
+// running backend, with the run's spec captured in the closure. The caller's
+// SIGINT-cancellable context is threaded through bench.Run into every Measure call,
+// while liveMeasure still derives the per-run load_tensors-hang timeout from it.
+func liveBenchDeps(spec bench.Spec) *bench.Deps {
+	return &bench.Deps{
 		Measure: func(ctx context.Context) (bench.RunTimings, bool, string, error) {
 			cfg, err := config.LoadVilla()
 			if err != nil {
@@ -213,33 +203,6 @@ func liveBenchDeps(ab bool, spec bench.Spec) *bench.Deps {
 			return liveMeasure(ctx, cfg.Backend, spec)
 		},
 	}
-	if !ab {
-		return d
-	}
-
-	// --ab: the flip path. LoadConfig supplies the original backend (the restore
-	// target); Switch/Restore delegate to backendswap.Run (LOCKED). A non-Switched/
-	// non-NoOp Result is surfaced as an error so the core records the side as failed
-	// and the deferred Restore still fires.
-	d.LoadConfig = config.LoadVilla
-	d.Switch = func(_ context.Context, target string) error {
-		return benchBackendSwap(target)
-	}
-	d.Restore = func(_ context.Context, original string) error {
-		// The pure core's deferred Restore is errcheck-suppressed (best-effort), so a
-		// failed restore-to-original would otherwise be SILENT — leaving the user on the
-		// non-default backend with no indication (RESEARCH Pitfall 4). Make it LOUD here,
-		// the only layer that can print, then still return the error for the record.
-		if err := benchBackendSwap(original); err != nil {
-			fmt.Fprintf(os.Stderr,
-				"bench: WARNING — failed to restore original backend %q: %v\n"+
-					"  the stack may still be on the other backend — run `villa backend show` "+
-					"and `villa backend set %s` to recover\n", original, err, original)
-			return err
-		}
-		return nil
-	}
-	return d
 }
 
 // ---------------------------------------------------------------------------
@@ -392,54 +355,24 @@ func captureBenchFingerprint(cfg config.VillaConfig, backend string) benchstore.
 var benchGPUHwmon = detect.GPUHwmon
 
 // benchstoreWrite is the package-level indirection runBench fires AFTER a successful
-// measurement to persist one saved report (BENCH-03). It mirrors benchBackendSwap/benchRun
-// so bench_test.go can drive the write-hook (and its loud-but-non-fatal error path)
+// measurement to persist one saved report (BENCH-03). It mirrors benchRun so
+// bench_test.go can drive the write-hook (and its loud-but-non-fatal error path)
 // without touching XDG or a live host. The default appends via benchstore.Append.
 var benchstoreWrite = func(d benchstore.Deps, r benchstore.SavedReport) error {
 	return benchstore.Append(d, r)
 }
 
-// runBackendSwap delegates a single --ab flip to backendswap.Run via the SAME live
-// seam wiring `villa backend set` uses (liveBackendSwapDeps), mapping the typed Result
-// to an error. This is the LOCKED composition (RESEARCH Pattern 4) — bench MUST NOT
-// touch quadlet/systemd directly — and the swap transaction frame under it takes the
-// stack lock, so a flip waits for a concurrent stack mutation (#250). A clean NoOp
-// (already on target) or a proven Switch is success; any Refused/RolledBack/Err is an
-// error.
-// benchBackendSwap is the package-level indirection the --ab Switch/Restore closures
-// call so bench_test.go can drive the failed-restore WARNING path without a
-// live host. The default is the real runBackendSwap.
-var benchBackendSwap = runBackendSwap
-
-func runBackendSwap(target string) error {
-	res := backendswap.Run(*liveBackendSwapDeps(), target)
-	switch {
-	case res.NoOp, res.Switched:
-		return nil
-	case res.Reason != "":
-		return fmt.Errorf("switch to %s failed at %q: %s", target, res.FailedStep, res.Reason)
-	case res.Err != nil:
-		return fmt.Errorf("switch to %s failed at %q: %w", target, res.FailedStep, res.Err)
-	default:
-		return fmt.Errorf("switch to %s did not complete", target)
-	}
-}
-
 // ---------------------------------------------------------------------------
-// bench noun (BENCH-01/02): `villa bench [--ab] [-n N] [--warmup W] [--n-predict M]
-// [--json]`. Cloned from the backend noun: RunE returns the mapped exit code (body
-// RETURNS the int so tests assert output+code without a subprocess), the Result→exit
-// mapping mirrors runBackendSet, and the live Deps wire every host seam to the proven
-// in-repo primitives.
+// bench noun (BENCH-01/02): `villa bench [-n N] [--warmup W] [--n-predict M]
+// [--json]`. RunE returns the mapped exit code (the body RETURNS the int so tests
+// assert output+code without a subprocess), and the live Deps wire every host seam to
+// the proven in-repo primitives.
 // ---------------------------------------------------------------------------
 
-// newBench builds the `villa bench` noun. Plain `villa bench` measures ONLY the running
-// backend non-disruptively; --ab is the only path that flips, via backendswap.Run,
-// and restores the original.
+// newBench builds the `villa bench` noun. It measures ONLY the running backend,
+// non-disruptively.
 func newBench() *cobra.Command {
 	var (
-		ab        bool
-		abTarget  string
 		reps      int
 		warmup    int
 		nPredict  int
@@ -454,23 +387,21 @@ func newBench() *cobra.Command {
 			"currently-running inference backend over N residency-checked runs (warmup discarded, " +
 			"median ± stddev, identical reproducible spec). pp and tg are reported SEPARATELY — never " +
 			"blended. A run whose GPU residency cannot be proven is VOID (excluded), never a slow pass; " +
-			"too few resident runs is an honest WARN, not a confident band. Plain `bench` is non-disruptive " +
-			"(zero backend flips). --ab additionally flips to the other backend (via the transactional " +
-			"`backend set` core), benches it with the IDENTICAL spec, and ALWAYS restores the original for " +
-			"a per-metric Vulkan-vs-ROCm delta. --json emits the machine-readable contract.",
+			"too few resident runs is an honest WARN, not a confident band. It never restarts or switches " +
+			"anything. --json emits the machine-readable contract.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// BENCH-04 read-only --compare/--list dispatch. These paths NEVER run a
 			// benchmark and NEVER touch the backend, so they reject combination with the
-			// live-measurement flags at the cobra boundary (clone of the --ab-target-requires
-			// --ab precedent shape below). Validate BEFORE building the bench.Spec.
+			// live-measurement flags at the cobra boundary. Validate BEFORE building the
+			// bench.Spec.
 			if asCompare || asList {
 				if asCompare && asList {
 					return fmt.Errorf("bench: --compare and --list are mutually exclusive — pick one")
 				}
-				if ab || abTarget != "" || cmd.Flags().Changed("reps") || cmd.Flags().Changed("warmup") || cmd.Flags().Changed("n-predict") {
+				if cmd.Flags().Changed("reps") || cmd.Flags().Changed("warmup") || cmd.Flags().Changed("n-predict") {
 					return fmt.Errorf("bench: --compare/--list are READ-ONLY (they never run a benchmark or " +
-						"touch the backend) — they cannot be combined with --ab/--ab-target/--reps/--warmup/--n-predict")
+						"touch the backend) — they cannot be combined with --reps/--warmup/--n-predict")
 				}
 				benchCompareRun(cmd, asList, asCompare, asJSON, liveBenchstoreDeps())
 				return nil
@@ -484,31 +415,6 @@ func newBench() *cobra.Command {
 				return fmt.Errorf("bench: --reps and --n-predict must be >= 1 and --warmup must be >= 0 "+
 					"(got --reps=%d --warmup=%d --n-predict=%d)", reps, warmup, nPredict)
 			}
-			// --ab-target plumbing (Option A). The explicit target is only
-			// meaningful for the --ab flip path: reject it without --ab as a usage error
-			// (clearer UX than silently ignoring it).
-			if abTarget != "" && !ab {
-				return fmt.Errorf("bench: --ab-target requires --ab (the explicit comparison " +
-					"backend is only used by the --ab flip)")
-			}
-			// Fail-closed validation: resolve a non-empty --ab-target via
-			// the SINGLE BackendFor resolver BEFORE any switch — a typo is an actionable
-			// error, never a silent flip to a wrong/missing backend.
-			if abTarget != "" {
-				tb, err := inference.BackendFor(abTarget)
-				if err != nil {
-					return fmt.Errorf("bench: invalid --ab-target %q: %w", abTarget, err)
-				}
-				// Reject a target that resolves to the CURRENT backend: backendswap NoOps a
-				// same-backend flip, so side B would measure the SAME backend as side A and the
-				// A/B would report From==To with a meaningless ~run-to-run-noise delta. Compare by
-				// resolved image so a name alias (e.g. "" vs "vulkan") is caught, not just an exact
-				// string match.
-				if cb, cerr := inference.BackendFor(benchConfiguredBackend()); cerr == nil && cb.Image() == tb.Image() {
-					return fmt.Errorf("bench: --ab-target %q resolves to the current backend; --ab compares two "+
-						"DIFFERENT backends (omit --ab-target to compare against the default, or name a different backend)", abTarget)
-				}
-			}
 			spec := bench.Spec{
 				Reps:        reps,
 				Warmup:      warmup,
@@ -518,15 +424,12 @@ func newBench() *cobra.Command {
 				Temp:        benchTemp,
 				Timeout:     benchProveTimeout,
 				MinResident: benchMinResident(reps),
-				ABTarget:    abTarget,
 			}
-			benchRun(cmd, spec, ab, asJSON, liveBenchDeps(ab, spec))
+			benchRun(cmd, spec, asJSON, liveBenchDeps(spec))
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&ab, "ab", false, "also flip to the other backend (via the transactional backend-set core), bench it with the identical spec, and restore the original — for a per-metric A/B delta")
-	cmd.Flags().StringVar(&abTarget, "ab-target", "", "explicit backend the --ab flip measures against (e.g. rocm-6.4.4, rocm-6.4.4-rocwmma, vulkan) for an arbitrary-pair A/B; requires --ab; empty uses the rocm<->vulkan default flip")
-	cmd.Flags().IntVarP(&reps, "reps", "n", 5, "number of residency-checked (counted) runs per side")
+	cmd.Flags().IntVarP(&reps, "reps", "n", 5, "number of residency-checked (counted) runs")
 	cmd.Flags().IntVar(&warmup, "warmup", 1, "number of leading runs measured then discarded (cache/JIT warm)")
 	cmd.Flags().IntVar(&nPredict, "n-predict", 128, "fixed max_tokens every run requests (reproducibility)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit the bench result as JSON (the frozen pp/tg-separate contract)")
@@ -559,14 +462,13 @@ func benchMinResident(reps int) int {
 
 // benchEntry is the `bench --json` shape — the FROZEN Phase-10 read contract. pp and tg
 // tok/s are TWO SEPARATE keys per side (prompt_per_sec / predicted_per_sec with their
-// stddevs), never a blended figure. The AB block (and its per-metric deltas) is present
-// only for --ab. It carries ONLY numeric timings + Kept/Void + the stated conditions
-// never the prompt or sampling internals beyond the reproducible spec.
+// stddevs), never a blended figure. It carries ONLY numeric timings + Kept/Void + the
+// stated conditions, never the prompt or sampling internals beyond the reproducible
+// spec. Mode is always "single" since `--ab` went (ADR-0048).
 type benchEntry struct {
-	Mode       string          `json:"mode"` // "single" or "ab"
+	Mode       string          `json:"mode"`
 	Conditions benchConditions `json:"conditions"`
 	Single     *benchSide      `json:"single,omitempty"`
-	AB         *benchAB        `json:"ab,omitempty"`
 }
 
 // benchConditions are the stated, reproducible run conditions (BENCH-02).
@@ -597,24 +499,13 @@ type benchSide struct {
 	Drafted int `json:"drafted,omitempty"`
 }
 
-// benchAB is the two-sided comparison: each side's band + the per-metric deltas (B − A,
-// positive = the To backend is faster). pp and tg deltas are SEPARATE keys.
-type benchAB struct {
-	From                 string    `json:"from"`
-	To                   string    `json:"to"`
-	A                    benchSide `json:"a"`
-	B                    benchSide `json:"b"`
-	DeltaPromptPerSec    float64   `json:"delta_prompt_per_sec"`
-	DeltaPredictedPerSec float64   `json:"delta_predicted_per_sec"`
-}
-
 // benchRun is the package-level indirection RunE calls so bench_test.go can capture the
-// constructed bench.Spec (asserting --ab-target plumbing) and assert the fail-closed
-// validation NEVER reaches the run — all without firing os.Exit or touching a live host.
+// constructed bench.Spec and assert the flag validation NEVER reaches the run — all
+// without firing os.Exit or touching a live host.
 // The default runs the real runBench and os.Exit(code)s (the bench noun maps its result to
 // a process exit code); a test override returns the captured code without exiting.
-var benchRun = func(cmd *cobra.Command, spec bench.Spec, ab, asJSON bool, d *bench.Deps) int {
-	code := runBench(cmd, spec, ab, asJSON, d)
+var benchRun = func(cmd *cobra.Command, spec bench.Spec, asJSON bool, d *bench.Deps) int {
+	code := runBench(cmd, spec, asJSON, d)
 	os.Exit(code)
 	return code // unreachable in the default; satisfies the signature for test overrides
 }
@@ -623,9 +514,8 @@ var benchRun = func(cmd *cobra.Command, spec bench.Spec, ab, asJSON bool, d *ben
 // (refuse-with-remediation if none), runs the pure bench core, and maps the typed
 // Result to an exit code + rendered output. The body RETURNS the int (no os.Exit) so
 // tests assert output+code without a subprocess. Exit mapping: no running endpoint →
-// exitBlocked (1); void-exhaustion → exitWarn (2); clean delta → exitPass (0); a
-// non-methodology Err (e.g. an --ab LoadConfig/flip error) → exitBlocked.
-func runBench(cmd *cobra.Command, spec bench.Spec, ab, asJSON bool, d *bench.Deps) int {
+// exitBlocked (1); void-exhaustion → exitWarn (2); clean band → exitPass (0).
+func runBench(cmd *cobra.Command, spec bench.Spec, asJSON bool, d *bench.Deps) int {
 	out := cmd.OutOrStdout()
 	errOut := cmd.ErrOrStderr()
 
@@ -639,22 +529,12 @@ func runBench(cmd *cobra.Command, spec bench.Spec, ab, asJSON bool, d *bench.Dep
 
 	res := bench.Run(cmd.Context(), *d, spec)
 
-	// A non-methodology failure (distinct from a void-exhaustion WARN): surface and block.
-	if res.Err != nil {
-		fmt.Fprintf(errOut, "bench: %v\n", res.Err)
-		return exitBlocked
-	}
+	// The pure core leaves res.Backend empty (it is config-unaware), so the header and
+	// `--json single.backend` would read `backend ():` / "". Name the measured backend
+	// from the configured-backend seam here, in the cmd layer.
+	res.Backend = benchConfiguredBackend()
 
-	// Single-mode label: the pure core leaves res.Backend empty (it is config-unaware),
-	// so the single-side header/`--json single.backend` would read `backend ():` / "".
-	// Name the measured backend from the configured-backend seam here, in the cmd layer.
-	// Single path ONLY (`!ab`): the --ab branch labels its sides from res.AB.From/To and
-	// must not read res.Backend, so leave it untouched there.
-	if !ab {
-		res.Backend = benchConfiguredBackend()
-	}
-
-	entry := benchEntryFromResult(res, ab, spec)
+	entry := benchEntryFromResult(res, spec)
 
 	if asJSON {
 		enc := json.NewEncoder(out)
@@ -672,7 +552,7 @@ func runBench(cmd *cobra.Command, spec bench.Spec, ab, asJSON bool, d *bench.Dep
 	// (VoidExhausted=true is recorded) — so the hook fires on BOTH the exitPass and
 	// exitWarn paths below. The write is loud-but-non-fatal: a failure is a stderr WARN
 	// that NEVER changes the measurement's exit code (the band is the load-bearing output).
-	persistBenchReport(errOut, res, ab, spec)
+	persistBenchReport(errOut, res, spec)
 
 	// Void-exhaustion → honest WARN (exitWarn), not a confident band.
 	if res.VoidExhausted {
@@ -688,8 +568,7 @@ func runBench(cmd *cobra.Command, spec bench.Spec, ab, asJSON bool, d *bench.Dep
 // bench_test.go can drive the single-mode label without a live host (runBench stays
 // drivable with a stubbed bench.Deps and no live config). The default reads
 // config.LoadVilla().Backend, returning "" on a load error — it NEVER panics and NEVER
-// fabricates a backend name. Single-mode-only: runBench guards the assignment with
-// `if !ab` so the --ab branch (which labels sides from res.AB.From/To) is untouched.
+// fabricates a backend name.
 var benchConfiguredBackend = func() string {
 	cfg, err := config.LoadVilla()
 	if err != nil {
@@ -719,29 +598,13 @@ var benchEndpointReachable = func() bool {
 
 // benchEntryFromResult maps the pure bench.Result into the typed --json/render entry,
 // carrying pp and tg SEPARATELY end-to-end.
-func benchEntryFromResult(res bench.Result, ab bool, spec bench.Spec) benchEntry {
+func benchEntryFromResult(res bench.Result, spec bench.Spec) benchEntry {
 	conds := benchConditions{
 		Warmup:   spec.Warmup,
 		Reps:     spec.Reps,
 		NPredict: spec.NPredict,
 		Seed:     spec.Seed,
 		Temp:     spec.Temp,
-	}
-	if ab && res.AB != nil {
-		a := sideFromStats(res.AB.From, res.AB.A)
-		b := sideFromStats(res.AB.To, res.AB.B)
-		return benchEntry{
-			Mode:       "ab",
-			Conditions: conds,
-			AB: &benchAB{
-				From:                 res.AB.From,
-				To:                   res.AB.To,
-				A:                    a,
-				B:                    b,
-				DeltaPromptPerSec:    res.AB.DeltaPP,
-				DeltaPredictedPerSec: res.AB.DeltaTG,
-			},
-		}
 	}
 	side := sideFromStats(res.Backend, res.Single)
 	return benchEntry{
@@ -773,12 +636,13 @@ func sideFromStats(backend string, s bench.Stats) benchSide {
 }
 
 // savedReportFromResult folds the SAME pure bench.Result data benchEntryFromResult maps
-// into the benchstore on-disk types (Plan 14-01): Mode single/ab, the reproducible
-// SavedSpec, the per-side SavedSide(s) with pp/tg SEPARATE (cloning sideFromStats), the
-// SavedAB per-metric deltas, the VoidExhausted/Reason residency-void state, and the
-// cmd-tier-captured Fingerprint. The benched backend is carried via fp.Backend (set by the
-// caller) and the side labels; no backend marker literal is introduced here.
-func savedReportFromResult(res bench.Result, ab bool, spec bench.Spec, fp benchstore.Fingerprint) benchstore.SavedReport {
+// into the benchstore on-disk types (Plan 14-01): Mode single, the reproducible
+// SavedSpec, the SavedSide with pp/tg SEPARATE (cloning sideFromStats), the
+// VoidExhausted/Reason residency-void state, and the cmd-tier-captured Fingerprint.
+// The benched backend is carried via fp.Backend (set by the caller) and the side
+// label; no backend marker literal is introduced here. benchstore keeps its ab fields
+// so a report saved by an older `--ab` stays readable.
+func savedReportFromResult(res bench.Result, spec bench.Spec, fp benchstore.Fingerprint) benchstore.SavedReport {
 	savedSpec := benchstore.SavedSpec{
 		Prompt:   spec.Prompt,
 		Reps:     spec.Reps,
@@ -786,27 +650,12 @@ func savedReportFromResult(res bench.Result, ab bool, spec bench.Spec, fp benchs
 		NPredict: spec.NPredict,
 		Seed:     spec.Seed,
 		Temp:     spec.Temp,
-		ABTarget: spec.ABTarget,
 	}
 	report := benchstore.SavedReport{
 		Spec:          savedSpec,
 		VoidExhausted: res.VoidExhausted,
 		Reason:        res.Reason,
 		Fingerprint:   fp,
-	}
-	if ab && res.AB != nil {
-		a := savedSideFromStats(res.AB.From, res.AB.A)
-		b := savedSideFromStats(res.AB.To, res.AB.B)
-		report.Mode = "ab"
-		report.AB = &benchstore.SavedAB{
-			From:                 res.AB.From,
-			To:                   res.AB.To,
-			A:                    a,
-			B:                    b,
-			DeltaPromptPerSec:    res.AB.DeltaPP,
-			DeltaPredictedPerSec: res.AB.DeltaTG,
-		}
-		return report
 	}
 	side := savedSideFromStats(res.Backend, res.Single)
 	report.Mode = "single"
@@ -837,17 +686,16 @@ func savedSideFromStats(backend string, s bench.Stats) benchstore.SavedSide {
 
 // persistBenchReport fires the BENCH-03 write-hook AFTER a successful measurement: it
 // loads config (the single source of truth), captures the .Known-guarded fingerprint with
-// the benched backend (single: res.Backend; ab: res.AB.From — the original), folds the
-// Result into a SavedReport, and appends it via the live benchstore seam. A config-load
-// failure OR a write failure is LOUD-but-NON-FATAL: a stderr WARN, NEVER a
-// changed exit code (cloned from liveBenchDeps.Restore). It is called on BOTH the clean
-// and void-exhaustion paths (A5 — persist always, including void runs).
+// the benched backend, folds the Result into a SavedReport, and appends it via the live
+// benchstore seam. A config-load failure OR a write failure is LOUD-but-NON-FATAL: a
+// stderr WARN, NEVER a changed exit code. It is called on BOTH the clean and
+// void-exhaustion paths (A5 — persist always, including void runs).
 //
 // A config-load error must SKIP persistence (not swallow): a zero VillaConfig would make
 // captureBenchFingerprint stamp Model=""/Quant=""/Ctx=0, durably persisting a zeroed
 // fingerprint that later auto-selects/compares against another empty-fingerprint record
 // — a quieter "fabricate identity". Skip-with-WARN instead of polluting the store.
-func persistBenchReport(errOut io.Writer, res bench.Result, ab bool, spec bench.Spec) {
+func persistBenchReport(errOut io.Writer, res bench.Result, spec bench.Spec) {
 	cfg, err := config.LoadVilla()
 	if err != nil {
 		fmt.Fprintf(errOut,
@@ -856,14 +704,8 @@ func persistBenchReport(errOut io.Writer, res bench.Result, ab bool, spec bench.
 				"would not be honestly comparable, so it was NOT persisted\n", err)
 		return
 	}
-	backend := res.Backend
-	if ab && res.AB != nil {
-		// Record the original backend as the fingerprint axis for an --ab run (the
-		// from-side); Backend is presentation-only and never a comparability blocker.
-		backend = res.AB.From
-	}
-	fp := captureBenchFingerprint(cfg, backend)
-	report := savedReportFromResult(res, ab, spec, fp)
+	fp := captureBenchFingerprint(cfg, res.Backend)
+	report := savedReportFromResult(res, spec, fp)
 	if err := benchstoreWrite(liveBenchstoreDeps(), report); err != nil {
 		fmt.Fprintf(errOut,
 			"bench: WARNING — failed to persist saved report: %v\n"+
@@ -873,7 +715,7 @@ func persistBenchReport(errOut io.Writer, res bench.Result, ab bool, spec bench.
 
 // renderBench writes the human table: per side, pp tok/s (median ± stddev) and tg tok/s
 // (median ± stddev) as TWO SEPARATE figures (never one blended number), plus Kept/Void
-// and the stated conditions. For --ab it also shows Δpp and Δtg, each its own figure.
+// and the stated conditions.
 func renderBench(w io.Writer, e benchEntry) {
 	fmt.Fprintf(w, "conditions: warmup=%d reps=%d n_predict=%d seed=%d temp=%g\n\n",
 		e.Conditions.Warmup, e.Conditions.Reps, e.Conditions.NPredict, e.Conditions.Seed, e.Conditions.Temp)
@@ -891,15 +733,6 @@ func renderBench(w io.Writer, e benchEntry) {
 		}
 	}
 
-	if e.Mode == "ab" && e.AB != nil {
-		writeSide("A", e.AB.A)
-		fmt.Fprintln(w)
-		writeSide("B", e.AB.B)
-		fmt.Fprintf(w, "\ndelta (%s -> %s):\n", e.AB.From, e.AB.To)
-		fmt.Fprintf(w, "  Δpp tok/s: %+8.2f\n", e.AB.DeltaPromptPerSec)
-		fmt.Fprintf(w, "  Δtg tok/s: %+8.2f\n", e.AB.DeltaPredictedPerSec)
-		return
-	}
 	if e.Single != nil {
 		writeSide("backend", *e.Single)
 	}

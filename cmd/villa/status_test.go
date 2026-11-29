@@ -37,8 +37,8 @@ import (
 func loopbackUnits(t *testing.T) []orchestrate.Unit {
 	t.Helper()
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
-		Cfg:       config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan"},
+		Backend:   inference.ROCmBackendForTest(),
+		Cfg:       config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm"},
 		ModelFile: "qwen3.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",
 	})
@@ -348,9 +348,9 @@ func TestStatusJSONGolden(t *testing.T) {
 func memoryStatusCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()
 	// Pin the Vulkan backend explicitly: this fixture is rendered with
-	// inference.VulkanBackend() and asserts against a Vulkan0 residency journal, so it
+	// inference.ROCmBackendForTest() and asserts against a Vulkan0 residency journal, so it
 	// must NOT inherit whatever DefaultVillaConfig's backend happens to be (now rocm).
-	cfg.Backend = "vulkan"
+	cfg.Backend = "rocm"
 	cfg.Model = "qwen3"
 	cfg.Quant = "Q4"
 	cfg.Ctx = 131072
@@ -366,7 +366,7 @@ func memoryStatusCfg() config.VillaConfig {
 func memoryLoopbackUnits(t *testing.T) []orchestrate.Unit {
 	t.Helper()
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
+		Backend:   inference.ROCmBackendForTest(),
 		Cfg:       memoryStatusCfg(),
 		ModelFile: "qwen3.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",
@@ -453,8 +453,8 @@ func TestStatusJSONGoldenMemoryOn(t *testing.T) {
 func webSearchStatusCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()
 	// Pin the Vulkan backend explicitly (see memoryStatusCfg): rendered with
-	// inference.VulkanBackend() against a Vulkan0 residency journal.
-	cfg.Backend = "vulkan"
+	// inference.ROCmBackendForTest() against a Vulkan0 residency journal.
+	cfg.Backend = "rocm"
 	cfg.Model = "qwen3"
 	cfg.Quant = "Q4"
 	cfg.Ctx = 131072
@@ -471,7 +471,7 @@ func webSearchStatusCfg() config.VillaConfig {
 func webSearchLoopbackUnits(t *testing.T) []orchestrate.Unit {
 	t.Helper()
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:       inference.VulkanBackend(),
+		Backend:       inference.ROCmBackendForTest(),
 		Cfg:           webSearchStatusCfg(),
 		ModelFile:     "qwen3.gguf",
 		ModelsDir:     "/home/villa/.local/share/villa/models",
@@ -547,8 +547,8 @@ func TestStatusJSONGoldenWebSearchOn(t *testing.T) {
 func codingStatusCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()
 	// Pin the Vulkan backend explicitly (see memoryStatusCfg): rendered with
-	// inference.VulkanBackend() against a Vulkan0 residency journal.
-	cfg.Backend = "vulkan"
+	// inference.ROCmBackendForTest() against a Vulkan0 residency journal.
+	cfg.Backend = "rocm"
 	cfg.Model = "qwen3"
 	cfg.Quant = "Q4"
 	cfg.Ctx = 131072

@@ -50,7 +50,7 @@ func TestPollDoctorProjectsNonPassAndDrivesNoProof(t *testing.T) {
 		NetworkInternal:      func() (map[string]bool, error) { return nil, errors.New("podman not reachable") },
 		ReadToolsVerifyState: func() *verifystate.State { return nil },
 	}
-	cfg := config.VillaConfig{Backend: "vulkan", MemoryEnabled: true}
+	cfg := config.VillaConfig{Backend: "rocm", MemoryEnabled: true}
 
 	v := pollDoctor(cfg, deps)
 

@@ -58,7 +58,7 @@ func TestRunningServerOffloadVerdict(t *testing.T) {
 				Props:        tc.props,
 				GTTUsedBytes: tc.gtt,
 				WeightBytes:  testWeightBytes,
-				Markers:      VulkanBackend().ResidencyProof(),
+				Markers:      VulkanMarkers(),
 				// GPUBusyPercent left UNSET (zero value = typed-Unknown) so the busy
 				// fold is SKIPPED and these Vulkan verdicts stay byte-identical.
 			})
@@ -81,7 +81,7 @@ func TestRunningServerBusySignalFold(t *testing.T) {
 		t.Fatal(err)
 	}
 	gttUsed := detect.GTTUsedBytesForTest(drm)
-	markers := VulkanBackend().ResidencyProof()
+	markers := VulkanMarkers()
 
 	base := func(busy detect.Int) RunningOffloadInput {
 		return RunningOffloadInput{
@@ -126,7 +126,7 @@ func TestRunningServerBusyFoldPreservesContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	gttUsed := detect.GTTUsedBytesForTest(drm)
-	markers := VulkanBackend().ResidencyProof()
+	markers := VulkanMarkers()
 
 	in := RunningOffloadInput{
 		JournalText:    vulkanJournal,
@@ -279,7 +279,7 @@ func TestScrapeLoadTensorsResidencyFault(t *testing.T) {
 	vulkanJournal := readFixture(t, "load_tensors_vulkan.txt")
 
 	// Vulkan markers (empty FaultString) → fault scan is a no-op → PASS.
-	if r := scrapeLoadTensorsResidency(vulkanJournal, VulkanBackend().ResidencyProof(), false); r.Status != StatusPass {
+	if r := scrapeLoadTensorsResidency(vulkanJournal, VulkanMarkers(), false); r.Status != StatusPass {
 		t.Fatalf("vulkan residency status = %s, want PASS (fault scan must be a no-op)", r.Status)
 	}
 
@@ -408,7 +408,7 @@ func TestRunningServerOffloadPropsDrift(t *testing.T) {
 		WeightBytes:   testWeightBytes,
 		ConfigModel:   "/models/qwen3.gguf",
 		ConfigContext: 131072,
-		Markers:       VulkanBackend().ResidencyProof(),
+		Markers:       VulkanMarkers(),
 	})
 	if v.Status != StatusWarn {
 		t.Fatalf("props drift status = %s, want WARN (detail: %s)", v.Status, v.Detail)
@@ -422,7 +422,7 @@ func TestRunningServerOffloadPropsDrift(t *testing.T) {
 		Props:        nil,
 		GTTUsedBytes: gttUsed,
 		WeightBytes:  testWeightBytes,
-		Markers:      VulkanBackend().ResidencyProof(),
+		Markers:      VulkanMarkers(),
 	})
 	if v2.Status != StatusPass {
 		t.Fatalf("nil props status = %s, want PASS (props is corroboration only; detail: %s)", v2.Status, v2.Detail)

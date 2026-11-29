@@ -37,7 +37,7 @@ func coderFit() recommend.Recommendation {
 }
 
 // chosen is the backend-preserved predicate the command tier supplies.
-func chosen(name string) bool { return name == "vulkan" || name == "rocm" }
+func chosen(name string) bool { return name == "rocm" || name == "rocm-10.0" }
 
 // TestFlagsTurnSubsystemsOnNeverOff is the asymmetry that makes opt-in safe. A flag
 // enables a subsystem for this run and persists the choice; nothing on the command
@@ -130,7 +130,7 @@ func TestCodingModeRequiresACoderToServe(t *testing.T) {
 // must survive an install; resetting them to seed values would be silent data loss.
 func TestPlanPreservesPersistedCustomisation(t *testing.T) {
 	persisted := config.VillaConfig{
-		Backend:        "vulkan",
+		Backend:        "rocm",
 		EmbeddingModel: "custom-embed",
 		EmbeddingDim:   1024,
 		DashboardPort:  9999,
@@ -166,9 +166,9 @@ func TestPlanTakesTheRecommendedSelection(t *testing.T) {
 // re-render the inference unit to the default image.
 func TestBackendChoiceIsPreservedNotReverted(t *testing.T) {
 	t.Run("a deliberately-chosen backend survives a re-install", func(t *testing.T) {
-		plan := AssemblePlan(config.VillaConfig{Backend: "vulkan"}, ResolveGates(config.VillaConfig{Backend: "vulkan"}, Opts{}, fit()), fit(), chosen)
-		if plan.Config.Backend != "vulkan" {
-			t.Errorf("Backend = %q, want the persisted vulkan preserved", plan.Config.Backend)
+		plan := AssemblePlan(config.VillaConfig{Backend: "rocm-10.0"}, ResolveGates(config.VillaConfig{Backend: "rocm-10.0"}, Opts{}, fit()), fit(), chosen)
+		if plan.Config.Backend != "rocm-10.0" {
+			t.Errorf("Backend = %q, want the persisted rocm-10.0 preserved", plan.Config.Backend)
 		}
 		if !plan.BackendPreserved {
 			t.Error("BackendPreserved must report that the choice was kept")
@@ -176,8 +176,8 @@ func TestBackendChoiceIsPreservedNotReverted(t *testing.T) {
 	})
 
 	t.Run("adding an addon does not revert the backend", func(t *testing.T) {
-		plan := AssemblePlan(config.VillaConfig{Backend: "vulkan"}, ResolveGates(config.VillaConfig{Backend: "vulkan"}, Opts{CodingAgent: true}, coderFit()), coderFit(), chosen)
-		if plan.Config.Backend != "vulkan" {
+		plan := AssemblePlan(config.VillaConfig{Backend: "rocm-10.0"}, ResolveGates(config.VillaConfig{Backend: "rocm-10.0"}, Opts{CodingAgent: true}, coderFit()), coderFit(), chosen)
+		if plan.Config.Backend != "rocm-10.0" {
 			t.Errorf("`install --coding-agent` reverted the backend to %q", plan.Config.Backend)
 		}
 	})

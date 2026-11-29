@@ -28,11 +28,11 @@ func TestUpKeepsCodingModeTheWayEnterRendersIt(t *testing.T) {
 		cfg  config.VillaConfig
 	}{
 		{"swap residency", config.VillaConfig{
-			Model: "qwen3.6-35b-a3b", Quant: "UD-Q4_K_M", Ctx: 8192, Backend: "vulkan",
+			Model: "qwen3.6-35b-a3b", Quant: "UD-Q4_K_M", Ctx: 8192, Backend: "rocm",
 			CodingMode: true, CoderModel: "qwen3-coder-30b-a3b", CoderAgentCtx: 65536,
 		}},
 		{"shared residency", config.VillaConfig{
-			Model: "qwen3.6-35b-a3b", Quant: "UD-Q4_K_M", Ctx: 8192, Backend: "vulkan",
+			Model: "qwen3.6-35b-a3b", Quant: "UD-Q4_K_M", Ctx: 8192, Backend: "rocm",
 			CodingMode: true, CoderAgentCtx: 32768,
 		}},
 	}

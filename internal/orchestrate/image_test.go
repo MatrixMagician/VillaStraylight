@@ -70,13 +70,7 @@ func TestRenderImageUnit(t *testing.T) {
 // group, env and seccomp override stay on the chat unit: sd-server was measured to
 // place and render under podman's default seccomp profile with the devices alone.
 func TestRenderImageUnitSharesTheChatUnitsDevices(t *testing.T) {
-	in := imageFixtureInput()
-	rocm, err := inference.BackendFor("rocm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.Backend, in.Cfg.Backend = rocm, "rocm"
-	units, err := Render(in)
+	units, err := Render(imageFixtureInput())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}

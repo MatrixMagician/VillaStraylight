@@ -33,8 +33,8 @@ const owuiService = StubOWUIService
 func loopbackUnits(t *testing.T) []orchestrate.Unit {
 	t.Helper()
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
-		Cfg:       config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan"},
+		Backend:   inference.ROCmBackendForTest(),
+		Cfg:       config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm"},
 		ModelFile: "qwen3.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",
 	})
@@ -297,11 +297,11 @@ func TestReadinessFold(t *testing.T) {
 
 // TestRunPopulatesBackendAwareFields proves Run sources the active backend identity
 // from the RESOLVED backend (never a literal), folds the host reading's readiness, and stamps
-// the schema version. With the default vulkan config the backend/image come from
-// inference.BackendFor("vulkan").
+// the schema version. With the default rocm config the backend/image come from
+// inference.BackendFor("rocm").
 func TestRunPopulatesBackendAwareFields(t *testing.T) {
 	d := newDeps(t, loopbackUnits(t))
-	want, err := inference.BackendFor("vulkan")
+	want, err := inference.BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("resolve backend: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestRunPopulatesBackendAwareFields(t *testing.T) {
 func TestRunTakesOneHostReading(t *testing.T) {
 	d := newDeps(t, loopbackUnits(t))
 	d.LoadConfig = func() (config.VillaConfig, error) {
-		return config.VillaConfig{Model: "qwen3", Ctx: 131072, Backend: "vulkan", AgentEnabled: true}, nil
+		return config.VillaConfig{Model: "qwen3", Ctx: 131072, Backend: "rocm", AgentEnabled: true}, nil
 	}
 	reading := detect.HostProfile{
 		KernelVersion: detect.KnownStr("6.18.9", "one reading"),
@@ -374,7 +374,7 @@ func TestRunTakesOneHostReading(t *testing.T) {
 // its client from this run's key rather than the key present when the Deps were
 // wired, and the agent seams are asked because this run's config has the agent on.
 func TestRunHandsSeamsTheConfigItLoaded(t *testing.T) {
-	loaded := config.VillaConfig{Model: "qwen3", Ctx: 131072, Backend: "vulkan", AgentEnabled: true, InferenceSecret: "this-run"}
+	loaded := config.VillaConfig{Model: "qwen3", Ctx: 131072, Backend: "rocm", AgentEnabled: true, InferenceSecret: "this-run"}
 	d := newDeps(t, loopbackUnits(t))
 	d.LoadConfig = func() (config.VillaConfig, error) { return loaded, nil }
 
@@ -572,7 +572,7 @@ func memoryCfg() config.VillaConfig {
 func memoryUnits(t *testing.T) []orchestrate.Unit {
 	t.Helper()
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
+		Backend:   inference.ROCmBackendForTest(),
 		Cfg:       memoryCfg(),
 		ModelFile: "qwen3.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",
@@ -1095,7 +1095,7 @@ func newWebSearchDeps(t *testing.T) Deps {
 	// Render with the web-search-ON config so the searxng/websafe .container units
 	// (and thus their service rows) are actually present in the report.
 	units, err := orchestrate.Render(orchestrate.RenderInput{
-		Backend:   inference.VulkanBackend(),
+		Backend:   inference.ROCmBackendForTest(),
 		Cfg:       wsCfg,
 		ModelFile: "qwen3.gguf",
 		ModelsDir: "/home/villa/.local/share/villa/models",
@@ -1337,7 +1337,7 @@ func TestRunErrPropagates(t *testing.T) {
 // residentCfg is the one-resident-slot world the resident tests share.
 func residentCfg() config.VillaConfig {
 	return config.VillaConfig{
-		Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan",
+		Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm",
 		Resident: []config.ResidentModel{{Model: "coder-x", Quant: "Q4", Ctx: 4096, Port: 8081}},
 	}
 }
@@ -1441,7 +1441,7 @@ func TestRunResidentSeamErrorFailsWholeReport(t *testing.T) {
 // other verb renders; an unwired seam against an image-on config FAILs the whole
 // report naming the seam, and a seam error propagates.
 func TestRunCarriesTheImageModelIntoTheRender(t *testing.T) {
-	cfg := config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan", ImageEnabled: true, ImageModel: "z-image-turbo"}
+	cfg := config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm", ImageEnabled: true, ImageModel: "z-image-turbo"}
 	serve := &orchestrate.ImageServe{DiffusionFile: "z_image_turbo-Q8_0.gguf", Steps: 8, CfgScale: 1, Width: 1024, Height: 1024}
 
 	d := newDeps(t, loopbackUnits(t))
@@ -1474,7 +1474,7 @@ func TestRunCarriesTheImageModelIntoTheRender(t *testing.T) {
 // slots configured, threading the seam through Run produces exactly the report an
 // unwired seam produced, so every existing caller and golden is untouched.
 func TestRunResidentlessReportIsUnchanged(t *testing.T) {
-	cfg := config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan"}
+	cfg := config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm"}
 	wired := Run(residentDeps(t, cfg))
 	d := residentDeps(t, cfg)
 	d.ResidentUnits = nil
@@ -1515,7 +1515,7 @@ func TestReportCarriesSpeculation(t *testing.T) {
 // never a fabricated task).
 func TestRunLastTask(t *testing.T) {
 	sandboxCfg := func(on bool) config.VillaConfig {
-		return config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "vulkan", WorkspaceAgent: on}
+		return config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm", WorkspaceAgent: on}
 	}
 	record := &LastTaskInfo{ID: "20260910-120115-4f2a", State: "done", FinishedAt: "2026-09-10T12:04:02Z"}
 

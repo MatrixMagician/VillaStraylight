@@ -7,10 +7,10 @@
 //   - Runner   — HOW the server is started/stopped/health-probed and how its
 //     stderr is captured. The container implementation (runner_podman.go) shells
 //     to the rootless `podman` CLI with fixed-arg exec.Command.
-//   - Backend  — WHICH GPU backend/image/flag-set/device-args apply. The Vulkan
-//     RADV implementation (backend_vulkan.go) is the ONLY file in the package that
-//     holds the image literal, /dev/dri device args, and mandatory Strix Halo
-//     flags. ROCm/Metal backends slot in here later without touching callers.
+//   - Backend  — WHICH GPU backend/image/flag-set/device-args apply. The ROCm
+//     implementation (backend_rocm.go) is the ONLY file in the package that holds
+//     the image literal and device args; llama_server.go holds the mandatory Strix
+//     Halo flags. A Metal backend slots in here later without touching callers.
 //
 // It is a pure library in the same sense as internal/preflight: it NEVER calls
 // os.Exit and NEVER prints. Exit-code mapping and table/JSON rendering live in the
@@ -50,9 +50,9 @@ type Runner interface {
 // Backend abstracts which GPU backend applies: the container image, the mandatory
 // runtime flag set, and the device/group/security args needed to expose the iGPU.
 // It is the seam protects — every backend literal lives behind it, never in
-// a caller. The Vulkan RADV implementation is backendVulkan in backend_vulkan.go.
+// a caller. The one implementation is backendROCm in backend_rocm.go (ADR-0048).
 type Backend interface {
-	// Name is a short backend identifier (e.g. "vulkan") for provenance/--json.
+	// Name is a short backend identifier (e.g. "rocm") for provenance/--json.
 	Name() string
 	// Image is the digest-pinned container image the runner pulls/runs.
 	Image() string
@@ -69,10 +69,6 @@ type Backend interface {
 	// (running_offload.go) are both parameterized by it, so a ROCm backend slots in
 	// without re-rolling the offload math or leaking its tokens to callers.
 	ResidencyProof() ResidencyMarkers
-	// ServesSpeculation reports whether this image's llama.cpp build accepts the
-	// speculative-decoding flags. False means a rendered --spec-type crash-loops
-	// the unit, so a swap that would render one must refuse first.
-	ServesSpeculation() bool
 }
 
 // ResidencyMarkers is the backend-owned, log-shape-only descriptor that drives BOTH

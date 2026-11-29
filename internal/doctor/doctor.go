@@ -16,7 +16,7 @@
 //   - COMPOSITION ONLY: it never re-implements a probe a shipped core produces.
 //   - Backend marker literals stay behind the inference seam: doctor consumes
 //     inference.Verdict values OPAQUELY (Status/Detail/Remediation only) and routes
-//     ROCm-family backends via inference.IsROCmFamily — never typing Vulkan0/ROCm0/
+//     the backend through inference.BackendFor — never typing ROCm0/
 //     image tags (TestSeamGrepGate walks internal/).
 //
 // Severity / exit mapping (Pitfall 1 — the shipped preflight constants are
@@ -455,11 +455,11 @@ func statusRank(s string) int {
 // drift are answered here, from raw reads. It is pure: every host touch is a Deps
 // seam and it never exits or prints.
 //
-// Residency-supersession (step 4a): when ROCm residency is PROVEN (ROCm-family backend
-// + a service with OffloadApplies + a confident offload StatusPass), every WARN-status
+// Residency-supersession (step 4a): when ROCm residency is PROVEN (a service
+// with OffloadApplies + a confident offload StatusPass), every WARN-status
 // ROCm host-prep finding on ROCM-PRE-firmware/-hsa/-image is kept VISIBLE but no longer
 // raises the worst-wins rank — restoring the DOCTOR-01 "exit 0 = healthy" contract on the
-// opt-in ROCm path (13-UAT.md Test 1). This is predominantly the structural typed-Unknown
+// ROCm path (13-UAT.md Test 1). This is predominantly the structural typed-Unknown
 // "could-not-evaluate off-host" advisories, but ALSO the Known sub-floor-firmware WARN:
 // the doctor layer consumes CheckResult opaquely and cannot distinguish the two, and a
 // proven residency empirically moots a sub-floor concern anyway. The downgrade matches the
@@ -469,33 +469,41 @@ func statusRank(s string) int {
 func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	var findings []Finding
 
-	// 1. HOST CONDITIONS — re-run the read-only preflight host-prep gate against the
-	// running host, routed by the configured backend (ROCm-family → RunROCm).
+	// 0. A removed backend name config.toml still holds (ADR-0048): the stack is
+	// judged as rocm, which is what the next stack apply writes.
+	if cfg.RemovedBackend != "" {
+		findings = append(findings, Finding{
+			ID:          "backend",
+			Name:        "Inference backend",
+			Tier:        tierWarn,
+			Status:      statusWarn,
+			Detail:      fmt.Sprintf("config.toml names the removed backend %q; villa reads it as \"rocm\" (ROCm 10.0, ADR-0048)", cfg.RemovedBackend),
+			Remediation: "run `villa up` to write backend = \"rocm\" under the residency proof",
+			Provenance:  "config.VillaConfig.RemovedBackend",
+		})
+	}
+
+	// 1. HOST CONDITIONS — re-run the read-only ROCm host-prep gate against the
+	// running host. It evaluates the ACTUAL running ROCm image (a denied running image
+	// → confident FAIL, never swallowed by the supersession; see fold step 4a),
+	// resolved only through the inference seam. A backend that does not resolve fails
+	// closed as its own BLOCK finding — never the un-evaluated "no image requested"
+	// WARN, which the residency-supersession could then swallow.
 	profile := d.Probe()
-	var checks []preflight.CheckResult
-	if inference.IsROCmFamily(cfg.Backend) {
-		// Evaluate the ACTUAL running ROCm image (a denied running image → confident
-		// FAIL, never swallowed by the supersession; see fold step 4a). It is resolved
-		// only through the inference seam. A backend that IsROCmFamily but does not
-		// resolve fails closed as its own BLOCK finding — never the un-evaluated "no
-		// image requested" WARN, which the residency-supersession could then swallow.
-		checks = preflight.RunROCm(profile)
-		if b, err := inference.BackendFor(cfg.Backend); err != nil {
-			findings = append(findings, Finding{
-				ID:          "backend",
-				Name:        "Inference backend",
-				Tier:        tierBlock,
-				Status:      statusFail,
-				Detail:      "could not resolve the ROCm backend image: " + err.Error(),
-				Remediation: "fix the backend field in config.toml (`villa backend set`), then re-run `villa doctor`",
-				Provenance:  "inference.BackendFor",
-				Raw:         err.Error(),
-			})
-		} else {
-			checks = preflight.RunROCmForImage(profile, b.Image())
-		}
+	checks := preflight.RunROCm(profile)
+	if b, err := inference.BackendFor(cfg.Backend); err != nil {
+		findings = append(findings, Finding{
+			ID:          "backend",
+			Name:        "Inference backend",
+			Tier:        tierBlock,
+			Status:      statusFail,
+			Detail:      "could not resolve the ROCm backend image: " + err.Error(),
+			Remediation: "set backend = \"rocm\" in config.toml, then re-run `villa doctor`",
+			Provenance:  "inference.BackendFor",
+			Raw:         err.Error(),
+		})
 	} else {
-		checks = preflight.Run(profile)
+		checks = preflight.RunROCmForImage(profile, b.Image())
 	}
 	for _, c := range checks {
 		findings = append(findings, findingFromCheck(c))
@@ -555,7 +563,7 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// HealthDown / unevaluable signal degrades to a typed-Unknown WARN.
 	//
 	// rocmResidencyProven keys the residency-supersession step (4a) below: it is true
-	// only when the configured backend is ROCm-family AND some service has OffloadApplies
+	// only when some service has OffloadApplies
 	// AND its offload Verdict is a CONFIDENT StatusPass. Gating on OffloadApplies (not just
 	// the Status) is load-bearing: StatusPass is iota 0, so a zero-value Verdict on a
 	// non-offload service must NEVER spuriously prove residency.
@@ -601,7 +609,7 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 			findings = append(findings, healthFinding(s))
 			if s.OffloadApplies {
 				findings = append(findings, offloadFinding(s))
-				if inference.IsROCmFamily(cfg.Backend) && s.Offload.Status == inference.StatusPass {
+				if s.Offload.Status == inference.StatusPass {
 					rocmResidencyProven = true
 				}
 			}
@@ -751,7 +759,7 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 	// 4. WORST-WINS FOLD — any FAIL → "FAIL"; else any WARN → "WARN"; else "PASS".
 	//
 	// 4a. RESIDENCY SUPERSESSION (the gap-closure rule, 13-UAT.md Test 1 / DOCTOR-01):
-	// when ROCm residency is PROVEN (computed above: ROCm-family backend + OffloadApplies
+	// when ROCm residency is PROVEN (computed above: OffloadApplies
 	// + a confident offload StatusPass), every WARN-status ROCm host-prep finding on
 	// ROCM-PRE-firmware/-hsa/-image is already answered by the proven residency. These are
 	// predominantly the structural "could-not-evaluate off the running host" typed-Unknown
@@ -1065,7 +1073,7 @@ func offloadFinding(s status.ServiceStatus) Finding {
 		// Confident CPU fallback / degraded backend = a real fault (BLOCK FAIL).
 		f.Tier = tierBlock
 		f.Status = statusFail
-		f.Remediation = nonEmpty(v.Remediation, "GPU offload is not happening — check the backend (`villa backend set`) and `villa logs`")
+		f.Remediation = nonEmpty(v.Remediation, "GPU offload is not happening — check `villa preflight --backend rocm` and `villa logs`")
 	default: // StatusWarn — offload could not be EVALUATED
 		f.Tier = tierWarn
 		f.Status = statusWarn
@@ -1097,7 +1105,7 @@ func residencyUnderLoadFinding(v inference.Verdict) Finding {
 		// fault (BLOCK FAIL) — never a false-green over a healthy-looking stack.
 		f.Tier = tierBlock
 		f.Status = statusFail
-		f.Remediation = nonEmpty(v.Remediation, "the chat model fell back to CPU under embedding load — check the backend (`villa backend set`) and `villa logs`")
+		f.Remediation = nonEmpty(v.Remediation, "the chat model fell back to CPU under embedding load — check `villa preflight --backend rocm` and `villa logs`")
 	default: // StatusWarn — residency under load could not be EVALUATED
 		f.Tier = tierWarn
 		f.Status = statusWarn
@@ -1159,7 +1167,7 @@ func agentResidencyFinding(v inference.Verdict) Finding {
 		// (BLOCK FAIL) — never a false-green over a healthy-looking stack.
 		f.Tier = tierBlock
 		f.Status = statusFail
-		f.Remediation = nonEmpty(v.Remediation, "the coder model fell back to CPU under tool-call load — check the backend (`villa backend set`) and `villa logs`")
+		f.Remediation = nonEmpty(v.Remediation, "the coder model fell back to CPU under tool-call load — check `villa preflight --backend rocm` and `villa logs`")
 	default: // StatusWarn — residency under load could not be EVALUATED
 		f.Tier = tierWarn
 		f.Status = statusWarn
@@ -1244,7 +1252,7 @@ func searchResidencyFinding(v inference.Verdict) Finding {
 		// (BLOCK FAIL) — never a false-green over a healthy-looking HTTP-200.
 		f.Tier = tierBlock
 		f.Status = statusFail
-		f.Remediation = nonEmpty(v.Remediation, "the chat model fell back to CPU under search load — check the backend (`villa backend set`) and `villa logs`")
+		f.Remediation = nonEmpty(v.Remediation, "the chat model fell back to CPU under search load — check `villa preflight --backend rocm` and `villa logs`")
 	default: // StatusWarn — residency under search load could not be EVALUATED
 		f.Tier = tierWarn
 		f.Status = statusWarn

@@ -6,20 +6,6 @@ import (
 	"testing"
 )
 
-// TestVulkanGPUAccessIsWhatTheChatUnitRenders: the Vulkan device access is
-// byte-for-byte the pair the Vulkan chat unit's ContainerArgs emits, the DRI node
-// and the keep-groups detail that makes renderD128 openable rootless.
-func TestVulkanGPUAccessIsWhatTheChatUnitRenders(t *testing.T) {
-	gpu := VulkanGPUAccess()
-	args := VulkanBackend().ContainerArgs(RunSpec{ContainerName: "x", ModelFile: "m.gguf", ModelsDir: "/m", ContextLen: 8})
-	if !containsRun(args, gpu.deviceArgs()) {
-		t.Errorf("the Vulkan chat unit's args do not carry %v", gpu.deviceArgs())
-	}
-	if len(gpu.Devices) != 1 || len(gpu.Groups) != 1 || len(gpu.SecurityOpts) != 0 || len(gpu.Env) != 0 {
-		t.Errorf("GPUAccess = %+v, want one device and one group", gpu)
-	}
-}
-
 // TestROCmGPUAccessIsWhatTheChatUnitRenders: villa-image runs under exactly the
 // access the ROCm chat unit was proven with: /dev/kfd and /dev/dri together,
 // keep-groups, seccomp=unconfined and the ordered HSA/hipBLASLt env, as one
