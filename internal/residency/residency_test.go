@@ -29,6 +29,9 @@ type fakeDeps struct {
 
 	// chatDelay holds the generation probe open so the sampler ticks during it.
 	chatDelay time.Duration
+	// partialTokens is how many tokens the probe had streamed when its context
+	// ended; the live probe reports this on a cancelled stream.
+	partialTokens int
 
 	folded    inference.RunningOffloadInput
 	foldCalls int
@@ -57,7 +60,7 @@ func (f *fakeDeps) deps() Deps {
 				select {
 				case <-time.After(f.chatDelay):
 				case <-ctx.Done():
-					return inference.ChatResult{}
+					return inference.ChatResult{Tokens: f.partialTokens, Detail: ctx.Err().Error()}
 				}
 			}
 			return f.chat
@@ -488,5 +491,46 @@ func TestProveCutoverIsProveThenMap(t *testing.T) {
 	f.verdict = inference.Verdict{Status: inference.StatusWarn, Detail: "unevaluable"}
 	if got := ProveCutover(t.Context(), f.deps(), target()); got.Pass() {
 		t.Error("an unevaluable residency verdict must not commit the cutover")
+	}
+}
+
+// TestPostReadyTimeoutStatesWhatVillaObserved: once /health answered, a generation
+// probe that runs past the deadline is reported as what villa saw (ready, did not
+// finish, N tokens streamed) and does NOT name a load hang or CPU fallback, which
+// no residency signal has been read to support yet.
+func TestPostReadyTimeoutStatesWhatVillaObserved(t *testing.T) {
+	f := newFakeDeps()
+	f.chatDelay = time.Hour
+	f.partialTokens = 5
+
+	tgt := target()
+	tgt.ReadyTimeout = 50 * time.Millisecond
+
+	v := Prove(t.Context(), f.deps(), tgt)
+
+	if v.Status != inference.StatusFail {
+		t.Fatalf("status = %v, want FAIL", v.Status)
+	}
+	for _, want := range []string{"/health", "did not finish within", "5 tokens had streamed"} {
+		if !strings.Contains(v.Detail, want) {
+			t.Errorf("detail %q lacks %q", v.Detail, want)
+		}
+	}
+	for _, banned := range []string{"load_tensors", "CPU-fallback"} {
+		if strings.Contains(v.Detail, banned) {
+			t.Errorf("detail %q names %q with no residency signal behind it", v.Detail, banned)
+		}
+	}
+}
+
+// TestStallDetailWithoutCountSaysSo: a client that cannot report streamed tokens
+// yields "no token count available", never an invented number.
+func TestStallDetailWithoutCountSaysSo(t *testing.T) {
+	got := StallDetail(5*time.Minute, 0, false)
+	if !strings.Contains(got, "no token count available") || !strings.Contains(got, "5m0s") {
+		t.Errorf("detail = %q", got)
+	}
+	if strings.Contains(got, "0 tokens") {
+		t.Errorf("detail %q invented a count", got)
 	}
 }

@@ -54,6 +54,23 @@ const DefaultUnitPollInterval = 2 * time.Second
 // from inference's unexported defaultReadyTimeout.
 const DefaultReadyTimeout = 5 * time.Minute
 
+// stallGrace is how long Prove waits, after its deadline, for the cancelled
+// generation probe to report how many tokens it had streamed.
+const stallGrace = 500 * time.Millisecond
+
+// StallDetail is the one wording for a completion that did not finish after the
+// server had answered /health. It states what villa observed and names no cause: a
+// load hang or CPU fallback is a residency-fold finding, and the fold has not run
+// when this fires. counted is false when the client cannot report streamed tokens.
+// Shared by Prove's generation probe and `villa bench`'s per-run timeout.
+func StallDetail(waited time.Duration, tokens int, counted bool) string {
+	n := "no token count available"
+	if counted {
+		n = fmt.Sprintf("%d tokens had streamed when villa gave up", tokens)
+	}
+	return fmt.Sprintf("the server answered /health, but the completion did not finish within %s; %s", waited.Round(time.Millisecond), n)
+}
+
 // Deps is the injectable seam set. Every host-touching action is a func field so
 // the drive protocol is driven from a test with fakes, with no live host.
 type Deps struct {
@@ -177,6 +194,7 @@ func Prove(ctx context.Context, d Deps, t Target) inference.Verdict {
 	// The probe runs in a goroutine and the sampler polls on a ticker while tokens
 	// stream, keeping the max — a single post-probe read can miss a short decode.
 	chatCh := make(chan inference.ChatResult, 1)
+	genStart := time.Now()
 	go func() {
 		chatCh <- d.Generate(deadlineCtx, t.ModelID)
 	}()
@@ -206,7 +224,15 @@ sampleLoop:
 			break sampleLoop
 		case <-ticker.C:
 		case <-deadlineCtx.Done():
-			return fail("generation probe did not complete before timeout (possible load_tensors hang or CPU-fallback stall)")
+			// The probe saw the cancelled context and returns what it had streamed;
+			// give it a short grace to say so.
+			tokens, counted := 0, false
+			select {
+			case chat := <-chatCh:
+				tokens, counted = chat.Tokens, true
+			case <-time.After(stallGrace):
+			}
+			return fail(StallDetail(time.Since(genStart), tokens, counted))
 		}
 	}
 

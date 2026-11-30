@@ -105,6 +105,11 @@ type Stats struct {
 	// Drafted is the number of kept runs with DraftN > 0 — the denominator
 	// MedianAcceptance was computed over.
 	Drafted int
+	// WarmupFailed is how many warmup runs errored (timed out or failed); a warmup is
+	// never counted in the figures, but its failure is evidence about the host.
+	// WarmupDetail is the first failure's detail (or error text), empty when none.
+	WarmupFailed int
+	WarmupDetail string
 }
 
 // Result is the typed outcome of a bench Run (not an exit code) so the cobra caller
@@ -159,12 +164,23 @@ func benchN(ctx context.Context, d Deps, spec Spec, side string) (Stats, bool) {
 	if d.OnSideStart != nil {
 		d.OnSideStart(side, spec)
 	}
-	// Warmup: measure then discard (not residency-gated, never counted).
+	// Warmup: measure then discard (not residency-gated, never counted). Its
+	// outcome is kept: a warmup that errors is recorded, not silently dropped.
+	warmupFailed, warmupDetail := 0, ""
 	for range spec.Warmup {
 		if ctx.Err() != nil {
 			return statsOf(nil), false
 		}
-		_, _, _, _ = d.Measure(ctx)
+		_, _, detail, err := d.Measure(ctx)
+		if err != nil {
+			warmupFailed++
+			if warmupDetail == "" {
+				warmupDetail = detail
+				if warmupDetail == "" {
+					warmupDetail = err.Error()
+				}
+			}
+		}
 	}
 
 	kept := make([]RunTimings, 0, spec.Reps)
@@ -191,6 +207,7 @@ func benchN(ctx context.Context, d Deps, spec Spec, side string) (Stats, bool) {
 
 	st := statsOf(kept)
 	st.Void = void
+	st.WarmupFailed, st.WarmupDetail = warmupFailed, warmupDetail
 	enough := len(kept) >= spec.MinResident
 	return st, enough
 }

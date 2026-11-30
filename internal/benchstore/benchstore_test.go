@@ -68,8 +68,8 @@ func ptr[T any](v T) *T { return &v }
 // acceptance + speculation fingerprint, append-only over the v1 BENCH-03 contract)
 // and proves NewSavedReport stamps it, mirroring detect/profile_test.go.
 func TestSchemaVersion(t *testing.T) {
-	if savedReportSchemaVersion != 3 {
-		t.Fatalf("savedReportSchemaVersion = %d, want 3", savedReportSchemaVersion)
+	if savedReportSchemaVersion != 4 {
+		t.Fatalf("savedReportSchemaVersion = %d, want 4", savedReportSchemaVersion)
 	}
 	r := NewSavedReport(SavedReport{})
 	if r.SchemaVersion != savedReportSchemaVersion {
@@ -400,7 +400,7 @@ func TestLoadSkipsUnknownSchemaVersion(t *testing.T) {
 
 	// A future-schema record: one past the current contract.
 	future := deterministicReport()
-	future.SchemaVersion = 4
+	future.SchemaVersion = 5
 	v4, _ := Marshal(future)
 
 	// An unstamped record: schema_version=0 (e.g. a struct literal that never went
@@ -424,8 +424,8 @@ func TestLoadSkipsUnknownSchemaVersion(t *testing.T) {
 		t.Fatalf("Load returned %d records, want 2 (the supported v1 and v2 records kept)", len(got))
 	}
 	for _, r := range got {
-		if r.SchemaVersion != 1 && r.SchemaVersion != 3 {
-			t.Errorf("surviving record SchemaVersion = %d, want 1 or 3", r.SchemaVersion)
+		if r.SchemaVersion != 1 && r.SchemaVersion != 4 {
+			t.Errorf("surviving record SchemaVersion = %d, want 1 or 4", r.SchemaVersion)
 		}
 	}
 }

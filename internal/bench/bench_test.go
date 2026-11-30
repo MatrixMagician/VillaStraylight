@@ -329,3 +329,38 @@ func TestRunToleratesNilContext(t *testing.T) {
 		t.Error("a resident run under a nil context must not be void-exhausted")
 	}
 }
+
+// TestWarmupFailureIsReported: a warmup whose Measure errors is still discarded from
+// the stats, but the Result records that it failed and why, so a stalled warmup does
+// not vanish behind a clean-looking kept/void line (#500).
+func TestWarmupFailureIsReported(t *testing.T) {
+	calls := 0
+	d := Deps{Measure: func(context.Context) (RunTimings, bool, string, error) {
+		calls++
+		if calls == 1 {
+			return RunTimings{}, false, "the completion did not finish within 5m0s", context.DeadlineExceeded
+		}
+		return RunTimings{PromptPerSec: 100, PredictedPerSec: 10}, true, "", nil
+	}}
+	res := Run(t.Context(), d, Spec{Reps: 2, Warmup: 2, MinResident: 2})
+
+	if res.Single.WarmupFailed != 1 {
+		t.Errorf("WarmupFailed = %d, want 1", res.Single.WarmupFailed)
+	}
+	if res.Single.WarmupDetail != "the completion did not finish within 5m0s" {
+		t.Errorf("WarmupDetail = %q, want the Measure detail", res.Single.WarmupDetail)
+	}
+	if res.Single.Kept != 2 || res.Single.Void != 0 {
+		t.Errorf("kept/void = %d/%d; a warmup failure must not leak into the counts", res.Single.Kept, res.Single.Void)
+	}
+}
+
+// TestCleanWarmupLeavesNoTrace: a warmup that succeeds records nothing, so the
+// off-path result and its goldens are unchanged.
+func TestCleanWarmupLeavesNoTrace(t *testing.T) {
+	rec := &benchRecorder{}
+	res := Run(t.Context(), newBenchStub(rec), Spec{Reps: 1, Warmup: 1, MinResident: 1})
+	if res.Single.WarmupFailed != 0 || res.Single.WarmupDetail != "" {
+		t.Errorf("clean warmup recorded %+v", res.Single)
+	}
+}
