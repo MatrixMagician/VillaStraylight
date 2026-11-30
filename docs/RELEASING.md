@@ -9,7 +9,9 @@ depends on is published.
 > `cmd/villa-manifest-sign`, and the public key is compiled in. **The first
 > manifest is published** (#207): serial 2, valid until 2027-09-11, carrying the
 > table re-vetted on 2026-09-11 (#205), signed offline and attached to the v1.11
-> release. `pins.VettedSerial` is 2 to match. The fetch URL names the *latest*
+> release. Serial 3 replaced it on 2026-11-28 (valid until 2027-11-28), dropping the
+> four backend components ADR-0048 removed; `pins.VettedSerial` is 3 to match. The
+> fetch URL names the *latest*
 > release, so the release workflow carries `pins.json` and `pins.json.sig`
 > forward to each new tag (step 2).
 > The key custody steps below are deliberately not automated.
