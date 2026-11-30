@@ -9,6 +9,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -318,7 +319,9 @@ func TestBuildFromDropsAComponentThisBuildNoLongerNames(t *testing.T) {
 	}
 }
 
-// writeBase writes doc as a previous serial's pins.json and returns its path.
+// writeBase writes doc as a previous serial's pins.json, signed by a throwaway key
+// the tool's verification key is pointed at, and returns its path. The signature
+// sits beside it as base-pins.json.sig, where build looks by default.
 func writeBase(t *testing.T, dir string, doc manifest.Document) string {
 	t.Helper()
 	data, err := manifest.Marshal(doc)
@@ -329,7 +332,99 @@ func writeBase(t *testing.T, dir string, doc manifest.Document) string {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatalf("write base: %v", err)
 	}
+	trustNewKeySigning(t, path, data)
 	return path
+}
+
+// trustNewKeySigning signs data with a throwaway key, points verifyKey at it for the
+// test, and writes path+".sig" the way `sign` does.
+func trustNewKeySigning(t *testing.T, path string, data []byte) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	sig, err := manifest.Sign(priv, data)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	old := verifyKey
+	verifyKey = func() ed25519.PublicKey { return pub }
+	t.Cleanup(func() { verifyKey = old })
+	if err := os.WriteFile(path+".sig", []byte(hex.EncodeToString(sig)+"\n"), 0o644); err != nil {
+		t.Fatalf("write sig: %v", err)
+	}
+}
+
+// TestBuildFromRefusesABaseWhoseSignatureDoesNotVerify: the operator signs build's
+// output offline, so an unverified base would launder a tampered pin (a wrong digest,
+// checksum or floor) into a genuinely signed manifest. A base changed after signing,
+// one signed by a key the tool does not trust and one with no signature are each
+// refused, and the explicit --from-sig path is honoured.
+func TestBuildFromRefusesABaseWhoseSignatureDoesNotVerify(t *testing.T) {
+	args := func(path string, extra ...string) []string {
+		return append([]string{"build", "--from", path, "--serial", "4", "--valid-until", "180d"}, extra...)
+	}
+
+	t.Run("tampered base", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		data, _ := os.ReadFile(path)
+		data = bytes.Replace(data, []byte(`"qdrant"`), []byte(`"qdrent"`), 1)
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runTool(t, args(path)...)
+		if err == nil || !strings.Contains(err.Error(), "signature") {
+			t.Errorf("build accepted a base that changed after signing: err=%v\n%s", err, out)
+		}
+	})
+	t.Run("signed by an untrusted key", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		data, _ := os.ReadFile(path)
+		trustNewKeySigning(t, filepath.Join(t.TempDir(), "unused.json"), data) // verifyKey moves to a key that did not sign path
+		if _, err := runTool(t, args(path)...); err == nil {
+			t.Error("build accepted a base whose signature the compiled-in key does not verify")
+		}
+	})
+	t.Run("no signature", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		if err := os.Remove(path + ".sig"); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runTool(t, args(path)...)
+		if err == nil || !strings.Contains(err.Error(), "signature") {
+			t.Errorf("build accepted a base with no signature: err=%v\n%s", err, out)
+		}
+	})
+	t.Run("explicit --from-sig", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		moved := filepath.Join(t.TempDir(), "elsewhere.sig")
+		if err := os.Rename(path+".sig", moved); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runTool(t, args(path)...); err == nil {
+			t.Error("build found a signature that is not beside the base")
+		}
+		if _, err := runTool(t, args(path, "--from-sig", moved)...); err != nil {
+			t.Errorf("build refused a base with a valid --from-sig: %v", err)
+		}
+	})
+}
+
+// TestBuildFromSetsTheBuildFieldsFresh: villa_version and villa_checksum name the
+// build that produced a manifest. Carrying the base's would claim the pins were
+// vetted with a release they were not, so build never copies them.
+func TestBuildFromSetsTheBuildFieldsFresh(t *testing.T) {
+	base := manifest.FromTable(3, futureExpiry())
+	base.VillaVersion, base.VillaChecksum = "v1.0.0", strings.Repeat("a", 64)
+	path := writeBase(t, t.TempDir(), base)
+	out, err := runTool(t, "build", "--from", path, "--serial", "4", "--valid-until", "180d")
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if doc := parse(t, out); doc.VillaVersion != "" || doc.VillaChecksum != "" {
+		t.Errorf("build copied the base's build fields: %q %q", doc.VillaVersion, doc.VillaChecksum)
+	}
 }
 
 // parse decodes a built manifest from the tool's stdout.

@@ -14,7 +14,7 @@
 // Verbs:
 //
 //	villa-manifest-sign keygen  --out DIR         write a fresh ed25519 keypair
-//	villa-manifest-sign build   --from PREV --serial N --valid-until T [--move ID]...
+//	villa-manifest-sign build   --from PREV [--from-sig SIG] --serial N --valid-until T [--move ID]...
 //	                                                         the next serial of PREV
 //	villa-manifest-sign sign    --key FILE MANIFEST          write MANIFEST.sig
 //	villa-manifest-sign check   MANIFEST                     allowlist-check without signing
@@ -80,9 +80,10 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `villa-manifest-sign — sign villa pin manifests, offline.
 
   keygen --out DIR                       write ed25519.key (0600) and ed25519.pub
-  build  --from PREV --serial N --valid-until DATE [--move ID]...
+  build  --from PREV [--from-sig SIG] --serial N --valid-until DATE [--move ID]...
                                           write the next serial of PREV, the previous
-                                          published pins.json: its components only,
+                                          published pins.json, whose signature (default
+                                          PREV.sig) must verify: its components only,
                                           each --move ID taking this build's vetted pin
   sign   --key FILE MANIFEST              write MANIFEST.sig beside MANIFEST
   check  [--sig FILE] MANIFEST            allowlist-check a manifest without signing;
@@ -154,6 +155,7 @@ func runBuild(args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(out)
 	from := fs.String("from", "", "the previous serial's published pins.json")
+	fromSig := fs.String("from-sig", "", "the base's signature (default: the --from path plus .sig)")
 	serial := fs.Uint64("serial", 0, "monotonic manifest serial, above the base's; never reuse or regress one")
 	validUntil := fs.String("valid-until", "", "RFC3339 expiry, or a duration like 180d")
 	move := map[string]bool{}
@@ -183,6 +185,11 @@ func runBuild(args []string, out, errOut io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("build: read base manifest: %w", err)
 	}
+	// The signature is checked before any value is carried: the operator signs this
+	// output offline, so an unverified base would turn a tampered pin into a signed one.
+	if err := verifyBase(data, *from, *fromSig); err != nil {
+		return err
+	}
 	base, err := manifest.Parse(data)
 	if err != nil {
 		return fmt.Errorf("build: base manifest: %w", err)
@@ -210,6 +217,29 @@ func runBuild(args []string, out, errOut io.Writer) error {
 	return err
 }
 
+// verifyBase checks the base manifest's detached signature against the compiled-in
+// key, as `check --sig` does for its signature. It is the signature alone, not the
+// allowlist: a base may name a component this build dropped, which nextSerial handles.
+func verifyBase(data []byte, from, fromSig string) error {
+	if fromSig == "" {
+		fromSig = from + ".sig"
+	}
+	text, err := os.ReadFile(fromSig)
+	if err != nil {
+		return fmt.Errorf("build: read the base's signature: %w; download pins.json.sig beside pins.json, "+
+			"or name it with --from-sig, because an unverified base could carry a tampered pin into a signed manifest", err)
+	}
+	sig, err := hex.DecodeString(strings.TrimSpace(string(text)))
+	if err != nil {
+		return fmt.Errorf("build: the base's signature is not valid hex: %w", err)
+	}
+	if err := manifest.Verify(verifyKey(), data, sig); err != nil {
+		return fmt.Errorf("build: the base manifest's signature does not verify against the compiled-in key (%w); "+
+			"refusing to carry its pins into a manifest you would sign", err)
+	}
+	return nil
+}
+
 // nextSerial derives the new document from base. Every base component this build
 // still names is carried verbatim unless move names it, which takes this build's
 // vetted row. A base component this build no longer names is dropped, since a host
@@ -232,6 +262,9 @@ func nextSerial(base manifest.Document, serial uint64, until time.Time, move map
 	}
 
 	doc := base
+	// The build fields name the build that vetted the pins; the base's would claim
+	// a release these pins were not vetted with.
+	doc.VillaVersion, doc.VillaChecksum = "", ""
 	doc.Serial = serial
 	doc.ValidUntil = until.UTC().Format(time.RFC3339)
 	doc.Components = nil

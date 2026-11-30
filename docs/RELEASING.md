@@ -208,13 +208,17 @@ fetch the published manifest, and name each pin that moves:
 
 ```bash
 go build -o villa-manifest-sign ./cmd/villa-manifest-sign
-gh release download --repo MatrixMagician/VillaStraylight --pattern pins.json --dir prev
+gh release download --repo MatrixMagician/VillaStraylight --pattern pins.json --pattern pins.json.sig --dir prev
 ./villa-manifest-sign build --from prev/pins.json --serial 4 --valid-until 180d \
     --move open-webui --move qdrant > pins.json
 ```
 
 `build --from`:
 
+- verifies the base's signature first (`prev/pins.json.sig`, or `--from-sig`) against the
+  compiled-in key and refuses on a missing or failing one, because you sign its output
+  offline and an unverified base could carry a tampered pin into a signed manifest.
+- leaves `villa_version` and `villa_checksum` empty rather than copying the base's.
 - emits exactly the base's components, in the base's order. It never adds one.
 - carries each base row verbatim, except a component named with `--move`, which
   takes this build's vetted row (pin, version, checksum, floors). `--move` of a
