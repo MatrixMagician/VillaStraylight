@@ -270,12 +270,10 @@ func refMatchesRegistry(shape pins.Shape, ref, registry string) bool {
 	return host == registry
 }
 
-// FromTable renders the compiled-in table as a manifest document, which is the
-// starting point a maintainer edits when publishing.
-//
-// Generating it beats hand-writing one: every id, registry and shape is correct by
-// construction, so the allowlist check has nothing to catch except the values the
-// maintainer deliberately changed.
+// FromTable renders the compiled-in table as a manifest document. The publishing
+// tool takes the vetted row of each moved pin from it; it never publishes the whole
+// document, because an older villa refuses the components it does not know
+// (ADR-0053).
 func FromTable(serial uint64, validUntil time.Time) Document {
 	doc := Document{
 		SchemaVersion: SchemaVersion,

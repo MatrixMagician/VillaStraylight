@@ -129,6 +129,7 @@ func newDoctorDeps() *run {
 		// Every seam is wired, as liveDoctorDeps wires them, and the config decides
 		// which ones Aggregate calls. The preflight bindings answer no checks and the
 		// four proofs pass.
+		RunLingerChecks:          func() []preflight.CheckResult { return nil },
 		RunMemoryChecks:          func(detect.HostProfile, preflight.MemoryGateInput) []preflight.CheckResult { return nil },
 		RunSandboxChecks:         func(detect.HostProfile) []preflight.CheckResult { return nil },
 		ResidencyUnderLoad:       passVerdict,
@@ -1320,13 +1321,13 @@ func TestAgentCleanDriftPasses(t *testing.T) {
 // for the orphan-units finding (ADR-0035) and 11→12 for the networks finding
 // (ADR-0036) and 12→13 for the CAP-01/CAP-02 capability findings (#403) and 13→14 for the
 // tool-server finding and rows (#362) and 14→15 for the tool-server-proof finding (#363)
-// and 15→16 for the CAT-02/CAT-03 catalog-provenance findings (ADR-0041). The const is
+// and 15→16 for the CAT-02/CAT-03 catalog-provenance findings (ADR-0041).  16→17 built-images (ADR-0052), 17→18 PRE-03 lingering (#458). The const is
 // the single source of truth — Aggregate stamps it on
 // every Report. INDEPENDENT of status's reportSchemaVersion.
-func TestDoctorSchemaVersionIsSeventeen(t *testing.T) {
+func TestDoctorSchemaVersionIsEighteen(t *testing.T) {
 	r := newDoctorDeps().aggregate()
-	if r.SchemaVersion != 17 {
-		t.Fatalf("Report.SchemaVersion = %d, want 17 (append-only bumps for the sandbox fold, TMD-01, the reranker row, the extractor row, orphan-units, networks, the capability findings, the tool server and its proof, the catalog-provenance findings and the built-images finding)", r.SchemaVersion)
+	if r.SchemaVersion != 18 {
+		t.Fatalf("Report.SchemaVersion = %d, want 18 (append-only bumps for the sandbox fold, TMD-01, the reranker row, the extractor row, orphan-units, networks, the capability findings, the tool server and its proof, the catalog-provenance findings, the built-images finding and the PRE-03 lingering finding)", r.SchemaVersion)
 	}
 }
 

@@ -314,6 +314,7 @@ func liveDoctorDeps(ctx context.Context, cfg config.VillaConfig) (doctor.Deps, e
 		Probe:           sd.Probe,
 		StatusReport:    func() status.Report { return status.Run(*sd) },
 		IsActive:        sd.IsActive,
+		RunLingerChecks: preflight.RunLinger,
 		RunMemoryChecks: preflight.RunMemory,
 		ReadVerifyState: sd.ReadVerifyState,
 		CatalogGeometry: liveCatalogGeometry(cfg),

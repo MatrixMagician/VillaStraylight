@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/spf13/cobra"
 )
@@ -54,5 +56,36 @@ func newRoot() *cobra.Command {
 	root.AddCommand(newDetect(), newRecommend(), newPreflight(), newModel(), newInference(), newInstall(),
 		newUp(), newDown(), newRestart(), newLogs(), newConfig(), newStatus(), newDoctor(), newVerify(), newRecall(), newDashboard(), newWebsafe(), newInferproxy(), newToolsServe(), newBackend(), newSpeculation(), newToolsMode(), newCodingMode(), newCode(), newBench(), newEval(), newBackup(), newRestore(), newUninstall(), newUpdate(), newWorkspace(), newSandbox(), newBuild(), newSandboxBridge(), newWork(), newResearch(), newTask(), newCatalog())
 
+	rejectUnknownSubcommands(root)
 	return root
+}
+
+// removedSubcommands names a verb that was removed from a parent, keyed by the
+// parent's command path then the verb, so the error says why instead of only
+// "unknown command".
+var removedSubcommands = map[string]string{
+	"villa backend set": "`villa backend set` was removed: ROCm 10.0 is the only inference backend (ADR-0048); use `villa backend show`",
+}
+
+// rejectUnknownSubcommands makes every parent command (subcommands, no Run of
+// its own) fail on a subcommand it does not have, instead of cobra's default of
+// printing help and exiting 0 (#499). A bare parent still prints its help. It
+// walks the whole tree, so a future parent is covered without wiring.
+func rejectUnknownSubcommands(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		rejectUnknownSubcommands(sub)
+	}
+	if len(c.Commands()) == 0 || c.Runnable() {
+		return
+	}
+	c.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return nil
+		}
+		if msg, ok := removedSubcommands[cmd.CommandPath()+" "+args[0]]; ok {
+			return errors.New(msg)
+		}
+		return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+	}
+	c.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 }

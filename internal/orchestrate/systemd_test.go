@@ -7,6 +7,44 @@ import (
 	"testing"
 )
 
+// TestUnitState covers the ActiveState and NRestarts read the residency ready wait
+// uses to tell a crashed unit from one that is only slow (#446): it parses the
+// `systemctl show` key=value lines in any order, and a missing tool, a failed show
+// or an output with no ActiveState is not ok, never a guessed state.
+func TestUnitState(t *testing.T) {
+	cases := []struct {
+		name         string
+		out          string
+		found, ok    bool
+		wantState    string
+		wantRestarts int
+		wantOK       bool
+	}{
+		{name: "failed", out: "ActiveState=failed\nNRestarts=3\n", found: true, ok: true, wantState: "failed", wantRestarts: 3, wantOK: true},
+		{name: "order does not matter", out: "NRestarts=1\nActiveState=activating\n", found: true, ok: true, wantState: "activating", wantRestarts: 1, wantOK: true},
+		{name: "no NRestarts reads as zero", out: "ActiveState=active\n", found: true, ok: true, wantState: "active", wantOK: true},
+		{name: "no ActiveState is not ok", out: "NRestarts=2\n", found: true, ok: true},
+		{name: "show failed", out: "", found: true, ok: false},
+		{name: "missing binary", out: "", found: false, ok: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			s := Systemd{runCmd: func(name string, args ...string) (string, bool, bool) {
+				got = append([]string{name}, args...)
+				return tc.out, tc.found, tc.ok
+			}}
+			state, restarts, ok := s.UnitState("villa-llama.service")
+			if state != tc.wantState || restarts != tc.wantRestarts || ok != tc.wantOK {
+				t.Errorf("UnitState = (%q, %d, %v), want (%q, %d, %v)", state, restarts, ok, tc.wantState, tc.wantRestarts, tc.wantOK)
+			}
+			if want := "systemctl --user show -p ActiveState -p NRestarts villa-llama.service"; strings.Join(got, " ") != want {
+				t.Errorf("ran %q, want %q", strings.Join(got, " "), want)
+			}
+		})
+	}
+}
+
 // TestIsActive covers the is-active state read, including the tighten: an empty
 // stdout WITH a non-zero exit is ErrCommandFailed (indeterminate-but-bad), DISTINCT
 // from a missing binary (ErrToolNotFound, cannot measure) and from the failed/inactive

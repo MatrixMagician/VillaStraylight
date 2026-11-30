@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
@@ -76,5 +78,43 @@ func TestUpKeepsCodingModeTheWayEnterRendersIt(t *testing.T) {
 				t.Errorf("up renders a different villa-llama than coding-mode enter wrote, so up would restart it out of coding mode (#249)\n--- enter ---\n%s\n--- up ---\n%s", entered, upText)
 			}
 		})
+	}
+}
+
+// TestUpRestartsSearxngWhenOnlySettingsChanged is #456 at the verb: units match config,
+// web search is on, settings.yml differs, so up rewrites it once and restarts the
+// running villa-searxng and nothing else; --dry-run reports it and writes nothing.
+func TestUpRestartsSearxngWhenOnlySettingsChanged(t *testing.T) {
+	units := append(twoUnitStack(), orchestrate.Unit{Name: "villa-searxng.container", Text: "[Container]\n"})
+	f := newFakeLifecycleDeps(t, units, orchestrate.Plan{Unchanged: units})
+	f.active = map[string]bool{"villa-llama.service": true, "villa-searxng.service": true}
+	f.loadConfig = func() (config.VillaConfig, error) {
+		return config.VillaConfig{Model: "qwen3.5-0.8b", Quant: "Q4", Ctx: 4096, Backend: "rocm", InferenceSecret: "s", WebSearchEnabled: true}, nil
+	}
+	var wrote []string
+	f.stack.ReadSearxngSettings = func() (string, error) { return "stale", nil }
+	f.stack.WriteSearxngSettings = func(_, text string) error { wrote = append(wrote, text); return nil }
+
+	cmd, _, _ := lifecycleTestCmd()
+	if code := runUp(cmd, upOpts{dryRun: true}, nil, f.lifecycleDeps); code != exitPass {
+		t.Fatalf("dry-run exit = %d", code)
+	}
+	if len(wrote) != 0 || len(f.restartCalls) != 0 {
+		t.Fatalf("dry-run wrote %d settings, restarted %v", len(wrote), f.restartCalls)
+	}
+	out := new(strings.Builder)
+	cmd2, o2, _ := lifecycleTestCmd()
+	runUp(cmd2, upOpts{dryRun: true}, nil, f.lifecycleDeps)
+	out.WriteString(o2.String())
+	if !strings.Contains(out.String(), "settings.yml would be rewritten") {
+		t.Errorf("dry-run output %q does not report the pending settings", out.String())
+	}
+
+	cmd, _, _ = lifecycleTestCmd()
+	if code := runUp(cmd, upOpts{}, nil, f.lifecycleDeps); code != exitPass {
+		t.Fatalf("up exit = %d, want 0", code)
+	}
+	if len(wrote) != 1 || !reflect.DeepEqual(f.restartCalls, []string{"villa-searxng.service"}) {
+		t.Errorf("settings writes = %d, restarts = %v, want one write and only villa-searxng restarted", len(wrote), f.restartCalls)
 	}
 }

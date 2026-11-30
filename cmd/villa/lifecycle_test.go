@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -697,5 +698,21 @@ func TestUninstallUnitsIncludeTheGatedOffUnits(t *testing.T) {
 		if got[i].Name != want[i].Name {
 			t.Errorf("unit %d = %s, want %s", i, got[i].Name, want[i].Name)
 		}
+	}
+}
+
+// TestLifecycleUpDryRunRefusesWhatUpRefuses: `up --dry-run` runs the image check the
+// real `up` runs, so it exits non-zero with the same refusal instead of a false 0 (#498).
+func TestLifecycleUpDryRunRefusesWhatUpRefuses(t *testing.T) {
+	units := twoUnitStack()
+	f := newFakeLifecycleDeps(t, units, orchestrate.Plan{Changed: units})
+	f.stack.CheckImages = func([]orchestrate.Unit) error { return errors.New("refusing: villa build image") }
+
+	cmd, _, errOut := lifecycleTestCmd()
+	if code := runUp(cmd, upOpts{dryRun: true}, nil, f.lifecycleDeps); code == exitPass {
+		t.Fatalf("up --dry-run exit = %d, want non-zero", code)
+	}
+	if !strings.Contains(errOut.String(), "villa build image") {
+		t.Errorf("stderr = %q, want the refusal", errOut.String())
 	}
 }

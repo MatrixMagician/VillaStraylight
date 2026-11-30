@@ -29,6 +29,8 @@ package residency
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
@@ -41,11 +43,33 @@ import (
 // samples repeatedly while tokens stream and keeps the maximum.
 const DefaultSampleInterval = 100 * time.Millisecond
 
+// DefaultUnitPollInterval is how often the ready wait re-reads the unit's systemd
+// state. Each read is one `systemctl show` exec, so it is slower than the sampler
+// and still far inside a model load.
+const DefaultUnitPollInterval = 2 * time.Second
+
 // DefaultReadyTimeout bounds the readiness poll and, through the shared deadline,
 // the whole proof. It is the load_tensors-hang guard: a server that never becomes
 // ready before this deadline is a FAIL, never an infinite wait. The value is seeded
 // from inference's unexported defaultReadyTimeout.
 const DefaultReadyTimeout = 5 * time.Minute
+
+// stallGrace is how long Prove waits, after its deadline, for the cancelled
+// generation probe to report how many tokens it had streamed.
+const stallGrace = 500 * time.Millisecond
+
+// StallDetail is the one wording for a completion that did not finish after the
+// server had answered /health. It states what villa observed and names no cause: a
+// load hang or CPU fallback is a residency-fold finding, and the fold has not run
+// when this fires. counted is false when the client cannot report streamed tokens.
+// Shared by Prove's generation probe and `villa bench`'s per-run timeout.
+func StallDetail(waited time.Duration, tokens int, counted bool) string {
+	n := "no token count available"
+	if counted {
+		n = fmt.Sprintf("%d tokens had streamed when villa gave up", tokens)
+	}
+	return fmt.Sprintf("the server answered /health, but the completion did not finish within %s; %s", waited.Round(time.Millisecond), n)
+}
 
 // Deps is the injectable seam set. Every host-touching action is a func field so
 // the drive protocol is driven from a test with fakes, with no live host.
@@ -75,6 +99,12 @@ type Deps struct {
 	// Unknown. That is deliberate: an unreadable journal is an ABSENT signal, never
 	// evidence that offload did not happen.
 	Journal func(service string) (text string, found bool)
+	// UnitState reads the named service's systemd ActiveState and its auto-restart
+	// count (#446). OPTIONAL: nil means the ready wait watches /health only, which
+	// is what a caller whose readiness is not a /health poll wants. Live wiring is
+	// orchestrate.NewSystemd().UnitState, and the bool is false when the state could
+	// not be read, an absent signal that never fails a proof by itself.
+	UnitState func(service string) (state string, restarts int, ok bool)
 	// Props reads the llama.cpp /props response for the config-identity drift
 	// overlay. OPTIONAL: nil means /props was not consulted, which the fold treats
 	// as Unknown — it is corroboration only, never the residency proof itself. The
@@ -118,6 +148,9 @@ type Target struct {
 	// SampleInterval is how often GPU-busy is re-read during the drive. Zero means
 	// DefaultSampleInterval.
 	SampleInterval time.Duration
+	// UnitPollInterval is how often the ready wait re-reads Deps.UnitState. Zero
+	// means DefaultUnitPollInterval.
+	UnitPollInterval time.Duration
 	// DraftExpected is the persisted draft speculation decision (cfg.Speculation ==
 	// "draft", ADR-0009), threaded verbatim into the residency fold's
 	// inference.RunningOffloadInput so a draft CPU fallback is proven alongside the
@@ -153,15 +186,15 @@ func Prove(ctx context.Context, d Deps, t Target) inference.Verdict {
 	defer cancel()
 
 	// (a) Bounded readiness.
-	ready := d.PollHealth(deadlineCtx, readyTimeout)
-	if !ready.Known || !ready.Value {
-		return fail("not ready before timeout (possible load_tensors hang or CPU-fallback stall)")
+	if v, ok := waitReady(deadlineCtx, d, t, readyTimeout); !ok {
+		return v
 	}
 
 	// (b) The real generation probe, with GPU-busy sampled DURING the decode window.
 	// The probe runs in a goroutine and the sampler polls on a ticker while tokens
 	// stream, keeping the max — a single post-probe read can miss a short decode.
 	chatCh := make(chan inference.ChatResult, 1)
+	genStart := time.Now()
 	go func() {
 		chatCh <- d.Generate(deadlineCtx, t.ModelID)
 	}()
@@ -191,7 +224,15 @@ sampleLoop:
 			break sampleLoop
 		case <-ticker.C:
 		case <-deadlineCtx.Done():
-			return fail("generation probe did not complete before timeout (possible load_tensors hang or CPU-fallback stall)")
+			// The probe saw the cancelled context and returns what it had streamed;
+			// give it a short grace to say so.
+			tokens, counted := 0, false
+			select {
+			case chat := <-chatCh:
+				tokens, counted = chat.Tokens, true
+			case <-time.After(stallGrace):
+			}
+			return fail(StallDetail(time.Since(genStart), tokens, counted))
 		}
 	}
 
@@ -209,6 +250,77 @@ sampleLoop:
 		Markers:        t.Markers,
 		DraftExpected:  t.DraftExpected,
 	})
+}
+
+// waitReady is gate (a). It runs PollHealth and, when the caller wired UnitState,
+// reads the unit's systemd state beside it (#446). A unit that goes `failed`, or
+// whose restart count rises past the one the wait began at, will never answer, so
+// the wait ends there as a FAIL quoting the unit's last journal line. A unit that
+// stays up and never answers keeps the timeout verdict and its hang wording. ok is
+// true only when the server answered.
+func waitReady(ctx context.Context, d Deps, t Target, timeout time.Duration) (v inference.Verdict, ok bool) {
+	pollCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	healthCh := make(chan detect.Bool, 1) // buffered: an abandoned poll must not leak
+	go func() { healthCh <- d.PollHealth(pollCtx, timeout) }()
+
+	var tick <-chan time.Time
+	if d.UnitState != nil {
+		interval := t.UnitPollInterval
+		if interval == 0 {
+			interval = DefaultUnitPollInterval
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		tick = ticker.C
+	}
+
+	baseline, haveBaseline := 0, false
+	for {
+		select {
+		case ready := <-healthCh:
+			if !ready.Known || !ready.Value {
+				return fail("not ready before timeout (possible load_tensors hang or CPU-fallback stall)"), false
+			}
+			return inference.Verdict{}, true
+		case <-tick:
+			state, restarts, read := d.UnitState(t.Service)
+			if !read {
+				continue
+			}
+			if !haveBaseline {
+				baseline, haveBaseline = restarts, true
+			}
+			switch {
+			case state == "failed":
+				return fail(fmt.Sprintf("%s failed while the proof waited for it to become ready%s", t.Service, lastJournalLine(d, t.Service))), false
+			case restarts > baseline:
+				return fail(fmt.Sprintf("%s restarted %d time(s) while the proof waited for it to become ready%s", t.Service, restarts-baseline, lastJournalLine(d, t.Service))), false
+			}
+		}
+	}
+}
+
+// maxQuotedLine bounds the journal line a verdict quotes, so a runaway log line
+// cannot flood a rollback message.
+const maxQuotedLine = 300
+
+// lastJournalLine renders the unit's last journal line as `: last journal line:
+// "<line>"` for a verdict detail, or "" when the journal is unreadable or empty.
+func lastJournalLine(d Deps, service string) string {
+	if d.Journal == nil {
+		return ""
+	}
+	text, _ := d.Journal(service)
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	line := strings.TrimSpace(lines[len(lines)-1])
+	if line == "" {
+		return ""
+	}
+	if r := []rune(line); len(r) > maxQuotedLine {
+		line = string(r[:maxQuotedLine]) + "..."
+	}
+	return fmt.Sprintf(`: last journal line: "%s"`, line)
 }
 
 // ProveCutover is the entry point for the three transactional callers (backend

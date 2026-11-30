@@ -1136,3 +1136,51 @@ func TestBenchVoidPersist(t *testing.T) {
 		t.Error("a void-exhausted run must record VoidExhausted=true")
 	}
 }
+
+// TestBenchWarmupFailureInResult: a warmup that times out is discarded from the
+// figures but appears in the human table, in `--json` (append-only warmup_failed /
+// warmup_detail keys) and in the saved report (#500). The frozen golden pins the
+// shape; run with -update to regenerate.
+func TestBenchWarmupFailureInResult(t *testing.T) {
+	withReachable(t, true)
+	withConfiguredBackend(t, "rocm")
+	calls := 0
+	deps := &bench.Deps{Measure: func(context.Context) (bench.RunTimings, bool, string, error) {
+		calls++
+		if calls == 1 {
+			return bench.RunTimings{}, false, "the server answered /health, but the completion did not finish within 5m0s; no token count available", context.DeadlineExceeded
+		}
+		return bench.RunTimings{PromptPerSec: 120, PredictedPerSec: 40, PromptN: 16, PredictedN: 128}, true, "", nil
+	}}
+
+	cmd, out, _ := benchTestCmd()
+	if code := runBench(cmd, benchSpec(2, 1), true, deps); code != exitPass {
+		t.Fatalf("exit = %d, want %d (out: %s)", code, exitPass, out.String())
+	}
+	golden := filepath.Join("testdata", "bench-warmup-failed.json.golden")
+	if *update {
+		if err := os.WriteFile(golden, out.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatalf("read golden (run with -update to create): %v", err)
+	}
+	if !bytes.Equal(out.Bytes(), want) {
+		t.Errorf("bench --json (warmup failed) does not match golden.\n--- got ---\n%s\n--- want ---\n%s", out.String(), want)
+	}
+
+	calls = 0
+	cmd, out, _ = benchTestCmd()
+	runBench(cmd, benchSpec(2, 1), false, deps)
+	if !strings.Contains(out.String(), "warmup: 1 failed") {
+		t.Errorf("table lacks the warmup line:\n%s", out.String())
+	}
+
+	side := savedSideFromStats("rocm", bench.Stats{WarmupFailed: 1, WarmupDetail: "x"})
+	if side.WarmupFailed != 1 || side.WarmupDetail != "x" {
+		t.Errorf("saved side dropped the warmup outcome: %+v", side)
+	}
+}

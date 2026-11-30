@@ -29,6 +29,9 @@ type host struct {
 	reloadErr  error              // injected DaemonReload failure
 	removeErr  error              // injected RemoveUnits failure
 	stopErr    error              // injected Stop failure
+
+	settingsOnDisk string // what ReadSearxngSettings returns
+	settingsWrites []string
 }
 
 var testCatalog = catalog.Catalog{Models: []catalog.Model{
@@ -87,6 +90,12 @@ func (h *host) deps() Deps {
 		SaveConfig: func(c config.VillaConfig) error {
 			h.calls = append(h.calls, "save")
 			h.saved = append(h.saved, c)
+			return nil
+		},
+		ReadSearxngSettings: func() (string, error) { return h.settingsOnDisk, nil },
+		WriteSearxngSettings: func(name, text string) error {
+			h.calls = append(h.calls, "settings:"+name)
+			h.settingsWrites = append(h.settingsWrites, text)
 			return nil
 		},
 		WriteInferenceSecretEnv: func(_, text string) error {
@@ -541,5 +550,117 @@ func TestAnApplyNamingAnAbsentImageWritesNothing(t *testing.T) {
 	}
 	if !reflect.DeepEqual(checked, []string{"villa-llama.container", "villa.network"}) {
 		t.Errorf("CheckImages saw %v, want every rendered unit", checked)
+	}
+}
+
+// TestPlanRunsTheImageCheckApplyRuns: the --dry-run preview refuses exactly what Apply
+// refuses (#498), so `villa up --dry-run` cannot exit 0 on a stack the real `villa up`
+// would refuse. The check is handed every rendered unit and nothing is written.
+func TestPlanRunsTheImageCheckApplyRuns(t *testing.T) {
+	h := &host{changed: true}
+	d := h.deps()
+	d.CheckImages = func([]orchestrate.Unit) error { return errors.New("absent image; run `villa build voice`") }
+
+	_, err := Plan(d, config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "s"})
+	if err == nil || !strings.Contains(err.Error(), "villa build voice") {
+		t.Fatalf("Plan err = %v, want the check's refusal", err)
+	}
+	for _, c := range h.calls {
+		if c == "write" || c == "remove" || c == "reload" {
+			t.Errorf("seam %q ran during a preview (calls %v)", c, h.calls)
+		}
+	}
+}
+
+// searxngSettingsText is the settings.yml the config renders, the bytes a host's file is
+// compared against.
+func searxngSettingsText(t *testing.T, cfg config.VillaConfig) string {
+	t.Helper()
+	_, text, err := orchestrate.RenderSearxngSettings(cfg)
+	if err != nil {
+		t.Fatalf("RenderSearxngSettings: %v", err)
+	}
+	return text
+}
+
+// TestApplyWritesChangedSearxngSettingsOnce is #456: with web search on, a stack apply
+// whose rendered settings.yml differs from the file on disk writes it exactly once and
+// reports it, so the caller restarts villa-searxng.
+func TestApplyWritesChangedSearxngSettingsOnce(t *testing.T) {
+	h := &host{settingsOnDisk: "engines: [stale]"}
+	cfg := config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "k", WebSearchEnabled: true}
+	applied, err := Apply(h.deps(), cfg)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !applied.SettingsChanged || applied.Empty() {
+		t.Errorf("Applied = %+v, want SettingsChanged and not Empty", applied)
+	}
+	if len(h.settingsWrites) != 1 || h.settingsWrites[0] != searxngSettingsText(t, cfg) {
+		t.Errorf("settings writes = %q, want exactly the rendered settings.yml", h.settingsWrites)
+	}
+}
+
+// TestApplyWritesNothingWhenSearxngSettingsMatch: a file already carrying the rendered
+// bytes is left alone, so an unchanged host restarts nothing.
+func TestApplyWritesNothingWhenSearxngSettingsMatch(t *testing.T) {
+	cfg := config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "k", WebSearchEnabled: true}
+	h := &host{settingsOnDisk: searxngSettingsText(t, cfg)}
+	applied, err := Apply(h.deps(), cfg)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if applied.SettingsChanged || len(h.settingsWrites) != 0 {
+		t.Errorf("SettingsChanged=%v writes=%d, want neither", applied.SettingsChanged, len(h.settingsWrites))
+	}
+}
+
+// TestApplyLeavesSearxngSettingsAloneWithWebSearchOff: the gate is answered once; a
+// stack without web search neither reads, writes nor deletes the file.
+func TestApplyLeavesSearxngSettingsAloneWithWebSearchOff(t *testing.T) {
+	h := &host{settingsOnDisk: "engines: [stale]"}
+	d := h.deps()
+	d.ReadSearxngSettings = func() (string, error) { t.Error("settings read with web search off"); return "", nil }
+	applied, err := Apply(d, config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "k"})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if applied.SettingsChanged || len(h.settingsWrites) != 0 {
+		t.Errorf("web search off must touch no settings, got %+v / %d writes", applied, len(h.settingsWrites))
+	}
+}
+
+// TestSettingsPendingReportsWithoutWriting is the --dry-run half: it says the file
+// would change and writes nothing.
+func TestSettingsPendingReportsWithoutWriting(t *testing.T) {
+	h := &host{settingsOnDisk: "engines: [stale]"}
+	cfg := config.VillaConfig{Model: "chat", Backend: "rocm", WebSearchEnabled: true}
+	pending, err := SettingsPending(h.deps(), cfg)
+	if err != nil || !pending {
+		t.Fatalf("SettingsPending = %v, %v, want true", pending, err)
+	}
+	if len(h.settingsWrites) != 0 {
+		t.Errorf("dry-run wrote settings: %q", h.settingsWrites)
+	}
+	if pending, _ := SettingsPending(h.deps(), config.VillaConfig{Model: "chat", Backend: "rocm"}); pending {
+		t.Error("web search off must report nothing pending")
+	}
+}
+
+// TestRestartChangedRestartsSearxngForChangedSettings: the same rule a changed unit
+// follows. A running villa-searxng is restarted once, a stopped one is not started.
+func TestRestartChangedRestartsSearxngForChangedSettings(t *testing.T) {
+	applied := Applied{SettingsChanged: true}
+	var restarted []string
+	restart := func(s string) error { restarted = append(restarted, s); return nil }
+	up := func(string) (string, error) { return "active", nil }
+	got, err := RestartChanged(applied, nil, up, restart)
+	if err != nil || !reflect.DeepEqual(got, []string{"villa-searxng.service"}) {
+		t.Fatalf("RestartChanged = %v, %v, want villa-searxng.service", got, err)
+	}
+	down := func(string) (string, error) { return "inactive", nil }
+	restarted = nil
+	if got, _ := RestartChanged(applied, nil, down, restart); len(got) != 0 || len(restarted) != 0 {
+		t.Errorf("a stopped villa-searxng must not be started, got %v", got)
 	}
 }

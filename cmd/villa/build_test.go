@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -461,4 +463,49 @@ func TestBuildVerbIsRegistered(t *testing.T) {
 		}
 	}
 	t.Fatal("`villa build` is not registered on the root command")
+}
+
+// TestClassifyImageExists: podman exits 1 both for "image not known" (silent) and for
+// a config it cannot load (an Error on stderr). Only the silent exit is "absent"; any
+// stderr text is a podman problem, never a guess that the image is missing (#498).
+func TestClassifyImageExists(t *testing.T) {
+	exit1 := exitErrorWithCode(t, 1)
+	for _, tc := range []struct {
+		name    string
+		err     error
+		stderr  string
+		held    bool
+		wantErr string
+	}{
+		{"held", nil, "", true, ""},
+		{"absent", exit1, "", false, ""},
+		{"absent trailing newline", exit1, "\n", false, ""},
+		{"config failure", exit1, "Failed to obtain podman configuration: parsing containers.conf\n", false, "Failed to obtain podman configuration"},
+		{"podman error code", exitErrorWithCode(t, 125), "", false, "exit status 125"},
+	} {
+		held, err := classifyImageExists("localhost/x:y", tc.err, tc.stderr)
+		if held != tc.held || (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Errorf("%s: held=%v err=%v, want held=%v err containing %q", tc.name, held, err, tc.held, tc.wantErr)
+		}
+	}
+}
+
+// TestCheckBuiltImagesBlamesPodmanWhenItCannotAnswer: an unreadable store is worded as
+// a podman problem and never tells the operator to run `villa build`.
+func TestCheckBuiltImagesBlamesPodmanWhenItCannotAnswer(t *testing.T) {
+	units := []orchestrate.Unit{{Name: "villa-image.container", Text: "[Container]\nImage=" + orchestrate.ImageServerImage() + "\n"}}
+	err := checkBuiltImages(units, func(string) (bool, error) { return false, errors.New("Failed to obtain podman configuration") })
+	if err == nil || !strings.Contains(err.Error(), "podman") || strings.Contains(err.Error(), "villa build") {
+		t.Errorf("err = %v, want a podman-problem refusal without a build instruction", err)
+	}
+}
+
+// exitErrorWithCode runs a shell that exits with code, to get a real *exec.ExitError.
+func exitErrorWithCode(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	if err == nil {
+		t.Fatal("expected an exit error")
+	}
+	return err
 }

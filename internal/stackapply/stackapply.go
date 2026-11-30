@@ -81,6 +81,11 @@ type Deps struct {
 	// can supply. Its error is the refusal the operator reads, remediation included.
 	// nil skips the check.
 	CheckImages func([]orchestrate.Unit) error
+	// ReadSearxngSettings returns the settings.yml on disk ("" when absent) and
+	// WriteSearxngSettings writes the rendered one atomically (#456). Both are used
+	// only while web search is on; nil skips the settings step.
+	ReadSearxngSettings  func() (string, error)
+	WriteSearxngSettings func(name, text string) error
 }
 
 // ServedTarget returns the model id and ctx villa-llama serves for cfg: the coder at
@@ -110,14 +115,27 @@ func Render(d Deps, cfg config.VillaConfig) ([]orchestrate.Unit, error) {
 	return units, nil
 }
 
-// Plan renders cfg and reconciles it against the unit dir, writing nothing: the
+// Plan renders cfg, refuses what Apply would refuse on an image the host lacks
+// (checkImages, #498), and reconciles against the unit dir, writing nothing: the
 // --dry-run preview, and the unit set a transaction captures before it mutates.
 func Plan(d Deps, cfg config.VillaConfig) (orchestrate.Plan, error) {
 	units, err := Render(d, cfg)
 	if err != nil {
 		return orchestrate.Plan{}, err
 	}
+	if err := checkImages(d, units); err != nil {
+		return orchestrate.Plan{}, err
+	}
 	return reconcile(d, units)
+}
+
+// checkImages runs the CheckImages seam when it is wired. Plan and Apply share it, so
+// a preview and the real apply refuse in the same words.
+func checkImages(d Deps, units []orchestrate.Unit) error {
+	if d.CheckImages == nil {
+		return nil
+	}
+	return d.CheckImages(units)
 }
 
 // reconcile diffs rendered units against the unit dir.
@@ -142,10 +160,56 @@ type Applied struct {
 	// Stopped are the removed units' services that were running and were stopped:
 	// what a rollback starts again, and nothing the operator had stopped.
 	Stopped []string
+	// SettingsChanged reports that SearXNG's settings.yml was rewritten (#456): a
+	// config file, not a unit, so it never appears in Changed, but a running
+	// villa-searxng must restart to read it (RestartChanged).
+	SettingsChanged bool
 }
 
-// Empty reports whether the apply left every unit file as it found it.
-func (a Applied) Empty() bool { return len(a.Changed) == 0 && len(a.Removed) == 0 }
+// Empty reports whether the apply left every unit file and settings.yml as it found it.
+func (a Applied) Empty() bool {
+	return len(a.Changed) == 0 && len(a.Removed) == 0 && !a.SettingsChanged
+}
+
+// searxngService is the service whose settings.yml an apply may rewrite.
+var searxngService, _ = service(orchestrate.SearXNGContainerUnitName())
+
+// SettingsPending reports whether Apply would rewrite SearXNG's settings.yml for cfg,
+// writing nothing: the --dry-run preview (#456). It is false with web search off.
+func SettingsPending(d Deps, cfg config.VillaConfig) (bool, error) {
+	_, _, changed, err := searxngSettings(d, cfg)
+	return changed, err
+}
+
+// searxngSettings renders settings.yml for cfg and compares it with the file on disk.
+// With web search off, or no reader wired, nothing is rendered and nothing changed.
+func searxngSettings(d Deps, cfg config.VillaConfig) (name, text string, changed bool, err error) {
+	if !subsystem.WebSearchOn(cfg) || d.ReadSearxngSettings == nil || d.WriteSearxngSettings == nil {
+		return "", "", false, nil
+	}
+	name, text, err = orchestrate.RenderSearxngSettings(cfg)
+	if err != nil {
+		return "", "", false, fmt.Errorf("render searxng settings: %w", err)
+	}
+	onDisk, err := d.ReadSearxngSettings()
+	if err != nil {
+		return "", "", false, fmt.Errorf("read searxng settings: %w", err)
+	}
+	return name, text, onDisk != text, nil
+}
+
+// healSearxngSettings rewrites settings.yml when it differs from the render, and
+// reports whether it did. Turning web search off leaves the file in place.
+func healSearxngSettings(d Deps, cfg config.VillaConfig) (bool, error) {
+	name, text, changed, err := searxngSettings(d, cfg)
+	if err != nil || !changed {
+		return false, err
+	}
+	if err := d.WriteSearxngSettings(name, text); err != nil {
+		return false, fmt.Errorf("write searxng settings: %w", err)
+	}
+	return true, nil
+}
 
 // Apply makes the unit files match cfg: heal the inference secret and the tool-server
 // bearers and files (ADR-0042), heal crush.json's copy of the inference one (ADR-0019), render,
@@ -174,16 +238,19 @@ func Apply(d Deps, cfg config.VillaConfig) (Applied, error) {
 	// Refused before anything is stopped or written: a unit naming an image the host
 	// lacks would fail at its next start, and on a running service that start is
 	// this apply's restart.
-	if d.CheckImages != nil {
-		if err := d.CheckImages(units); err != nil {
-			return Applied{}, err
-		}
+	if err := checkImages(d, units); err != nil {
+		return Applied{}, err
 	}
 	plan, err := reconcile(d, units)
 	if err != nil {
 		return Applied{}, err
 	}
-	return write(d, plan)
+	applied, err := write(d, plan)
+	if err != nil {
+		return applied, err
+	}
+	applied.SettingsChanged, err = healSearxngSettings(d, cfg)
+	return applied, err
 }
 
 // healAgentConfig runs the HealAgentConfig seam when it is wired. A failure stops

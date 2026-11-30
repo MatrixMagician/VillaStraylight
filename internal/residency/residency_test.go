@@ -29,6 +29,9 @@ type fakeDeps struct {
 
 	// chatDelay holds the generation probe open so the sampler ticks during it.
 	chatDelay time.Duration
+	// partialTokens is how many tokens the probe had streamed when its context
+	// ended; the live probe reports this on a cancelled stream.
+	partialTokens int
 
 	folded    inference.RunningOffloadInput
 	foldCalls int
@@ -57,7 +60,7 @@ func (f *fakeDeps) deps() Deps {
 				select {
 				case <-time.After(f.chatDelay):
 				case <-ctx.Done():
-					return inference.ChatResult{}
+					return inference.ChatResult{Tokens: f.partialTokens, Detail: ctx.Err().Error()}
 				}
 			}
 			return f.chat
@@ -173,6 +176,132 @@ func TestNeverReadyFailsBeforeProbing(t *testing.T) {
 				t.Error("a never-ready server must not reach the residency fold")
 			}
 		})
+	}
+}
+
+type unitReading struct {
+	state    string
+	restarts int
+}
+
+// unitScript is a fake UnitState that replays one reading per call and repeats the
+// last. It counts its reads so a test can see the watch ran.
+func unitScript(reads ...unitReading) (func(string) (string, int, bool), *atomic.Int32) {
+	var n atomic.Int32
+	return func(string) (string, int, bool) {
+		i := int(n.Add(1)) - 1
+		if i >= len(reads) {
+			i = len(reads) - 1
+		}
+		return reads[i].state, reads[i].restarts, true
+	}, &n
+}
+
+// blockedHealth is a PollHealth that never answers until the proof cancels it, the
+// way the live poll behaves against a unit that is up but not serving.
+func blockedHealth(ctx context.Context, _ time.Duration) detect.Bool {
+	<-ctx.Done()
+	return detect.KnownBool(false, "not 200 before timeout")
+}
+
+// TestFailedUnitEndsTheReadyWaitEarly (#446): a unit that goes `failed` while the
+// proof waits for /health is a FAIL at once, naming the unit's last journal line,
+// not a full-window timeout blamed on a load_tensors hang.
+func TestFailedUnitEndsTheReadyWaitEarly(t *testing.T) {
+	f := newFakeDeps()
+	f.journal = "Nov 30 12:00:00 host villa-llama[41]: starting\nNov 30 12:00:01 host villa-llama[41]: error: invalid argument: --spec-type\n\n"
+	d := f.deps()
+	d.PollHealth = blockedHealth
+	var reads *atomic.Int32
+	d.UnitState, reads = unitScript(unitReading{"active", 0}, unitReading{"failed", 0})
+
+	tgt := target()
+	tgt.ReadyTimeout = 30 * time.Second
+	tgt.UnitPollInterval = 5 * time.Millisecond
+
+	start := time.Now()
+	v := Prove(t.Context(), d, tgt)
+
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("waited %v; a failed unit must end the wait before the deadline", elapsed)
+	}
+	if v.Status != inference.StatusFail {
+		t.Fatalf("a failed unit must FAIL, got %v", v.Status)
+	}
+	for _, want := range []string{"villa-llama.service", "failed", "error: invalid argument: --spec-type"} {
+		if !strings.Contains(v.Detail, want) {
+			t.Errorf("detail %q does not name %q", v.Detail, want)
+		}
+	}
+	if strings.Contains(v.Detail, "load_tensors hang") {
+		t.Errorf("detail %q blames a hang for a unit that crashed", v.Detail)
+	}
+	if f.generated != "" || f.foldCalls != 0 {
+		t.Error("a failed unit must not be probed or folded")
+	}
+	if reads.Load() < 2 {
+		t.Errorf("unit state read %d times, want at least 2", reads.Load())
+	}
+}
+
+// TestRisingRestartCountEndsTheReadyWaitEarly (#446): a crash-looping unit is
+// `activating` between restarts, never `failed`, so the restart count rising during
+// the wait is the signal. The count it started at is the baseline, not a failure.
+func TestRisingRestartCountEndsTheReadyWaitEarly(t *testing.T) {
+	f := newFakeDeps()
+	f.journal = "podman: Error: crun: exec: not found"
+	d := f.deps()
+	d.PollHealth = blockedHealth
+	d.UnitState, _ = unitScript(unitReading{"active", 2}, unitReading{"activating", 2}, unitReading{"activating", 3})
+
+	tgt := target()
+	tgt.ReadyTimeout = 30 * time.Second
+	tgt.UnitPollInterval = 5 * time.Millisecond
+
+	v := Prove(t.Context(), d, tgt)
+
+	if v.Status != inference.StatusFail {
+		t.Fatalf("a restarting unit must FAIL, got %v", v.Status)
+	}
+	for _, want := range []string{"restarted", "crun: exec: not found"} {
+		if !strings.Contains(v.Detail, want) {
+			t.Errorf("detail %q does not name %q", v.Detail, want)
+		}
+	}
+}
+
+// TestActiveUnitThatNeverAnswersKeepsTheTimeoutWording (#446): a unit that stays
+// active and never answers /health IS the load_tensors-hang case, so it keeps the
+// timeout path and its wording, and a steady restart count is not a crash.
+func TestActiveUnitThatNeverAnswersKeepsTheTimeoutWording(t *testing.T) {
+	f := newFakeDeps()
+	d := f.deps()
+	d.PollHealth = blockedHealth
+	d.UnitState, _ = unitScript(unitReading{"active", 4})
+
+	tgt := target()
+	tgt.ReadyTimeout = 60 * time.Millisecond
+	tgt.UnitPollInterval = 5 * time.Millisecond
+
+	v := Prove(t.Context(), d, tgt)
+
+	if v.Status != inference.StatusFail || !strings.Contains(v.Detail, "possible load_tensors hang") {
+		t.Fatalf("got %v %q, want the timeout FAIL with the hang wording", v.Status, v.Detail)
+	}
+}
+
+// TestUnreadableUnitStateNeverFailsAReadyServer: the unit watch guards the ready
+// wait only, and an unreadable unit state is an absent signal, never a failure.
+func TestUnreadableUnitStateNeverFailsAReadyServer(t *testing.T) {
+	f := newFakeDeps()
+	d := f.deps()
+	d.UnitState = func(string) (string, int, bool) { return "", 0, false }
+
+	tgt := target()
+	tgt.UnitPollInterval = time.Millisecond
+
+	if v := Prove(t.Context(), d, tgt); v.Status != inference.StatusPass {
+		t.Fatalf("an unreadable unit state must not fail a ready server, got %v %q", v.Status, v.Detail)
 	}
 }
 
@@ -362,5 +491,46 @@ func TestProveCutoverIsProveThenMap(t *testing.T) {
 	f.verdict = inference.Verdict{Status: inference.StatusWarn, Detail: "unevaluable"}
 	if got := ProveCutover(t.Context(), f.deps(), target()); got.Pass() {
 		t.Error("an unevaluable residency verdict must not commit the cutover")
+	}
+}
+
+// TestPostReadyTimeoutStatesWhatVillaObserved: once /health answered, a generation
+// probe that runs past the deadline is reported as what villa saw (ready, did not
+// finish, N tokens streamed) and does NOT name a load hang or CPU fallback, which
+// no residency signal has been read to support yet.
+func TestPostReadyTimeoutStatesWhatVillaObserved(t *testing.T) {
+	f := newFakeDeps()
+	f.chatDelay = time.Hour
+	f.partialTokens = 5
+
+	tgt := target()
+	tgt.ReadyTimeout = 50 * time.Millisecond
+
+	v := Prove(t.Context(), f.deps(), tgt)
+
+	if v.Status != inference.StatusFail {
+		t.Fatalf("status = %v, want FAIL", v.Status)
+	}
+	for _, want := range []string{"/health", "did not finish within", "5 tokens had streamed"} {
+		if !strings.Contains(v.Detail, want) {
+			t.Errorf("detail %q lacks %q", v.Detail, want)
+		}
+	}
+	for _, banned := range []string{"load_tensors", "CPU-fallback"} {
+		if strings.Contains(v.Detail, banned) {
+			t.Errorf("detail %q names %q with no residency signal behind it", v.Detail, banned)
+		}
+	}
+}
+
+// TestStallDetailWithoutCountSaysSo: a client that cannot report streamed tokens
+// yields "no token count available", never an invented number.
+func TestStallDetailWithoutCountSaysSo(t *testing.T) {
+	got := StallDetail(5*time.Minute, 0, false)
+	if !strings.Contains(got, "no token count available") || !strings.Contains(got, "5m0s") {
+		t.Errorf("detail = %q", got)
+	}
+	if strings.Contains(got, "0 tokens") {
+		t.Errorf("detail %q invented a count", got)
 	}
 }

@@ -392,10 +392,18 @@ func swapFit(profile detect.HostProfile, cat catalog.Catalog) func(catalog.Model
 			ctx = m.AgentCtx
 		}
 		ov := recommend.Overrides{Model: m.ID, Ctx: ctx, Speculation: spec}
-		rec := recommend.Pick(profile, cat, ov, recommend.ReservationsFor(cfg))
+		reservations := recommend.ReservationsFor(cfg)
+		slots, err := residentReservations(profile, cat, cfg, reservations)
+		if err != nil {
+			return modelswap.Fit{Detail: err.Error()}
+		}
+		rec := recommend.Pick(profile, cat, ov, append(reservations, slots...))
 		fit := modelswap.Fit{OK: rec.Fits, Vision: rec.Vision, Detail: fitDetail(rec)}
 		if rec.Fits {
 			return fit
+		}
+		if len(slots) > 0 {
+			fit.Detail += "; resident slots hold " + residentNames(cfg.Resident)
 		}
 		if rec.TotalBytes > rec.UsableEnvelopeBytes {
 			fit.OverEnvelope = true
@@ -414,6 +422,34 @@ func swapFit(profile detect.HostProfile, cat catalog.Catalog) func(catalog.Model
 		}
 		return fit
 	}
+}
+
+// residentReservations is one reservation row per configured resident slot (#488), so
+// a swap target is sized beside the models already loaded. Each slot is sized by
+// residentDeps.residentSlot, the calculation `model resident add` admits against
+// (slotBytes: weights + KV + the slot's own prompt cache); the headroom stays the one
+// reserve Pick applies. A slot that cannot be sized is an error: counting it as zero
+// would admit a swap that cannot fit.
+func residentReservations(profile detect.HostProfile, cat catalog.Catalog, cfg config.VillaConfig, base []recommend.Reservation) ([]recommend.Reservation, error) {
+	d := &residentDeps{resolveCatalog: cat.FindByID, fit: residentFitFor(profile, cat, base)}
+	rows := make([]recommend.Reservation, 0, len(cfg.Resident))
+	for _, r := range cfg.Resident {
+		slot, err := d.residentSlot(r, false)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, recommend.Reservation{Name: "resident " + slot.Model, Bytes: slot.Bytes})
+	}
+	return rows, nil
+}
+
+// residentNames lists the configured resident slots' model ids for a refusal line.
+func residentNames(slots []config.ResidentModel) string {
+	ids := make([]string, len(slots))
+	for i, s := range slots {
+		ids[i] = s.Model
+	}
+	return strings.Join(ids, ", ")
 }
 
 // liveSwapDeps wires `model swap` to the real host — catalog resolution, the

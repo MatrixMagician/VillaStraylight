@@ -77,12 +77,15 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
    Crush: the release check was sent to the proxy and the model turn completed.
    That is a routing check for Crush, not a packet capture of all three agents,
    which [#389] still tracks. The default launch is unchanged.
-2. **A host-launched agent has a route off-box** ([#377]). Crush, Claude Code
-   and Qwen Code run on the host with the operator's network. The launch
-   environment and the capture are evidence for the captured version only. An
-   agent's own web tools are outbound by design. villa disables Crush's in
+2. **A host-launched agent has a route off-box** ([ADR-0054], [#377]). Crush,
+   Claude Code and Qwen Code run on the host with the operator's network. The
+   launch environment and the capture are evidence for the captured version only.
+   An agent's own web tools are outbound by design. villa disables Crush's in
    `crush.json` (`TestRenderRestrictiveTools`) and not the other two agents'.
-   A launch with no route is a design question, not code.
+   A launch with no route was compared and not built. The control is the launch
+   environment plus a fresh capture on every pinned-version bump. An agent
+   version that ignores an opt-out is caught only at the next capture, and an
+   agent started outside `villa code` gets no launch environment.
 3. **ROCm units run with `seccomp=unconfined`** ([#343]). ROCm is the only
    inference backend (ADR-0048) and its flag is in
    `internal/inference/backend_rocm.go`. Nobody has measured whether it can go
@@ -184,6 +187,7 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
 [ADR-0042]: adr/0042-the-tool-server-is-two-fixed-units-one-per-privilege.md
 [ADR-0043]: adr/0043-inference-joins-the-closed-network.md
 [ADR-0045]: adr/0045-research-is-a-host-side-task-that-reads-the-web-through-websafe.md
+[ADR-0054]: adr/0054-a-launched-coding-agent-keeps-its-route-off-box.md
 [Workspace-agent spec]: spec/v1.11-workspace-agent.md
 [Update spec]: spec/v1.8-villa-update.md
 [RELEASING.md]: RELEASING.md
