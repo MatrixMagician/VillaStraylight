@@ -37,7 +37,10 @@ import (
 // v3 (#465) added Fingerprint.GPUTempC/GPUPowerW/GPUClockMHz, the amdgpu hwmon
 // sample taken when the report was recorded; a nil pointer means the sensor was
 // Unknown, and v1/v2 lines decode to nil.
-const savedReportSchemaVersion = 3
+//
+// v4 (#500) added SavedSide.WarmupFailed/WarmupDetail, the outcome of a warmup run
+// that errored; omitted when none did, so v1-v3 lines decode to the "none" state.
+const savedReportSchemaVersion = 4
 
 // savedReportSchemaVersionMin is the oldest on-disk schema Load still parses. v1
 // records predate the #119b draft/speculation fields; they decode to that struct's
@@ -115,6 +118,10 @@ type SavedSide struct {
 	// Drafted is the number of runs that actually drafted; omitted (zero) on the
 	// off path for the same byte-identical reason.
 	Drafted int `json:"drafted,omitempty"`
+	// WarmupFailed counts warmup runs that timed out or failed (v4, #500) and
+	// WarmupDetail is the first one's reason; both omitted when the warmup was clean.
+	WarmupFailed int    `json:"warmup_failed,omitempty"`
+	WarmupDetail string `json:"warmup_detail,omitempty"`
 }
 
 // SavedAB is the two-sided comparison: each side's band + the per-metric deltas

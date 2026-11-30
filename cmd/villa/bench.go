@@ -20,6 +20,7 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/llm"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/pathsafe"
+	"github.com/MatrixMagician/VillaStraylight/internal/residency"
 )
 
 // bench.go is the cmd-tier `villa bench` noun: the live host wiring that drives the
@@ -153,8 +154,9 @@ sampleLoop:
 		case <-ticker.C:
 			// keep sampling
 		case <-deadlineCtx.Done():
+			// llm.Complete is non-streaming, so no partial token count exists.
 			return bench.RunTimings{}, false,
-				"completion did not finish before timeout (possible load_tensors hang or CPU-fallback stall)",
+				residency.StallDetail(spec.Timeout, 0, false),
 				deadlineCtx.Err()
 		}
 	}
@@ -497,6 +499,11 @@ type benchSide struct {
 	// Drafted is the number of runs that actually drafted; omitted (zero value) on
 	// the off path for the same byte-identical reason.
 	Drafted int `json:"drafted,omitempty"`
+	// WarmupFailed counts warmup runs that timed out or failed, WarmupDetail is the
+	// first one's reason; both are omitted for a clean warmup so the off-path goldens
+	// stay byte-identical (append-only, #500).
+	WarmupFailed int    `json:"warmup_failed,omitempty"`
+	WarmupDetail string `json:"warmup_detail,omitempty"`
 }
 
 // benchRun is the package-level indirection RunE calls so bench_test.go can capture the
@@ -627,6 +634,8 @@ func sideFromStats(backend string, s bench.Stats) benchSide {
 		Kept:            s.Kept,
 		Void:            s.Void,
 		Drafted:         s.Drafted,
+		WarmupFailed:    s.WarmupFailed,
+		WarmupDetail:    s.WarmupDetail,
 	}
 	if s.Drafted > 0 {
 		acc := s.MedianAcceptance
@@ -676,6 +685,8 @@ func savedSideFromStats(backend string, s bench.Stats) benchstore.SavedSide {
 		Kept:            s.Kept,
 		Void:            s.Void,
 		Drafted:         s.Drafted,
+		WarmupFailed:    s.WarmupFailed,
+		WarmupDetail:    s.WarmupDetail,
 	}
 	if s.Drafted > 0 {
 		acc := s.MedianAcceptance
@@ -725,6 +736,9 @@ func renderBench(w io.Writer, e benchEntry) {
 		fmt.Fprintf(w, "  pp tok/s: %8.2f ± %.2f\n", s.PromptPerSec, s.PromptStddev)
 		fmt.Fprintf(w, "  tg tok/s: %8.2f ± %.2f\n", s.PredictedPerSec, s.PredictedStddev)
 		fmt.Fprintf(w, "  kept=%d void=%d\n", s.Kept, s.Void)
+		if s.WarmupFailed > 0 {
+			fmt.Fprintf(w, "  warmup: %d failed (%s)\n", s.WarmupFailed, s.WarmupDetail)
+		}
 		// The acceptance line only appears for a side that actually drafted — a tg
 		// number without it cannot be compared across prompts (#119), but printing
 		// it unconditionally would break the off-path byte-identical goldens.

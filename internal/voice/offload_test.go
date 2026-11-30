@@ -199,9 +199,9 @@ func TestProveOnGPUDeadlineIsAReject(t *testing.T) {
 	tgt := sttTarget()
 	tgt.ReadyTimeout = 20 * time.Millisecond
 	got := ProveOnGPU(context.Background(), fixedDriver(d), offloadDeps(inference.Verdict{Status: inference.StatusPass}, &folded, &folds), tgt, nil)
-	want := "the round trip did not finish (generation probe did not complete before timeout (possible load_tensors hang or CPU-fallback stall)); check `systemctl --user status villa-stt.service`"
-	if got.Status != verify.Reject || got.Detail != want {
-		t.Errorf("ProveOnGPU = {%v %q}\nwant          {reject %q}", got.Status, got.Detail, want)
+	if got.Status != verify.Reject || !strings.HasPrefix(got.Detail, "the round trip did not finish (the server answered /health, but the completion did not finish within ") ||
+		!strings.HasSuffix(got.Detail, "); check `systemctl --user status villa-stt.service`") || strings.Contains(got.Detail, "load_tensors") {
+		t.Errorf("ProveOnGPU = {%v %q}\nwant a Reject carrying the observed-stall wording and naming villa-stt", got.Status, got.Detail)
 	}
 }
 
