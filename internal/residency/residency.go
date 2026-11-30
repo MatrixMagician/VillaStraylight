@@ -215,6 +215,12 @@ sampleLoop:
 		select {
 		case chat := <-chatCh:
 			sample() // one last read at completion
+			if !chat.OK && deadlineCtx.Err() != nil {
+				// The deadline and the probe's own cancellation error arrive together,
+				// and select picks either; a probe that failed because its deadline
+				// passed is the post-ready timeout, not a probe failure.
+				return fail(StallDetail(time.Since(genStart), chat.Tokens, true))
+			}
 			if !chat.OK || chat.Tokens == 0 {
 				if chat.Detail != "" {
 					return fail("generation probe failed: " + chat.Detail)

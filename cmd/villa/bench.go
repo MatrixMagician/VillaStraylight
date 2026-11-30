@@ -138,6 +138,14 @@ sampleLoop:
 			if b := detect.GPUBusyPercent(); b.Known && (!maxBusy.Known || b.Value > maxBusy.Value) {
 				maxBusy = b
 			}
+			if res.err != nil && deadlineCtx.Err() != nil {
+				// The deadline and the client's cancellation error arrive together and
+				// select picks either; a completion cut off by the deadline is the
+				// post-ready timeout.
+				return bench.RunTimings{}, false,
+					residency.StallDetail(spec.Timeout, 0, false),
+					deadlineCtx.Err()
+			}
 			if res.err != nil {
 				// A missing/empty `timings` block is a measurement failure, NOT a 0 tok/s
 				// pass: void the run so it never pollutes the honest band (A1).
