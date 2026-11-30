@@ -7,57 +7,25 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 )
 
-func TestCheckVulkanIGPU(t *testing.T) {
+// TestCheckIGPU guards PRE-01's three outcomes: enumerated /dev/dri nodes pass,
+// a confident zero is a real BLOCK fail (the iGPU is not visible), and an
+// unreadable /dev/dri downgrades to WARN rather than a false block.
+func TestCheckIGPU(t *testing.T) {
 	tests := []struct {
 		name       string
-		icd        detect.Str
 		driCount   detect.Int
-		wantTier   Tier
 		wantStatus Status
 	}{
-		{
-			name:       "both present passes",
-			icd:        detect.KnownStr("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json", "icd"),
-			driCount:   detect.KnownInt(2, "/dev/dri"),
-			wantTier:   TierBlock,
-			wantStatus: StatusPass,
-		},
-		{
-			name:       "both unknown downgrades to WARN not FAIL",
-			icd:        detect.UnknownStr("RADV ICD manifest absent", ""),
-			driCount:   detect.UnknownInt("/dev/dri empty or absent", ""),
-			wantTier:   TierBlock,
-			wantStatus: StatusWarn,
-		},
-		{
-			name:       "known-absent ICD is a real BLOCK fail",
-			icd:        detect.Str{Value: "", Known: true, Source: "icd"},
-			driCount:   detect.KnownInt(2, "/dev/dri"),
-			wantTier:   TierBlock,
-			wantStatus: StatusFail,
-		},
-		{
-			name:       "known zero dri nodes is a real BLOCK fail",
-			icd:        detect.KnownStr("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json", "icd"),
-			driCount:   detect.Int{Value: 0, Known: true, Source: "/dev/dri"},
-			wantTier:   TierBlock,
-			wantStatus: StatusFail,
-		},
-		{
-			name:       "one known-good one unevaluable downgrades to WARN",
-			icd:        detect.KnownStr("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json", "icd"),
-			driCount:   detect.UnknownInt("/dev/dri unreadable", ""),
-			wantTier:   TierBlock,
-			wantStatus: StatusWarn,
-		},
+		{"enumerated nodes pass", detect.KnownInt(2, "/dev/dri"), StatusPass},
+		{"known zero dri nodes is a real BLOCK fail", detect.Int{Value: 0, Known: true, Source: "/dev/dri"}, StatusFail},
+		{"unreadable /dev/dri downgrades to WARN not FAIL", detect.UnknownInt("/dev/dri unreadable", ""), StatusWarn},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p := detect.HostProfile{VulkanICDPath: tc.icd, DRINodeCount: tc.driCount}
-			got := checkVulkanIGPU(p)
-			if got.Tier != tc.wantTier {
-				t.Errorf("tier = %v, want %v", got.Tier, tc.wantTier)
+			got := checkIGPU(detect.HostProfile{DRINodeCount: tc.driCount})
+			if got.Tier != TierBlock {
+				t.Errorf("tier = %v, want %v", got.Tier, TierBlock)
 			}
 			if got.Status != tc.wantStatus {
 				t.Errorf("status = %v, want %v", got.Status, tc.wantStatus)
@@ -139,8 +107,8 @@ func TestCheckFirmwareFloor(t *testing.T) {
 }
 
 // TestCheckComputeDeviceAccess covers PRE-08's branches: both accessible passes;
-// a confidently-denied KFD BLOCK-fails on a ROCm-family backend (requireKFD=true)
-// but is only informational on Vulkan (requireKFD=false); a confidently-denied
+// a confidently-denied KFD BLOCK-fails in the ROCm bring-up gate (requireKFD=true)
+// but is only informational in the base gate (requireKFD=false); a confidently-denied
 // render node always fails; both facts Unknown downgrades to WARN; and a
 // confidently-ABSENT /dev/kfd (module not loaded) gets the driver remediation,
 // never the render/video groups one.
@@ -170,7 +138,7 @@ func TestCheckComputeDeviceAccess(t *testing.T) {
 			wantRemediationContains: "usermod -aG render,video",
 		},
 		{
-			name:               "kfd denied on vulkan passes with kfd noted in detail",
+			name:               "kfd denied in the base gate passes with kfd noted in detail",
 			kfd:                detect.KnownBool(false, "/dev/kfd: "+detect.AccessDenied),
 			render:             detect.KnownBool(true, "/dev/dri/renderD128"),
 			requireKFD:         false,

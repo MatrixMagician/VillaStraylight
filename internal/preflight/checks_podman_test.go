@@ -82,11 +82,11 @@ func TestCheckPodmanRootless(t *testing.T) {
 	})
 }
 
-// TestCheckPodmanMajorAdvisory guards the tested-majors advisory on PRE-02: the
+// TestCheckPodmanMajorIsAdvisory guards the tested-majors advisory on PRE-02: the
 // tested majors pass, a major newer than the newest tested one WARNs in the
 // kernel check's wording, and an unparseable version keeps the old PASS rather
 // than becoming a false block or a false warning.
-func TestCheckPodmanMajorAdvisory(t *testing.T) {
+func TestCheckPodmanMajorIsAdvisory(t *testing.T) {
 	present := fixture(t, "subuid-present")
 	tests := []struct {
 		name         string

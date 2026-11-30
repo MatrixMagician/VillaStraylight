@@ -206,13 +206,19 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   `kernel_version`, so `bench-reports.jsonl` carries one comparable datapoint per kernel.
 
 - **Inference seam grep-gate (`TestSeamGrepGate`):** backend marker strings (`ROCm0`,
-  `Vulkan0`, `HSA_OVERRIDE…`, image tags) must stay behind `internal/inference` +
+  `HSA_OVERRIDE…`, image tags) must stay behind `internal/inference` +
   `internal/detect/gpu_amd.go`; a managed-service image literal in `internal/orchestrate`
   is allowed only in the files the gate's allowlist names. The gate walks both `internal/`
-  and `cmd/villa` — a leaked literal fails the build. Its sibling
-  `TestNoVulkanAccessOutsideInference` fails the build when a file outside
-  `internal/inference` calls a Vulkan accessor (`inference.VulkanMarkers()`): no unit
-  runs Vulkan (ADR-0048, #474, #475).
+  and `cmd/villa` — a leaked literal fails the build.
+
+- **No Vulkan anywhere (`TestNoRemovedGPURuntimeMarker`, ADR-0048, #476):** no unit runs
+  Vulkan, so any `vulkan` or `radv` spelling, in any case, in any file under `internal/` or
+  `cmd/villa` (tests and testdata included) fails the build. Two kinds of line pass: one
+  that cites `ADR-0048` (history, and the removed backend names that still migrate), and
+  the embedder's exact pinned reference. `villa-embed` and `villa-rerank` run llama-server
+  on the CPU, with no device, from the kyuz0 `vulkan-radv` toolbox image: that pin stays
+  as a CPU runtime because moving it needs a signed manifest, and a move to any other
+  digest fails the gate until the gate's `keptCPURuntimePin` moves with it.
 
 - **Inference client gate (`TestInferenceReachedOnlyThroughClient`, ADR-0014):** call
   llama-server only through `inferenceClient(cfg)` / `inNetworkInferenceClient(cfg)`
@@ -305,7 +311,7 @@ convenience.
 ### Platform Requirements
 
 - Go 1.26.11 toolchain.
-- For end-to-end runtime testing: a Fedora host with rootless Podman, `systemctl --user`, and the AMD GPU stack (`/dev/dri` and `/dev/kfd`). Host probe tools used when present: `vulkaninfo`, `rocminfo`, `rpm`, `setsebool`, `loginctl`, `journalctl`.
+- For end-to-end runtime testing: a Fedora host with rootless Podman, `systemctl --user`, and the AMD GPU stack (`/dev/dri` and `/dev/kfd`). Host probe tools used when present: `rocminfo`, `rpm`, `setsebool`, `loginctl`, `journalctl`.
 - Fedora Workstation 44 and 45 on AMD Strix Halo (gfx1151), kernel >= 6.18.4, linux-firmware >= 20260110 (firmware 20251125 explicitly denied for ROCm).
 - Rootless Podman v5 or v6 (the tested majors; PRE-02 warns on a newer one) with the user socket/manager; user lingering enabled (`loginctl enable-linger`) so Quadlet services survive logout/reboot.
 - Strictly local; no telemetry from first-party components.

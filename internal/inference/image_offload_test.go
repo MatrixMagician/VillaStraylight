@@ -92,8 +92,7 @@ func TestImageOffloadVerdictPlacement(t *testing.T) {
 }
 
 // TestImageOffloadVerdictFailNamesTheImageDeviceAccess: a FAIL tells the operator
-// to check the device access villa-image runs under, the ROCm pair, and never the
-// Vulkan ICD advice the chat verdict's combiner carries.
+// to check the device access villa-image runs under, the ROCm pair.
 func TestImageOffloadVerdictFailNamesTheImageDeviceAccess(t *testing.T) {
 	for name, j := range map[string]string{
 		"no device": asJournal(readFixture(t, "sd-rocm-no-device.log")),
@@ -108,11 +107,7 @@ func TestImageOffloadVerdictFailNamesTheImageDeviceAccess(t *testing.T) {
 				t.Errorf("%s: remediation %q does not name %q", name, v.Remediation, want)
 			}
 		}
-		for _, stale := range []string{"RADV", "llvmpipe", "Vulkan"} {
-			if strings.Contains(v.Remediation, stale) {
-				t.Errorf("%s: remediation %q still carries the Vulkan advice %q", name, v.Remediation, stale)
-			}
-		}
+
 	}
 }
 
@@ -196,15 +191,15 @@ func TestImageOffloadVerdictWitnessesTheCatalog(t *testing.T) {
 // status --json contract.
 func TestRunningOffloadVerdictUnchangedByTheSharedFold(t *testing.T) {
 	v := RunningOffloadVerdict(RunningOffloadInput{
-		JournalText:  readFixture(t, "load_tensors_vulkan.txt"),
+		JournalText:  readFixture(t, "load_tensors_rocm.txt"),
 		GTTUsedBytes: detect.KnownBytes(23068672000, "mem_info_gtt_used"),
 		WeightBytes:  testWeightBytes,
-		Markers:      VulkanMarkers(),
+		Markers:      rocmMarkersForTest(t),
 	})
 	if v.Status != StatusPass {
 		t.Fatalf("status = %s (%s)", v.Status, v.Detail)
 	}
-	if v.Provenance != "journald load_tensors Vulkan0 residency + point-in-time mem_info_gtt_used floor" {
+	if v.Provenance != "journald load_tensors ROCm0 residency + point-in-time mem_info_gtt_used floor" {
 		t.Errorf("provenance changed: %q", v.Provenance)
 	}
 }

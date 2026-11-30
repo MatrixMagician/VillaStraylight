@@ -113,18 +113,12 @@ func (b backendROCm) ContainerArgs(spec RunSpec) []string {
 //   - DeviceToken "ROCm0" — the load_tensors buffer-line device token (per Pitfall 2
 //     it must NOT match "ROCm_Host"; the strings.Contains match stays exact enough).
 //   - DeviceLabel "- ROCm" — the device_info enumeration prefix.
-//   - StartLogDevicePrefix "ggml_cuda_init:" — HIP reuses the cuda-init prefix in the
-//     ggml HIP backend (A2, MEDIUM confidence — the kyuz0 ROCm builds emit it).
 //   - FaultString "Memory access fault by GPU node" — the HIP/KFD abort marker that
 //     VOIDS residency before any buffer-line PASS (Pitfall 4).
-//   - RejectSoftwareRenderer false — ROCm has no software-renderer (llvmpipe) ICD
-//     analog, so the start-time scrape's software-renderer reject is skipped.
 func (b backendROCm) ResidencyProof() ResidencyMarkers {
 	return ResidencyMarkers{
-		DeviceToken:            "ROCm0",
-		DeviceLabel:            "- ROCm",
-		StartLogDevicePrefix:   "ggml_cuda_init:",
-		FaultString:            "Memory access fault by GPU node",
-		RejectSoftwareRenderer: false,
+		DeviceToken: "ROCm0",
+		DeviceLabel: "- ROCm",
+		FaultString: "Memory access fault by GPU node",
 	}
 }

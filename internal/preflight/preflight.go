@@ -9,11 +9,10 @@
 // without inheriting any CLI behavior (Pitfall 5).
 //
 // Two tiers:
-//   - TierBlock  — a wrong answer crashes/OOMs the install (missing Vulkan ICD /
-//     no enumerated iGPU, free disk < model size, free memory < envelope).
+//   - TierBlock  — a wrong answer crashes/OOMs the install (no enumerated iGPU,
+//     free disk < model size, free memory < envelope).
 //   - TierWarn   — degrades or affects boot-survival but does not immediately
-//     crash (user lingering off, kernel/firmware below the tested baseline, ROCm
-//     absent — Vulkan is the default so that is informational).
+//     crash (user lingering off, kernel/firmware below the tested baseline).
 //
 // Degradation rule: a TierBlock check that cannot be EVALUATED (a tool is
 // missing, output is unparseable, a fact is Unknown) downgrades to a WARN
@@ -158,7 +157,7 @@ func Run(p detect.HostProfile) []CheckResult {
 // real numbers instead of the envelope-derived defaults.
 func RunWithResources(p detect.HostProfile, req ResourceReq) []CheckResult {
 	return []CheckResult{
-		checkVulkanIGPU(p),
+		checkIGPU(p),
 		checkPodmanRootless(livePodmanDeps()),
 		checkLinger(liveLingerDeps()),
 		checkSELinuxContainerDevices(liveSELinuxDeps()),

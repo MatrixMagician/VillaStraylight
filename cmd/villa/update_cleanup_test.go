@@ -311,7 +311,7 @@ func TestTheDryRunSaysUnknownRatherThanZeroWhenItCannotMeasure(t *testing.T) {
 func TestAStatelessSubsystemsDryRunMentionsNoSnapshot(t *testing.T) {
 	var b bytes.Buffer
 	printUpdateDryRun(&b, []updateflow.Target{
-		{Subsystem: subsystem.Inference, Pins: map[string]string{"backend-vulkan-radv": "example.invalid/b@sha256:new"}},
+		{Subsystem: subsystem.Inference, Pins: map[string]string{"backend-rocm-6.4.4": "example.invalid/b@sha256:new"}},
 	}, nil, map[subsystem.Kind]int64{subsystem.Memory: 2_800_000_000})
 	got := b.String()
 

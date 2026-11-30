@@ -152,7 +152,7 @@ func TestAStatelessSubsystemsUpdateRemovesNothing(t *testing.T) {
 		Subsystem:  subsystem.Inference,
 		State: pinstate.State{
 			Previous: map[string]pinstate.Previous{
-				"inference": {Refs: map[string]string{"backend-vulkan-radv": "old"}},
+				"inference": {Refs: map[string]string{"backend-rocm-6.4.4": "old"}},
 			},
 		},
 	})

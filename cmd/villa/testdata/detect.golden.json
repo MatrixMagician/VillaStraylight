@@ -20,9 +20,9 @@
     "source": "/proc/meminfo:MemAvailable"
   },
   "igpu_name": {
-    "value": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+    "value": "AMD Radeon 8060S Graphics",
     "known": true,
-    "source": "vulkaninfo --summary:deviceName"
+    "source": "rocminfo:Marketing Name"
   },
   "igpu_gfx_id": {
     "value": "",
@@ -30,14 +30,14 @@
     "source": "rocminfo unavailable (gfx id not enumerated)"
   },
   "vulkan_icd_path": {
-    "value": "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json",
-    "known": true,
-    "source": "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"
+    "value": "",
+    "known": false,
+    "source": "removed with ADR-0048 (vulkaninfo is no longer run)"
   },
   "vulkan_device": {
-    "value": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
-    "known": true,
-    "source": "vulkaninfo --summary:deviceName"
+    "value": "",
+    "known": false,
+    "source": "removed with ADR-0048 (vulkaninfo is no longer run)"
   },
   "dri_nodes": [
     "renderD128",
@@ -79,9 +79,9 @@
     "source": "/proc/sys/kernel/osrelease"
   },
   "mesa_version": {
-    "value": "26.0.8",
-    "known": true,
-    "source": "vulkaninfo --summary:driverVersion"
+    "value": "",
+    "known": false,
+    "source": "removed with ADR-0048 (vulkaninfo is no longer run)"
   },
   "rocm_readiness": {
     "hsa_override_viable": {

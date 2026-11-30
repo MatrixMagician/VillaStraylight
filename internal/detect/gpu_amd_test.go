@@ -7,96 +7,6 @@ import (
 	"testing"
 )
 
-func TestVulkanDeviceFromFixture(t *testing.T) {
-	out, err := os.ReadFile("testdata/vulkaninfo-summary.txt")
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	dev := vulkanDevice(string(out))
-	if !dev.Known {
-		t.Fatalf("vulkanDevice: Known=false, source=%q", dev.Source)
-	}
-	const want = "AMD Radeon 8060S Graphics (RADV STRIX_HALO)"
-	if dev.Value != want {
-		t.Errorf("vulkanDevice: Value=%q, want %q", dev.Value, want)
-	}
-}
-
-func TestVulkanDeviceGarbageYieldsUnknown(t *testing.T) {
-	dev := vulkanDevice("this output has no deviceName line at all\n")
-	if dev.Known {
-		t.Errorf("vulkanDevice(garbage): Known=true, want false")
-	}
-	if dev.Raw == "" {
-		t.Errorf("vulkanDevice(garbage): Raw empty, want captured output")
-	}
-
-	empty := vulkanDevice("")
-	if empty.Known {
-		t.Errorf("vulkanDevice(empty): Known=true, want false")
-	}
-}
-
-// TestVulkanDeviceSkipsCPUWhenEnumeratedFirst is the regression: the
-// llvmpipe CPU software renderer enumerates as GPU0 (BEFORE the RADV iGPU at GPU1).
-// vulkanDevice must select the real iGPU, never the CPU fallback — reporting the
-// software renderer as the GPU is the exact silent-CPU-fallback failure mode the
-// stack exists to catch (Pitfall 3).
-func TestVulkanDeviceSkipsCPUWhenEnumeratedFirst(t *testing.T) {
-	out, err := os.ReadFile("testdata/vulkaninfo-cpu-first.txt")
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	dev := vulkanDevice(string(out))
-	if !dev.Known {
-		t.Fatalf("vulkanDevice: Known=false, source=%q", dev.Source)
-	}
-	const want = "AMD Radeon 8060S Graphics (RADV STRIX_HALO)"
-	if dev.Value != want {
-		t.Errorf("vulkanDevice: Value=%q, want the iGPU %q (must not pick llvmpipe)", dev.Value, want)
-	}
-	if isSoftwareRendererName(dev.Value) {
-		t.Errorf("vulkanDevice picked a CPU software renderer %q", dev.Value)
-	}
-
-	// mesaVersion must also bind to the iGPU block, not the llvmpipe block.
-	mesa := mesaVersion(string(out))
-	if !mesa.Known || mesa.Value != "26.0.8" {
-		t.Errorf("mesaVersion: got %+v, want the iGPU driverVersion 26.0.8", mesa)
-	}
-}
-
-// TestVulkanDeviceCPUOnlyYieldsUnknown asserts that when ONLY a CPU software
-// renderer is enumerated (no real GPU), vulkanDevice returns typed Unknown — never
-// the CPU device — so preflight does not treat a software fallback as a usable GPU.
-func TestVulkanDeviceCPUOnlyYieldsUnknown(t *testing.T) {
-	out, err := os.ReadFile("testdata/vulkaninfo-cpu-only.txt")
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	dev := vulkanDevice(string(out))
-	if dev.Known {
-		t.Errorf("vulkanDevice(cpu-only): Known=true (value=%q), want Unknown", dev.Value)
-	}
-	if dev.Raw == "" {
-		t.Errorf("vulkanDevice(cpu-only): Raw empty, want captured output")
-	}
-}
-
-func TestMesaVersionFromFixture(t *testing.T) {
-	out, err := os.ReadFile("testdata/vulkaninfo-summary.txt")
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	mesa := mesaVersion(string(out))
-	if !mesa.Known {
-		t.Fatalf("mesaVersion: Known=false, source=%q", mesa.Source)
-	}
-	if mesa.Value != "26.0.8" {
-		t.Errorf("mesaVersion: Value=%q, want 26.0.8", mesa.Value)
-	}
-}
-
 // TestDriNodesFromFixture builds a fake /dev/dri from the captured listing and
 // asserts a positive node count.
 func TestDriNodesFromFixture(t *testing.T) {
@@ -141,41 +51,23 @@ func TestDriNodesUnreadableYieldsUnknown(t *testing.T) {
 	}
 }
 
-func TestVulkanICDPresence(t *testing.T) {
-	dir := t.TempDir()
-	icd := filepath.Join(dir, "radeon_icd.x86_64.json")
-	if err := os.WriteFile(icd, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := vulkanICD(icd); !got.Known || got.Value != icd {
-		t.Errorf("vulkanICD(present): got %+v", got)
-	}
-	// manifest absent but its directory is readable → CONFIDENT known-
-	// absence (Known=true, empty value) so PRE-01 can BLOCK-FAIL.
-	if got := vulkanICD(filepath.Join(dir, "absent.json")); !got.Known || got.Value != "" {
-		t.Errorf("vulkanICD(absent, dir readable): got %+v, want Known empty (known-absence)", got)
-	}
-	// Manifest absent AND its directory unreadable → Unknown (could not verify).
-	if got := vulkanICD(filepath.Join(dir, "no-such-dir", "absent.json")); got.Known {
-		t.Errorf("vulkanICD(absent, dir unreadable): Known=true, want Unknown")
-	}
-}
-
-// TestParseGfxIDFromFixture is the regression: rocminfo output contains
+// TestParseROCmGPUAgentFromFixture is the regression: rocminfo output contains
 // several "gfx"-bearing lines (the ISA name "amdgcn-amd-amdhsa--gfx1151" and an
-// ISA block with its own "Name:" key) — the parser must anchor on the agent's
-// bare "Name: gfx1151" field and return exactly "gfx1151", never an ISA token.
-func TestParseGfxIDFromFixture(t *testing.T) {
+// ISA block with its own "Name:" key), and the CPU agent's Marketing Name comes
+// first. The parser must anchor on the agent's bare "Name: gfx1151" field, return
+// exactly "gfx1151", never an ISA token, and name the iGPU by THAT agent's
+// Marketing Name, never the CPU's.
+func TestParseROCmGPUAgentFromFixture(t *testing.T) {
 	out, err := os.ReadFile("testdata/rocminfo-present.txt")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	got := parseGfxID(string(out))
-	if !got.Known {
-		t.Fatalf("parseGfxID: Known=false, source=%q", got.Source)
+	name, gfx := parseROCmGPUAgent(string(out))
+	if !gfx.Known || gfx.Value != "gfx1151" {
+		t.Errorf("gfx id = %+v, want Known bare \"gfx1151\" (not an ISA token)", gfx)
 	}
-	if got.Value != "gfx1151" {
-		t.Errorf("parseGfxID: Value=%q, want bare \"gfx1151\" (not an ISA token)", got.Value)
+	if !name.Known || name.Value != "AMD Radeon 8060S Graphics" {
+		t.Errorf("iGPU name = %+v, want Known \"AMD Radeon 8060S Graphics\" (the GPU agent, not the CPU)", name)
 	}
 }
 
@@ -196,10 +88,19 @@ func TestIsGfxTargetID(t *testing.T) {
 	}
 }
 
-func TestParseGfxIDGarbageYieldsUnknown(t *testing.T) {
-	got := parseGfxID("Name: amdgcn-amd-amdhsa--gfx1151\nName: not-a-gfx\n")
-	if got.Known {
-		t.Errorf("parseGfxID(no bare gfx Name): Known=true (%q), want Unknown", got.Value)
+// TestParseROCmGPUAgentGarbageYieldsUnknown: with no bare gfx Name there is no
+// GPU agent, so both values are typed Unknown with the raw captured, and a CPU
+// agent's Marketing Name is never borrowed as the iGPU name.
+func TestParseROCmGPUAgentGarbageYieldsUnknown(t *testing.T) {
+	name, gfx := parseROCmGPUAgent("Name: amdgcn-amd-amdhsa--gfx1151\nMarketing Name: AMD Ryzen AI Max+ PRO 395\nName: not-a-gfx\n")
+	if gfx.Known {
+		t.Errorf("gfx id (no bare gfx Name): Known=true (%q), want Unknown", gfx.Value)
+	}
+	if name.Known {
+		t.Errorf("iGPU name (no GPU agent): Known=true (%q), want Unknown", name.Value)
+	}
+	if name.Raw == "" || gfx.Raw == "" {
+		t.Errorf("raw not captured: name %+v, gfx %+v", name, gfx)
 	}
 }
 

@@ -6,11 +6,10 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 )
 
-// healthyProfile is a HostProfile resembling a ready Strix Halo host: Vulkan ICD
-// present, /dev/dri enumerated, a generous envelope and free memory.
+// healthyProfile is a HostProfile resembling a ready Strix Halo host: /dev/dri
+// enumerated, a generous envelope and free memory.
 func healthyProfile() detect.HostProfile {
 	return detect.HostProfile{
-		VulkanICDPath:       detect.KnownStr("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json", "icd"),
 		DRINodeCount:        detect.KnownInt(2, "/dev/dri"),
 		MemAvailableBytes:   detect.KnownBytes(100*gib, "/proc/meminfo"),
 		UsableEnvelopeBytes: detect.KnownBytes(62*gib, "mem_info_gtt_total"),
@@ -79,7 +78,6 @@ func TestRunReturnsOneResultPerRequirement(t *testing.T) {
 func TestRunEveryNonPassHasRemediation(t *testing.T) {
 	// A deliberately-bad profile to force non-pass results across the board.
 	bad := detect.HostProfile{
-		VulkanICDPath:     detect.Str{Value: "", Known: true, Source: "icd"},
 		DRINodeCount:      detect.Int{Value: 0, Known: true, Source: "/dev/dri"},
 		MemAvailableBytes: detect.UnknownBytes("MemAvailable unreadable", ""),
 		KernelVersion:     detect.KnownStr("6.0.0", "osrelease"),

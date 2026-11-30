@@ -209,7 +209,7 @@ func TestStatusTokensPerSecTypedOptional(t *testing.T) {
 		if !strings.Contains(got, "12.3") {
 			t.Errorf("table must render the tok/s value; got:\n%s", got)
 		}
-		// Labeled by the active backend (vulkan in the fixture).
+		// Labeled by the active backend.
 		if !strings.Contains(got, report.Backend) {
 			t.Errorf("tok/s row must be labeled by the active backend %q; got:\n%s", report.Backend, got)
 		}
@@ -343,13 +343,13 @@ func TestStatusJSONGolden(t *testing.T) {
 }
 
 // memoryStatusCfg is the memory-ON config fixture for the v3 memory golden:
-// the standard qwen3/vulkan install plus the typed memory defaults (sourced
+// the standard qwen3/rocm install plus the typed memory defaults (sourced
 // from config.DefaultVillaConfig — never re-typed literals).
 func memoryStatusCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()
-	// Pin the Vulkan backend explicitly: this fixture is rendered with
-	// inference.ROCmBackendForTest() and asserts against a Vulkan0 residency journal, so it
-	// must NOT inherit whatever DefaultVillaConfig's backend happens to be (now rocm).
+	// Pin the backend explicitly: this fixture is rendered with
+	// inference.ROCmBackendForTest(), so it must NOT inherit whatever
+	// DefaultVillaConfig's backend happens to be.
 	cfg.Backend = "rocm"
 	cfg.Model = "qwen3"
 	cfg.Quant = "Q4"
@@ -447,13 +447,13 @@ func TestStatusJSONGoldenMemoryOn(t *testing.T) {
 }
 
 // webSearchStatusCfg is the web-search-ON config fixture for the web_search golden: the
-// standard qwen3/vulkan install plus the v1.5 web-search fields (searxng + websafe identity
+// standard qwen3/rocm install plus the v1.5 web-search fields (searxng + websafe identity
 // and a fixed test secret so the rendered units are byte-stable; the secret VALUES never
 // appear in the 0644 units).
 func webSearchStatusCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()
-	// Pin the Vulkan backend explicitly (see memoryStatusCfg): rendered with
-	// inference.ROCmBackendForTest() against a Vulkan0 residency journal.
+	// Pin the backend explicitly (see memoryStatusCfg): rendered with
+	// inference.ROCmBackendForTest().
 	cfg.Backend = "rocm"
 	cfg.Model = "qwen3"
 	cfg.Quant = "Q4"
@@ -541,13 +541,13 @@ func TestStatusJSONGoldenWebSearchOn(t *testing.T) {
 }
 
 // codingStatusCfg is the agent-ON config fixture for the v4 coding golden: the
-// standard qwen3/vulkan install plus the persisted coding-agent fields (agent
+// standard qwen3/rocm install plus the persisted coding-agent fields (agent
 // enabled, a coder model, coding mode on). Sourced from DefaultVillaConfig — no
 // re-typed literals.
 func codingStatusCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()
-	// Pin the Vulkan backend explicitly (see memoryStatusCfg): rendered with
-	// inference.ROCmBackendForTest() against a Vulkan0 residency journal.
+	// Pin the backend explicitly (see memoryStatusCfg): rendered with
+	// inference.ROCmBackendForTest().
 	cfg.Backend = "rocm"
 	cfg.Model = "qwen3"
 	cfg.Quant = "Q4"

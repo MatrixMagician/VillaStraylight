@@ -268,7 +268,7 @@ func TestEvalTargetKeysOnTheServedModel(t *testing.T) {
 
 	cfg := evalTestConfig()
 	cfg.CodingMode, cfg.CoderModel, cfg.CoderQuant, cfg.CoderAgentCtx, cfg.Speculation = true, "coder-test", "Q8_0", 32768, "ngram"
-	coder := evalTarget(cfg, "vulkan", "registry.invalid/llama:tag-only")
+	coder := evalTarget(cfg, "rocm-10.0", "registry.invalid/llama:tag-only")
 	if coder.Key.Model != "coder-test" || coder.Key.Quant != "Q8_0" {
 		t.Errorf("coder key = %+v, want the coder and its quant", coder.Key)
 	}

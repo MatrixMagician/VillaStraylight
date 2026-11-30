@@ -127,7 +127,7 @@ func TestCompareSkipsWhatEitherSideSkipped(t *testing.T) {
 // mode never blocks the comparison; the report names each one that differs.
 func TestCompareNamesEveryProvenanceChange(t *testing.T) {
 	now := run(res("a", Passed))
-	now.Provenance = Provenance{Backend: "vulkan", ImageDigest: "sha256:bbb", Speculation: "ngram", Ctx: 4096, ToolsMode: true}
+	now.Provenance = Provenance{Backend: "rocm-10.0", ImageDigest: "sha256:bbb", Speculation: "ngram", Ctx: 4096, ToolsMode: true}
 	rep := Compare(now, baseline(res("a", Passed)))
 
 	if rep.Status != verify.Pass {
@@ -137,7 +137,7 @@ func TestCompareNamesEveryProvenanceChange(t *testing.T) {
 	for _, p := range rep.ProvenanceChanges {
 		fields = append(fields, p.Field+":"+p.Baseline+">"+p.Now)
 	}
-	want := "backend:rocm>vulkan,image_digest:sha256:aaa>sha256:bbb,speculation:off>ngram,ctx:8192>4096,tools_mode:false>true"
+	want := "backend:rocm>rocm-10.0,image_digest:sha256:aaa>sha256:bbb,speculation:off>ngram,ctx:8192>4096,tools_mode:false>true"
 	if got := strings.Join(fields, ","); got != want {
 		t.Errorf("provenance changes = %s, want %s", got, want)
 	}

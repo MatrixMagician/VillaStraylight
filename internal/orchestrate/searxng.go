@@ -5,7 +5,7 @@ package orchestrate
 // memory.go (villa-qdrant/villa-embed) and openwebui.go, villa-searxng is NOT an
 // inference Backend: it is a fixed OSS / digest-pinned managed service, so its image,
 // settings mount, and secret-env-file contract are orchestrate-level managed-service
-// constants — a DIFFERENT category from the GPU/Vulkan backend literals that
+// constants — a DIFFERENT category from the GPU backend literals that
 // internal/inference's TestSeamGrepGate guards (same category as openWebUIImage /
 // qdrantImage). Living here keeps the inference seam gate green while giving Render()
 // a dedicated, parseContainerArgs-free render path (no GPU device passthrough /

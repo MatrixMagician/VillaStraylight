@@ -499,9 +499,9 @@ func proseRef(ref string) string { return strings.Replace(shortRef(ref), "  ", "
 
 // shortRef renders a reference for a table: the TAG plus eight digest characters.
 //
-// The tag, not the repository path. "amd-strix-halo-toolboxes:vulkan-radv" is forty
-// characters of provenance nobody reads in a column, while "vulkan-radv" is the
-// part that identifies which image this is. Full references live in --json, where a
+// The tag, not the repository path. A registry and repository are provenance
+// nobody reads in a column, while the tag is the part that identifies which image
+// this is. Full references live in --json, where a
 // consumer needs them whole.
 func shortRef(ref string) string {
 	if ref == "" {

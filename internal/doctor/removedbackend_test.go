@@ -11,7 +11,7 @@ import (
 // verdict is the clean run's.
 func TestRemovedBackendWarnsUntilApplied(t *testing.T) {
 	clean := rocmDoctorDeps().aggregate()
-	for _, name := range []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} {
+	for _, name := range []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} { // ADR-0048
 		t.Run(name, func(t *testing.T) {
 			before := rocmDoctorDeps()
 			before.cfg.RemovedBackend = name

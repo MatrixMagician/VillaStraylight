@@ -106,7 +106,7 @@ func newInferenceRun() *cobra.Command {
 	return &cobra.Command{
 		Use:   "run <name>",
 		Short: "Run a model and assert GPU offload + a chat completion (no ceiling probe)",
-		Long: "Resolve <name> through the catalog, start llama-server in a Vulkan-RADV container, " +
+		Long: "Resolve <name> through the catalog, start llama-server in a ROCm container, " +
 			"poll readiness, assert the dual GPU-offload proof, and run a real chat completion. " +
 			"Exits 0 (offload proven + chat OK), 2 (offload unverifiable), or 1 (CPU fallback).",
 		Args: cobra.ExactArgs(1),
@@ -123,7 +123,7 @@ func newInferenceValidate() *cobra.Command {
 	return &cobra.Command{
 		Use:   "validate <name>",
 		Short: "Validate a model end-to-end: offload proof + chat + near-max-context ceiling probe",
-		Long: "The full Phase-2 validation: resolve <name>, run llama-server in a Vulkan-RADV " +
+		Long: "The full Phase-2 validation: resolve <name>, run llama-server in a ROCm " +
 			"container, assert the dual GPU-offload proof, run a real chat completion, and push a " +
 			"second run toward the context ceiling to surface OOM/long-context cliffs at validation " +
 			"time. Exits 0 (pass), 2 (warn — unverifiable signal or a ceiling cliff), or 1 (CPU fallback).",
@@ -163,14 +163,14 @@ func runInference(cmd *cobra.Command, name string, withCeiling bool) int {
 }
 
 // runValidation is the production validation path: it builds the real container
-// Runner + Vulkan Backend, resolves the recommend-chosen ctx + fit terms, wires the
+// Runner + ROCm Backend, resolves the recommend-chosen ctx + fit terms, wires the
 // live sysfs GTT reader and a ceiling Runner factory, and calls the pure
 // inference.Validate. It is the validateFn default (replaced in tests).
 func runValidation(ctx context.Context, m catalog.Model, withCeiling bool) inference.Verdict {
 	// Resolve the backend from config the SAME way every live deps-wiring site does
 	// (config.LoadVilla — A1 resolved). runValidation takes no cfg today, so load it
 	// here rather than invent a signature change. A config-load failure is a FAIL,
-	// never a silent Vulkan default (T-6-07, mirrors the refusal below).
+	// never a silent default (T-6-07, mirrors the refusal below).
 	cfg, err := config.LoadVilla()
 	if err != nil {
 		return inference.Verdict{
@@ -187,7 +187,7 @@ func runValidation(ctx context.Context, m catalog.Model, withCeiling bool) infer
 		return inference.Verdict{
 			Status:      inference.StatusFail,
 			Detail:      fmt.Sprintf("cannot validate: %v", err),
-			Remediation: "set backend = \"vulkan\" (default) or \"rocm\" in config.toml",
+			Remediation: "set backend = \"rocm\" in config.toml (ROCm 10.0 is the only backend)",
 			Provenance:  "inference.BackendFor",
 		}
 	}

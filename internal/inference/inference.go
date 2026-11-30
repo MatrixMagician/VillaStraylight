@@ -28,7 +28,7 @@ import "github.com/MatrixMagician/VillaStraylight/internal/detect"
 // Runner abstracts how an llama-server instance is started, stopped, readiness-
 // probed, and how its stderr is captured for the offload log-scrape. The exact
 // method set is intentionally small: callers depend on this interface, not
-// on podman/Vulkan specifics, so a future ROCm or Metal backend reuses it.
+// on podman specifics, so a future Metal backend reuses it.
 type Runner interface {
 	// Start launches the server for the given run spec and returns once the
 	// container/process has been created (not necessarily ready — use Health).
@@ -63,42 +63,33 @@ type Backend interface {
 	// publish literal are assembled.
 	ContainerArgs(spec RunSpec) []string
 	// ResidencyProof returns the backend-owned descriptor of the log/journal markers
-	// the offload-assert keys on. It keeps every backend marker literal
-	// (Vulkan0 vs ROCm0, the device-init prefix, the abort fault string) BEHIND the
+	// the offload-assert keys on. It keeps every backend marker literal (the
+	// ROCm0 device token, the device_info label, the abort fault string) BEHIND the
 	// seam: the start-time scrape (offload.go) and the running scrape
-	// (running_offload.go) are both parameterized by it, so a ROCm backend slots in
-	// without re-rolling the offload math or leaking its tokens to callers.
+	// (running_offload.go) are both parameterized by it, so neither re-rolls the
+	// offload math nor leaks a token to a caller.
 	ResidencyProof() ResidencyMarkers
 }
 
 // ResidencyMarkers is the backend-owned, log-shape-only descriptor that drives BOTH
 // offload-assert scrape paths. It carries ONLY the journald/stderr marker
 // literals a backend emits — never runtime signals (the gpu_busy_percent reading is
-// a per-run input on RunningOffloadInput, not a per-backend literal). Each backend
-// file owns its own values; the Vulkan implementation reproduces today's hardcoded
-// literals byte-for-byte so the refactor is a no-op for the existing Vulkan tests.
+// a per-run input on RunningOffloadInput, not a per-backend literal). The backend
+// file owns its values (backend_rocm.go).
 type ResidencyMarkers struct {
 	// DeviceToken is the load_tensors buffer-line device token proving residency on
-	// the GPU (e.g. "Vulkan0"/"ROCm0"). The running scrape matches it with
+	// the GPU (e.g. "ROCm0"). The running scrape matches it with
 	// strings.Contains; per Pitfall 2 "ROCm0" does NOT match "ROCm_Host", so the
 	// substring match stays exact enough for a direct port.
 	DeviceToken string
 	// DeviceLabel is the start-time device_info enumeration prefix for the selected
-	// device (e.g. "- Vulkan"/"- ROCm"). The start-time scrape keys on it to read the
-	// enumerated device name (and reject a software renderer).
+	// device (e.g. "- ROCm"). The start-time scrape keys on it to read the
+	// enumerated device name.
 	DeviceLabel string
-	// StartLogDevicePrefix is the older single-line device-init prefix the start-time
-	// scrape also accepts (e.g. "ggml_vulkan:"). Empty disables that branch (a backend
-	// whose builds never emit the old single-line format).
-	StartLogDevicePrefix string
 	// FaultString is the journal abort marker that VOIDS residency before any
 	// buffer-line PASS (e.g. "Memory access fault by GPU node"). Empty = no-op (the
-	// fault scan is skipped), which keeps Vulkan byte-identical.
+	// fault scan is skipped).
 	FaultString string
-	// RejectSoftwareRenderer gates the llvmpipe/softpipe reject in the start-time
-	// scrape. True for Vulkan (a software-renderer ICD is a real risk); a backend with
-	// no software-renderer analog (ROCm) sets it false.
-	RejectSoftwareRenderer bool
 }
 
 // RunSpec is the backend-neutral description of one inference run: which model
@@ -252,7 +243,7 @@ type Verdict struct {
 	Provenance string `json:"provenance"`
 
 	// LogOffload is the log-scrape offload signal: Known=true,Value=true → a real
-	// RADV device + offloaded N/N (N>0); Known=true,Value=false → confirmed CPU
+	// GPU device + offloaded N/N (N>0); Known=true,Value=false → confirmed CPU
 	// fallback (FAIL); Known=false → unreadable stderr (WARN).
 	LogOffload detect.Bool `json:"log_offload"`
 	// SysfsOffload is the sysfs GTT-used-delta offload signal, same typed-Unknown

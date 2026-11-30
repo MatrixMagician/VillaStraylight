@@ -2,9 +2,9 @@
 // is the only code in the project that deletes a container image, so every test
 // below is ultimately asking "could this delete something a running stack needs?".
 //
-// The shared-digest case is the sharp one. The embedder and the vulkan backend are
-// byte-identical today, so a per-component prune would delete an image a RUNNING
-// backend depends on — not a lost rollback, a broken stack.
+// The shared-digest case is the sharp one. The embedder and a removed backend's pin
+// still recorded in the store can name one digest, so a per-component prune would
+// delete an image a RUNNING service depends on — not a lost rollback, a broken stack.
 package prune
 
 import (
@@ -51,7 +51,7 @@ func TestASharedDigestIsNeverRemoved(t *testing.T) {
 				// Memory moved on...
 				"embedder": {Ref: "docker.io/example/toolboxes@sha256:newembed"},
 				// ...but the inference backend is STILL RUNNING the shared image.
-				"backend-vulkan-radv": {Ref: shared},
+				"backend-rocm-6.4.4": {Ref: shared},
 			},
 		},
 		Superseded: map[string]string{"embedder": shared},
@@ -70,7 +70,7 @@ func TestASharedDigestIsNeverRemoved(t *testing.T) {
 	if !strings.Contains(plan.Decisions[0].Reason, "still referenced by") {
 		t.Errorf("the retention does not say what still references it: %q", plan.Decisions[0].Reason)
 	}
-	if !strings.Contains(plan.Decisions[0].Reason, "backend-vulkan-radv") {
+	if !strings.Contains(plan.Decisions[0].Reason, "backend-rocm-6.4.4") {
 		t.Errorf("the retention does not name the holder: %q", plan.Decisions[0].Reason)
 	}
 }
@@ -287,7 +287,7 @@ func TestEveryDecisionCarriesAReason(t *testing.T) {
 		StateKnown: true,
 		Subsystem:  subsystem.Memory,
 		State: pinstate.State{
-			Pins:     map[string]pinstate.Effective{"backend-vulkan-radv": {Ref: "shared"}},
+			Pins:     map[string]pinstate.Effective{"backend-rocm-6.4.4": {Ref: "shared"}},
 			Previous: map[string]pinstate.Previous{"memory": {Refs: map[string]string{"qdrant": "gone"}}},
 		},
 		Superseded: map[string]string{"embedder": "shared", "qdrant": "unreferenced"},

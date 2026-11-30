@@ -20,8 +20,8 @@ func fixtureSpec() inference.RunSpec {
 
 // TestParseContainerArgsMultiValue proves parseContainerArgs collects ALL --device,
 // ALL --group-add, and ALL --env tokens from the seam (none silently dropped, order
-// preserved) for the ROCm backend, and that the Vulkan single-device/zero-env path
-// still parses and passes the defensive all-fields check (RESEARCH Pitfall 1).
+// preserved) for the ROCm backend, and that a single-device/zero-env arg set still
+// parses and passes the defensive all-fields check (RESEARCH Pitfall 1).
 func TestParseContainerArgsMultiValue(t *testing.T) {
 	rocm, err := inference.BackendFor("rocm")
 	if err != nil {

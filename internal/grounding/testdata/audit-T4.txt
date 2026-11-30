@@ -7,8 +7,8 @@
 3. ROCm 7.2.4 is the default backend for local AI.
    - SOURCE: workspace/notes/research_notes_local_ai.md: "ROCm 7.2.4 is the default backend now"
 
-4. Vulkan is the fallback backend if ROCm regresses.
-   - SOURCE: workspace/notes/research_notes_local_ai.md: "Vulkan is the fallback if ROCm regresses."
+4. ROCm 10.0 is the only GPU runtime.
+   - SOURCE: workspace/notes/research_notes_local_ai.md: "ROCm 10.0 is the only GPU runtime now."
 
 5. Local AI setups have no telemetry.
    - SOURCE: workspace/notes/research_notes_local_ai.md: "Nothing leaves the box: no telemetry"

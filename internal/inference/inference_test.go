@@ -7,7 +7,7 @@ import (
 )
 
 // TestNewContainerRunnerReturnsTheInterface guards the promise that no concrete
-// podman/Vulkan type reaches a caller. The compile-time `var _ Runner` in
+// podman type reaches a caller. The compile-time `var _ Runner` in
 // runner_podman.go asserts the other half, that containerRunner satisfies Runner,
 // and would keep passing if this constructor went back to returning the concrete
 // pointer. Only the declared return type stops the leak, so that is what is checked.

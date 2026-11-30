@@ -3,7 +3,7 @@ package orchestrate
 // openwebui.go holds the Open WebUI MANAGED-SERVICE constants and view builder
 // Open WebUI is NOT an inference Backend: it is a fixed OSS managed
 // service, so its image, env block, ports, and volume mount are orchestrate-level
-// managed-service constants — a DIFFERENT category from the GPU/Vulkan backend
+// managed-service constants — a DIFFERENT category from the GPU backend
 // literals that internal/inference's TestSeamGrepGate guards. Living here keeps the
 // inference seam gate green while giving Render() a dedicated, parseContainerArgs-free
 // render path (Pitfall 4: Open WebUI has no GPU device passthrough, no supplemental

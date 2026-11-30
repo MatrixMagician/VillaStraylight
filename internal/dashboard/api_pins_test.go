@@ -14,7 +14,7 @@ func TestHandlePinsFoldsInjectedSeam(t *testing.T) {
 		Serial: 2,
 		Components: []PinRow{
 			{Component: "backend-rocm-7.2.4", Subsystem: "inference", Vetted: "docker.io/x@sha256:aaa", Effective: "docker.io/x@sha256:aaa", FromStore: false, Diverged: false},
-			{Component: "backend-vulkan-radv", Subsystem: "inference", Vetted: "docker.io/y@sha256:bbb", Effective: "docker.io/y@sha256:ccc", FromStore: true, Diverged: true},
+			{Component: "backend-rocm-6.4.4", Subsystem: "inference", Vetted: "docker.io/y@sha256:bbb", Effective: "docker.io/y@sha256:ccc", FromStore: true, Diverged: true},
 		},
 	}
 	srv := mustNewServer(t, Config{

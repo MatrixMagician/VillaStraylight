@@ -3,7 +3,7 @@
   "comparable": true,
   "differing_fields": [],
   "a": {
-    "backend": "vulkan",
+    "backend": "rocm-10.0",
     "captured_at": "2026-06-07T10:00:00Z",
     "prompt_per_sec": 120,
     "predicted_per_sec": 40,
@@ -28,7 +28,7 @@
     "model"
   ],
   "a": {
-    "backend": "vulkan",
+    "backend": "rocm-10.0",
     "captured_at": "2026-06-07T12:00:00Z",
     "prompt_per_sec": 120,
     "predicted_per_sec": 40,

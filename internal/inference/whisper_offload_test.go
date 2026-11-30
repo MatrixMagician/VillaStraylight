@@ -46,7 +46,7 @@ func whisperInput(journalText string, busy int) RunningOffloadInput {
 // TestWhisperOffloadVerdictReadsTheROCmJournal: the model-load line decides. The
 // ROCm journal passes; the CPU fallback fails even at 100% GPU busy, the reading a
 // second ROCm process holds at rest (#491), so the busy fold could never have
-// caught it. The FAIL names villa-stt's device pair, never the Vulkan ICD advice.
+// caught it. The FAIL names villa-stt's device pair.
 func TestWhisperOffloadVerdictReadsTheROCmJournal(t *testing.T) {
 	pass := WhisperOffloadVerdict(whisperInput(sttJournal(readFixture(t, "whisper-rocm-pass.log")), 100))
 	if pass.Status != StatusPass || !strings.Contains(pass.Detail, "ROCm0 model buffer 1623.92 MB resident on the iGPU") {
@@ -62,11 +62,7 @@ func TestWhisperOffloadVerdictReadsTheROCmJournal(t *testing.T) {
 			t.Errorf("remediation %q does not name %q", cpu.Remediation, want)
 		}
 	}
-	for _, stale := range []string{"RADV", "llvmpipe", "Vulkan"} {
-		if strings.Contains(cpu.Remediation, stale) {
-			t.Errorf("remediation %q carries the Vulkan advice %q", cpu.Remediation, stale)
-		}
-	}
+
 }
 
 // TestWhisperOffloadVerdictPlacement is the rest of the placement rule over the

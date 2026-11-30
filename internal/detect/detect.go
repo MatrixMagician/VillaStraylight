@@ -24,7 +24,7 @@ func Probe() HostProfile {
 	envelope := usableEnvelope(gtt, ttm)
 	vram := biosVRAMBytes(liveDRMRoot)
 
-	// All backend (Vulkan/ROCm/DRI) probing is funneled through the seam in
+	// All backend (ROCm/DRI) probing is funneled through the seam in
 	// gpu_amd.go, keeping this orchestrator free of backend assumptions.
 	gpu := probeGPU()
 
@@ -40,27 +40,27 @@ func Probe() HostProfile {
 	rocmReadiness := computeROCmReadiness(gpu.gfxID, kernel, gpu.rocmPresent, firmwareDate, resolvedROCmImage())
 
 	return HostProfile{
-		CPUModel:            cpuModel,
-		Arch:                arch,
-		TotalRAMBytes:       totalRAM,
-		MemAvailableBytes:   memAvail,
-		IGPUName:            gpu.deviceName,
-		IGPUGfxID:           gpu.gfxID,
-		VulkanICDPath:       gpu.icdPath,
-		VulkanDevice:        gpu.deviceName,
-		DRINodes:            gpu.driNodes,
-		DRINodeCount:        gpu.driCount,
-		ROCmPresent:         gpu.rocmPresent,
-		UsableEnvelopeBytes: envelope,
-		GTTTotalBytes:       gtt,
-		TTMLimitBytes:       ttm,
-		BIOSVRAMBytes:       vram,
-		KernelVersion:       kernel,
-		MesaVersion:         gpu.mesaVersion,
-		ROCmReadiness:       rocmReadiness,
-		KFDAccess:           gpu.kfdAccess,
-		RenderNodeAccess:    gpu.renderAccess,
-		FirmwareDate:        firmwareDate,
-		SchemaVersion:       hostProfileSchemaVersion,
+		CPUModel:             cpuModel,
+		Arch:                 arch,
+		TotalRAMBytes:        totalRAM,
+		MemAvailableBytes:    memAvail,
+		IGPUName:             gpu.name,
+		IGPUGfxID:            gpu.gfxID,
+		RemovedICDPath:       removedProbe(),
+		RemovedDevice:        removedProbe(),
+		DRINodes:             gpu.driNodes,
+		DRINodeCount:         gpu.driCount,
+		ROCmPresent:          gpu.rocmPresent,
+		UsableEnvelopeBytes:  envelope,
+		GTTTotalBytes:        gtt,
+		TTMLimitBytes:        ttm,
+		BIOSVRAMBytes:        vram,
+		KernelVersion:        kernel,
+		RemovedDriverVersion: removedProbe(),
+		ROCmReadiness:        rocmReadiness,
+		KFDAccess:            gpu.kfdAccess,
+		RenderNodeAccess:     gpu.renderAccess,
+		FirmwareDate:         firmwareDate,
+		SchemaVersion:        hostProfileSchemaVersion,
 	}
 }

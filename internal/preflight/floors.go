@@ -7,7 +7,7 @@ import (
 	"fmt"
 )
 
-// floors.go externalizes the kernel / Mesa / firmware version thresholds the
+// floors.go externalizes the kernel / firmware version thresholds the
 // preflight WARN-tier checks compare against. They live here as DATA — not
 // inlined into the check logic — because the upstream sources (CLAUDE.md, the
 // Strix Halo references, ROCm docs) disagree on exact values and they drift over

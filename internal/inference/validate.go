@@ -67,7 +67,7 @@ type ValidateInput struct {
 	PollInterval time.Duration
 
 	// Markers is the backend-owned residency descriptor the start-time
-	// log scrape keys on instead of hardcoded Vulkan literals. The caller (Plan 03)
+	// log scrape keys on instead of hardcoded device literals. The caller (Plan 03)
 	// sets it from BackendFor(cfg.Backend).ResidencyProof(); the zero value yields an
 	// all-empty descriptor (no device match) — callers MUST supply it.
 	Markers ResidencyMarkers
