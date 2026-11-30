@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -122,7 +124,23 @@ func liveStackDeps() stackapply.Deps {
 		WriteRecallScope:        liveHealRecallScope,
 		HealAgentConfig:         liveHealAgentConfig,
 		CheckImages:             liveCheckBuiltImages,
+		ReadSearxngSettings:     liveReadSearxngSettings,
+		WriteSearxngSettings:    orchestrate.WriteSearxngSettings,
 	}
+}
+
+// liveReadSearxngSettings returns the settings.yml on disk, or "" when none was ever
+// written, so a first apply compares as changed (#456).
+func liveReadSearxngSettings() (string, error) {
+	path, err := orchestrate.SearXNGSettingsFilePath()
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return string(data), err
 }
 
 // renderStack loads config, renders the units, and resolves the unit dir: the
@@ -230,6 +248,9 @@ func (d *lifecycleDeps) applyStack(out io.Writer, cfg config.VillaConfig) (stack
 	if len(applied.Changed) > 0 {
 		fmt.Fprintf(out, "wrote %d changed unit(s)\n", len(applied.Changed))
 	}
+	if applied.SettingsChanged {
+		fmt.Fprintf(out, "wrote SearXNG settings.yml\n")
+	}
 	if len(applied.Removed) > 0 {
 		fmt.Fprintf(out, "removed %d unit(s) no longer rendered: %s\n", len(applied.Removed), unitNameList(applied.Removed))
 	}
@@ -247,8 +268,14 @@ func unitNameList(units []orchestrate.Unit) string {
 
 // printDryRun prints the changed unit text and the units it would remove (or a
 // no-change note) and writes nothing — the shared --dry-run body for up.
-func printDryRun(out io.Writer, plan orchestrate.Plan) int {
+func printDryRun(out io.Writer, plan orchestrate.Plan, settingsPending bool) int {
+	if settingsPending {
+		fmt.Fprintf(out, "dry-run: SearXNG settings.yml would be rewritten and villa-searxng restarted if running\n")
+	}
 	if len(plan.Changed) == 0 && len(plan.Removed) == 0 {
+		if settingsPending {
+			return exitPass
+		}
 		fmt.Fprintf(out, "dry-run: no changes — units already match config\n")
 		return exitPass
 	}

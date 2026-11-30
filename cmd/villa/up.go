@@ -99,7 +99,12 @@ func runUp(cmd *cobra.Command, opts upOpts, args []string, d *lifecycleDeps) int
 			fmt.Fprintf(errOut, "up: %v\n", err)
 			return exitBlocked
 		}
-		return printDryRun(out, plan)
+		pending, err := stackapply.SettingsPending(d.stack, cfg)
+		if err != nil {
+			fmt.Fprintf(errOut, "up: %v\n", err)
+			return exitBlocked
+		}
+		return printDryRun(out, plan, pending)
 	}
 
 	applied, err := d.applyStack(out, cfg)
@@ -122,7 +127,8 @@ func runUp(cmd *cobra.Command, opts upOpts, args []string, d *lifecycleDeps) int
 			return exitBlocked
 		}
 		running := state == "active" || state == "activating" || state == "reloading"
-		unitChanged := changedUnits[strings.TrimSuffix(svc, ".service")+".container"]
+		unitChanged := changedUnits[strings.TrimSuffix(svc, ".service")+".container"] ||
+			(applied.SettingsChanged && svc == searxngServiceName)
 		switch {
 		case running && unitChanged:
 			if err := d.restart(svc); err != nil {
