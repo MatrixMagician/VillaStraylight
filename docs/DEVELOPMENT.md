@@ -269,7 +269,7 @@ trees with two pattern sets:
 **Walk 1: every non-test `.go` under `internal/`.** Five gated patterns:
 
 - `runtime.GOOS` / `GOOS ==` platform branching,
-- the container **image** literal: `kyuz0`, `docker.io/`, `server-vulkan`, the
+- the container **image** literal: `kyuz0`, `docker.io/`, the
   ROCm tags (`rocm-10.0` and `rocm7-nightlies`), and the sd-server tokens `leejet` and
   `stable-diffusion.cpp`. The `rocm-10.0` alternatives are anchored to the IMAGE
   context (`:tag` / `tag@`),
@@ -296,11 +296,14 @@ comments enforcing exactly this. This is why a new noun (e.g. `villa backend`,
 `villa bench`) composes the exported `inference` prove/measure
 primitives without ever retyping a backend literal.
 
-`TestNoVulkanAccessOutsideInference`, in the same file, guards what is left of Vulkan
-(ADR-0048). ROCm 10.0 is the only inference backend, and `villa-image` and
-`villa-stt` run on it too (#474, #475), so no unit runs Vulkan. The test fails when
-a non-test `.go` file outside `internal/inference/` calls a Vulkan accessor such as
-`inference.VulkanMarkers()`.
+`TestNoRemovedGPURuntimeMarker`, in the same file, holds ADR-0048's end state. ROCm
+10.0 is the only GPU runtime, so the test fails when any file under `internal/` or
+`cmd/villa` spells `vulkan` or `radv`, in any case: source, tests and fixtures
+alike. Three things are allowed. A line that cites ADR-0048 is history. The
+embedder's pinned image reference is allowed as that exact string, because
+`villa-embed` and `villa-rerank` run it on the CPU. Two short allowlists in the test
+name, by exact path, one stored-report fixture and the two frozen `detect --json`
+keys. `TestRemovedRuntimeGateCatchesAPlantedMarker` proves the gate can fail.
 
 The gate is deliberately scoped to imperative behavior, not to provenance/remediation
 *strings* that merely name these tools as findings (those are data and predate the

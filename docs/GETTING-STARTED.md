@@ -47,10 +47,8 @@ tells you exactly what is missing, so you do not have to verify them all by hand
   `linux-firmware` at or above the pinned floors. Check it with
   `./villa preflight --backend rocm`, which refuses with a concrete remediation on a
   confidently-bad host rather than letting bring-up fail later.
-- **A Vulkan RADV (Mesa) GPU stack.** `villa preflight` still checks for it
-  (`PRE-01`), though no service runs on it any more. If the RADV ICD or
-  `/dev/dri` nodes are missing, `villa preflight` will tell you and suggest
-  `sudo dnf install mesa-vulkan-drivers`.
+- **The iGPU visible under `/dev/dri`.** `villa preflight` checks for at least one
+  node there (`PRE-01`). No Vulkan driver is needed: no service runs on Vulkan.
 
 You do **not** need to manually verify kernel params, SELinux booleans, or user
 lingering up front: `villa preflight` classifies all of these and `villa install`
@@ -98,7 +96,7 @@ touches your host.
 ./villa preflight
 ```
 
-`villa preflight` is read-only. It runs the host-prep gate: Vulkan ICD + iGPU
+`villa preflight` is read-only. It runs the host-prep gate: iGPU
 enumeration (`PRE-01`), Podman rootless readiness (`PRE-02`), user lingering
 (`PRE-03`), free disk/memory (`PRE-04`), the SELinux `container_use_devices`
 boolean (`PRE-05`), two WARN-tier version floors, the kernel (`PRE-06`) and
@@ -157,7 +155,7 @@ refused. `--envelope` with `--save` is refused, so a simulated pick never reache
 `config.toml`.
 
 If you want to inspect the raw hardware profile that drives the recommendation,
-run `./villa detect` (CPU/arch, iGPU, Vulkan/ROCm availability, total RAM, and the
+run `./villa detect` (CPU/arch, iGPU, ROCm availability, total RAM, and the
 real usable GTT envelope).
 
 ### 3. Install and bring the stack up
@@ -596,12 +594,12 @@ first: the table tells you which check failed and prints the fix.
   ./villa preflight --backend rocm
   ```
 
-- **Vulkan RADV not detected (`PRE-01`).** The host preflight requires a Vulkan RADV
-  ICD and `/dev/dri` nodes. Install the Mesa RADV drivers and confirm the iGPU exposes device nodes:
+- **iGPU not enumerated (`PRE-01`).** The host preflight requires at least one
+  `/dev/dri` node. Confirm the amdgpu kernel driver is loaded and the iGPU exposes
+  device nodes:
   ```bash
-  sudo dnf install mesa-vulkan-drivers
+  lsmod | grep amdgpu
   ls /dev/dri
-  vulkaninfo --summary
   ```
 
 - **SELinux blocks device access (`PRE-05`).** Rootless containers need the

@@ -181,7 +181,7 @@ to hold backend literals) is `internal/inference/` plus
 - **Walk 1 (`internal/`):** every non-test `.go` file outside the seam is matched
   against five imperative-leak patterns:
   - `runtime.GOOS` / `GOOS ==` platform branching,
-  - container **image** literals (`kyuz0`, `docker.io/`, `server-vulkan`, the
+  - container **image** literals (`kyuz0`, `docker.io/`, the
     ROCm tags `rocm-10.0` / `rocm7-nightlies`, and the sd-server tokens `leejet` /
     `stable-diffusion.cpp`). The `rocm-10.0` alternatives anchor on the
     IMAGE context (`:tag` / `tag@`), so a bare backend NAME as a config value
@@ -205,10 +205,12 @@ to hold backend literals) is `internal/inference/` plus
   literal: they compose the swap cores plus the exported inference
   prove primitives instead.
 
-A second test in the same file, `TestNoVulkanAccessOutsideInference`, guards what is
-left of Vulkan (ADR-0048). No unit runs it, so the test fails when a non-test `.go`
-file outside `internal/inference/` calls a Vulkan accessor such as
-`inference.VulkanMarkers()`.
+A second test in the same file, `TestNoRemovedGPURuntimeMarker`, holds ADR-0048's
+end state. No unit runs Vulkan, so the test fails when any file under `internal/` or
+`cmd/villa` spells `vulkan` or `radv`, in any case. It allows a line that cites
+ADR-0048, the embedder's pinned image reference as that exact string, and the files
+its two allowlists name by exact path. `TestRemovedRuntimeGateCatchesAPlantedMarker`
+proves the gate can fail.
 
 The gate is deliberately scoped to *imperative* leaks; it does not flag
 Phase-1 provenance/remediation **strings** that merely name these tools as
@@ -334,12 +336,11 @@ above so a scripted caller can tell an interrupt from a BLOCK. See
 model actually loaded onto the iGPU rather than silently falling back to CPU.
 These tests drive frozen fixtures rather than a live server:
 
-- `offload_test.go` runs `scrapeOffloadLog` against captured `*.stderr` fixtures.
-  The RADV and `llvmpipe` fixtures are left from the removed Vulkan backend
-  (ADR-0048) and still exercise the scrape:
-  a RADV `offloaded N/N` line → **PASS**; an `llvmpipe` (software renderer) line
-  → **FAIL**; `offloaded 0` → **FAIL**; an empty/truncated log → **Unknown**
-  (degrades to WARN, never a false FAIL). A sysfs-delta variant reads
+- `offload_test.go` runs `scrapeOffloadLog` against captured fixtures with the
+  ROCm markers: a ROCm device line, with or without `offloaded N/N` → **PASS**;
+  a partial offload or `offloaded 0` → **FAIL**; a CPU fallback with no ROCm
+  device, or an empty/truncated log → **WARN** (could not evaluate, never a
+  false FAIL). A sysfs-delta variant reads
   `mem_info_gtt_used` fixtures and bands the GTT delta against the model weight
   (`≥ 0.5×weight → PASS`, `< 0.1×weight → FAIL`, in-between → WARN). It reads
   through the `detect` sysfs seam and never hard-codes `card0`.
