@@ -6,7 +6,26 @@ import (
 
 	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
+	"github.com/MatrixMagician/VillaStraylight/internal/modelswap"
 )
+
+// TestSwapSizeFallsBackToDefaultCtxBesideResidents (#488, ADR-0024): counting the
+// resident slots leaves the ctx fallback intact. A slot is sized at its own ctx, so
+// its cost does not move with the target's ctx, and a target over the envelope at a
+// large configured ctx still retries at its default and fits beside a small slot.
+func TestSwapSizeFallsBackToDefaultCtxBesideResidents(t *testing.T) {
+	cat, _, err := catalog.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := cat.FindByID("qwen3.6-35b-a3b")
+	cfg := config.VillaConfig{Ctx: 1048576, Resident: []config.ResidentModel{
+		{Model: "qwen3.5-0.8b", Ctx: 4096, Port: 8101}}}
+	fit, sized := modelswap.Size(m, cfg, swapFit(fixtureProfile(), cat))
+	if !fit.OK || sized.Ctx != m.DefaultCtx {
+		t.Fatalf("fit OK=%v ctx=%d (%q), want a fit at the default ctx %d", fit.OK, sized.Ctx, fit.Detail, m.DefaultCtx)
+	}
+}
 
 // TestSwapFitSizesTheServedCtx (#301): the swap's fit sizes the target the way the
 // render serves the config: at its ctx (unset means the entry's default), floored
@@ -114,5 +133,36 @@ func TestSwapFitSharedCodingModeKeepsSpeculationOff(t *testing.T) {
 	coding := fit(m, config.VillaConfig{Ctx: 4096, CodingMode: true, CoderAgentCtx: 8192})
 	if !plain.OK || coding.Detail != plain.Detail {
 		t.Errorf("coding-mode fit %q, want the plain off fit %q", coding.Detail, plain.Detail)
+	}
+}
+
+// TestSwapFitCountsEveryResidentSlot (#488): a swap target that fits alone but not
+// beside the loaded resident models is refused, and the refusal names the slots. The
+// slot is sized by the same slotBytes the resident admission uses, so the swap and
+// `model resident add` cannot disagree about what a slot costs. A fixed 64 GiB
+// fixture envelope keeps the verdict the same on any host.
+func TestSwapFitCountsEveryResidentSlot(t *testing.T) {
+	cat, _, err := catalog.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := cat.FindByID("qwen3.6-35b-a3b")
+	fit := swapFit(fixtureProfile(), cat)
+	alone := fit(m, config.VillaConfig{Ctx: 4096})
+	if !alone.OK {
+		t.Fatalf("target must fit alone for this test: %q", alone.Detail)
+	}
+	withSlot := config.VillaConfig{Ctx: 4096, Resident: []config.ResidentModel{
+		{Model: "qwen3-coder-next-q4", Ctx: 4096, Port: 8101}}}
+	got := fit(m, withSlot)
+	if got.OK || !got.OverEnvelope {
+		t.Fatalf("fit OK=%v OverEnvelope=%v (%q), want a shortfall beside the resident slot", got.OK, got.OverEnvelope, got.Detail)
+	}
+	if !strings.Contains(got.Detail, "qwen3-coder-next-q4") {
+		t.Errorf("detail %q, want it to name the resident slot", got.Detail)
+	}
+	missing := fit(m, config.VillaConfig{Ctx: 4096, Resident: []config.ResidentModel{{Model: "gone", Port: 8101}}})
+	if missing.OK || !strings.Contains(missing.Detail, "gone") {
+		t.Errorf("an unsizable resident slot must refuse and be named: OK=%v %q", missing.OK, missing.Detail)
 	}
 }
