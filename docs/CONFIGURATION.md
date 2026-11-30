@@ -732,7 +732,8 @@ by a test and listed here in full:
 There is no `--device` and no models volume: a task has no GPU and no weights.
 The image is `localhost/villa-sandbox:office`, pinned by the digest of the build
 `build/sandbox/Containerfile` produced (`internal/orchestrate/sandbox.go`). It is
-the one pin villa builds rather than pulls, so its registry is `localhost`, and a
+one of three pins villa builds rather than pulls, with `villa-image` and `villa-stt`
+(ADR-0052), so its registry is `localhost`, and a
 `dnf` build is not byte-reproducible: a rebuild yields a new digest, which
 `villa update --check` reports as a rebuild, the way it does for the ROCm image.
 `villa sandbox build` is the rebuild: it builds the image from the build context
@@ -803,6 +804,11 @@ villa bench                   # measure pp and tg on the running backend
 
 No unit runs Vulkan: `villa-image` and `villa-stt` run on villa-built ROCm 10.0
 images (ADR-0052), and no `backend` value selects Vulkan.
+
+One image still carries the name. `villa-embed` and `villa-rerank` run
+`docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd5…`
+(`internal/orchestrate/memory.go`) for its `llama-server` binary. Their units get no
+device, so both run on the CPU. The tag is the image's name, not a GPU runtime.
 
 **Removed backend names.** ADR-0048 removed `rocm-7.2.4`, `rocm-6.4.4`,
 `rocm-6.4.4-rocwmma` and `vulkan`, along with `villa backend set` and
