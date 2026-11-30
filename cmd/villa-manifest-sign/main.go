@@ -14,7 +14,8 @@
 // Verbs:
 //
 //	villa-manifest-sign keygen  --out DIR         write a fresh ed25519 keypair
-//	villa-manifest-sign build   --serial N --valid-until T   render the table as a manifest
+//	villa-manifest-sign build   --from PREV --serial N --valid-until T [--move ID]...
+//	                                                         the next serial of PREV
 //	villa-manifest-sign sign    --key FILE MANIFEST          write MANIFEST.sig
 //	villa-manifest-sign check   MANIFEST                     allowlist-check without signing
 package main
@@ -27,8 +28,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,7 +62,7 @@ func run(args []string, out, errOut io.Writer) error {
 	case "keygen":
 		return runKeygen(args[1:], out)
 	case "build":
-		return runBuild(args[1:], out)
+		return runBuild(args[1:], out, errOut)
 	case "sign":
 		return runSign(args[1:], out)
 	case "check":
@@ -76,7 +80,10 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `villa-manifest-sign — sign villa pin manifests, offline.
 
   keygen --out DIR                       write ed25519.key (0600) and ed25519.pub
-  build  --serial N --valid-until DATE    render the compiled-in table as a manifest
+  build  --from PREV --serial N --valid-until DATE [--move ID]...
+                                          write the next serial of PREV, the previous
+                                          published pins.json: its components only,
+                                          each --move ID taking this build's vetted pin
   sign   --key FILE MANIFEST              write MANIFEST.sig beside MANIFEST
   check  [--sig FILE] MANIFEST            allowlist-check a manifest without signing;
                                           with --sig, also verify the signature against
@@ -135,18 +142,31 @@ func runKeygen(args []string, out io.Writer) error {
 	return nil
 }
 
-// runBuild renders the compiled-in table as a manifest.
+// runBuild writes the next serial of the published manifest: the previous serial's
+// components, with the pins the releaser names moved to this build's vetted values.
 //
-// Generating beats hand-writing: every id, registry and shape is correct by
-// construction, so the allowlist check has nothing to catch except values the
-// maintainer deliberately changed after this ran.
-func runBuild(args []string, out io.Writer) error {
+// The previous serial is the base because it is the set every supported villa
+// accepts (ADR-0053): an older binary refuses a whole manifest over one component
+// its table lacks, so a new serial never names a component the base does not. A pin
+// moves only when named with --move, because a value that differs in this build's
+// table may need this build's render, and the manifest reaches older binaries too.
+func runBuild(args []string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(out)
-	serial := fs.Uint64("serial", 0, "monotonic manifest serial; never reuse or regress one")
+	from := fs.String("from", "", "the previous serial's published pins.json")
+	serial := fs.Uint64("serial", 0, "monotonic manifest serial, above the base's; never reuse or regress one")
 	validUntil := fs.String("valid-until", "", "RFC3339 expiry, or a duration like 180d")
+	move := map[string]bool{}
+	fs.Func("move", "a component whose pin moves to this build's vetted value (repeatable)", func(id string) error {
+		move[id] = true
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *from == "" {
+		return errors.New("build: --from is required; start from the previous serial's published pins.json, " +
+			"because a component it does not name may be one an older villa refuses (ADR-0053)")
 	}
 	if *serial == 0 {
 		return errors.New("build: --serial is required and must be non-zero; zero means 'no floor', so a host would accept any replayed manifest")
@@ -159,13 +179,79 @@ func runBuild(args []string, out io.Writer) error {
 		return fmt.Errorf("build: %w", err)
 	}
 
-	doc := manifest.FromTable(*serial, until)
-	data, err := manifest.Marshal(doc)
+	data, err := os.ReadFile(*from)
+	if err != nil {
+		return fmt.Errorf("build: read base manifest: %w", err)
+	}
+	base, err := manifest.Parse(data)
+	if err != nil {
+		return fmt.Errorf("build: base manifest: %w", err)
+	}
+	if *serial <= base.Serial {
+		return fmt.Errorf("build: serial %d is not above the base's %d; a host that accepted serial %d refuses a lower one, "+
+			"and two manifests sharing a serial leave the newer unusable", *serial, base.Serial, base.Serial)
+	}
+
+	doc, notes, err := nextSerial(base, *serial, until, move)
+	if err != nil {
+		return fmt.Errorf("build: %w", err)
+	}
+	if problems := manifest.CheckAllowlist(doc); len(problems) > 0 {
+		return fmt.Errorf("build: this manifest would be refused on every host:\n%s", bullets(problems))
+	}
+	for _, n := range notes {
+		fmt.Fprintln(errOut, n)
+	}
+	data, err = manifest.Marshal(doc)
 	if err != nil {
 		return err
 	}
 	_, err = out.Write(data)
 	return err
+}
+
+// nextSerial derives the new document from base. Every base component this build
+// still names is carried verbatim unless move names it, which takes this build's
+// vetted row. A base component this build no longer names is dropped, since a host
+// on this build would refuse it. notes tell the releaser about each drop and each
+// carried pin this build vets differently.
+func nextSerial(base manifest.Document, serial uint64, until time.Time, move map[string]bool) (manifest.Document, []string, error) {
+	vetted := map[string]manifest.Component{}
+	for _, c := range manifest.FromTable(serial, until).Components {
+		vetted[c.ID] = c
+	}
+	named := map[string]bool{}
+	for _, c := range base.Components {
+		named[c.ID] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(move)) {
+		if !named[id] {
+			return manifest.Document{}, nil, fmt.Errorf("--move %s: serial %d does not name it, so an older villa may not know it; "+
+				"its pin reaches hosts only through a villa release (ADR-0053)", id, base.Serial)
+		}
+	}
+
+	doc := base
+	doc.Serial = serial
+	doc.ValidUntil = until.UTC().Format(time.RFC3339)
+	doc.Components = nil
+	var notes []string
+	for _, c := range base.Components {
+		v, ok := vetted[c.ID]
+		switch {
+		case !ok:
+			notes = append(notes, fmt.Sprintf("dropped %s: this build's table no longer names it", c.ID))
+		case move[c.ID]:
+			doc.Components = append(doc.Components, v)
+		default:
+			doc.Components = append(doc.Components, c)
+			if !reflect.DeepEqual(c, v) {
+				notes = append(notes, fmt.Sprintf("kept %s at %s; this build vets %s (--move %s publishes it, unless its render changed with it)",
+					c.ID, c.Ref, v.Ref, c.ID))
+			}
+		}
+	}
+	return doc, notes, nil
 }
 
 // parseUntil accepts an RFC3339 timestamp or a bare day count like "180d".
