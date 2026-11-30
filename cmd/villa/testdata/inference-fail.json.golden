@@ -1,12 +1,12 @@
 {
   "status": 2,
-  "detail": "offload FAILED — log: software renderer \"llvmpipe\" enumerated, not a real GPU; sysfs: GTT-used grew only 0 bytes",
-  "remediation": "GPU offload did not engage — check /dev/dri passthrough, keep-groups, and that the RADV ICD is present (not llvmpipe)",
+  "detail": "offload FAILED — log: offloaded 0/25 layers — GPU offload did not engage; sysfs: GTT-used grew only 0 bytes",
+  "remediation": "GPU offload did not engage — check the /dev/kfd and /dev/dri passthrough and keep-groups, then run `villa preflight`",
   "provenance": "log-scrape + amdgpu mem_info_gtt_used delta",
   "log_offload": {
     "value": false,
     "known": true,
-    "source": "ggml_vulkan device line"
+    "source": "load_tensors offloaded line"
   },
   "sysfs_offload": {
     "value": false,

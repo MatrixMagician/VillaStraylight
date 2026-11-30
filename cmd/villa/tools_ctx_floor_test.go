@@ -42,7 +42,7 @@ func agentCtxCatalogFile(t *testing.T) string {
       "min_envelope_bytes": 7000000000,
       "tier_gb": 16,
       "unified_memory_safe": true,
-      "backend_default": "vulkan",
+      "backend_default": "rocm",
       "bootstrap": false,
       %s
       "shards": [{"url": "https://example.invalid/a.gguf", "filename": "a.gguf", "sha256": "00", "size_bytes": 1}]

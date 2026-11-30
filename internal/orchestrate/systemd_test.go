@@ -85,11 +85,11 @@ func TestResidencyJournal(t *testing.T) {
 				return "0ff87ecd677243c0ae053fea24dec5c9\n", true, true
 			}
 			// journalctl
-			return "load_tensors: Vulkan0 model buffer size = 20583.34 MiB\n", true, true
+			return "load_tensors: ROCm0 model buffer size = 20583.34 MiB\n", true, true
 		}}
 
 		out, ok := s.ResidencyJournal(svc)
-		if !ok || !strings.Contains(out, "Vulkan0 model buffer size") {
+		if !ok || !strings.Contains(out, "ROCm0 model buffer size") {
 			t.Fatalf("ResidencyJournal = (%q, %v), want the residency line and ok=true", out, ok)
 		}
 

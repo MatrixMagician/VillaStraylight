@@ -20,8 +20,8 @@ import (
 // -: auto-fit llama.cpp builds emit no "offloaded N/N" line, so a device
 //     line proves only ENUMERATION, not per-layer RESIDENCY. The load-bearing
 //     residency proof is instead the higher-verbosity journald line
-//     "load_tensors: Vulkan0 model buffer size = N MiB" — a non-zero Vulkan0 model
-//     buffer means real weight bytes are resident on the Vulkan device. llama.cpp
+//     "load_tensors: ROCm0 model buffer size = N MiB" — a non-zero ROCm0 model
+//     buffer means real weight bytes are resident on the GPU device. llama.cpp
 //     /props is explicitly NOT the placement proof (Pitfall 1): it is folded in
 //     only as a config-identity (drift) corroboration overlay.
 // -: mem_info_gtt_used is a host-wide counter, so a fragile before/after
@@ -39,7 +39,7 @@ import (
 // footprint plus the configured model/context for the drift overlay.
 type RunningOffloadInput struct {
 	// JournalText is the bounded user-journal text of the inference service, scanned
-	// for the load_tensors Vulkan0 residency line. Empty/unreadable → typed-Unknown.
+	// for the load_tensors device residency line. Empty/unreadable → typed-Unknown.
 	JournalText string
 	// Props is the parsed llama.cpp /props response (model_path + n_ctx) for the
 	// config-drift overlay. nil means /props was unavailable (Unknown → never a
@@ -58,16 +58,15 @@ type RunningOffloadInput struct {
 	ConfigContext int
 
 	// Markers is the backend-owned residency descriptor. The running
-	// scrape keys its device-token match and fault scan on it instead of hardcoded
-	// "Vulkan0" literals, so a ROCm backend slots in (Plan 02) without re-rolling the
-	// offload math. The cmd layer sets it from BackendFor(cfg.Backend).ResidencyProof().
+	// scrape keys its device-token match and fault scan on it instead of a hardcoded
+	// device literal, so the offload math is not re-rolled per backend. The cmd layer sets it from BackendFor(cfg.Backend).ResidencyProof().
 	Markers ResidencyMarkers
 	// GPUBusyPercent is the point-in-time sysfs gpu_busy_percent reading, read
 	// by the cmd layer via detect.GPUBusyPercent. It is folded through combineOffload
 	// as a residency CORROBORATOR: Known non-zero corroborates a PASS, Known-zero on a
 	// claimed-healthy decode FAILs (silent CPU fallback), absent/Unknown is
-	// combine-neutral (the fold is SKIPPED — Vulkan supplies no busy signal so its
-	// verdict stays byte-identical). The live decode-time read lands in Phase 8;
+	// combine-neutral (the fold is SKIPPED, so a host with no busy reading keeps its
+	// residency verdict). The live decode-time read lands in Phase 8;
 	// Phase 6 wires the input + verdict logic, fixture-driven.
 	GPUBusyPercent detect.Int
 
@@ -120,8 +119,8 @@ func (p *PropsInfo) ToolCapable() detect.Bool {
 // ResidencyMarkers.DeviceToken. llama.cpp and whisper.cpp differ only in the
 // grammar:
 //
-//	load_tensors:      Vulkan0 model buffer size = 21504.49 MiB
-//	whisper_model_load:      Vulkan0 total size =  1623.92 MB
+//	load_tensors:      ROCm0 model buffer size = 21504.49 MiB
+//	whisper_model_load:      ROCm0 total size =  1623.92 MB
 type bufferLine struct {
 	prefix string
 	phrase string
@@ -143,7 +142,7 @@ func (g bufferLine) name() string { return strings.TrimSuffix(g.prefix, ":") }
 //
 // (an abort VOIDS residency BEFORE the buffer-line switch). Empty
 //
-//	  FaultString (Vulkan) makes this a no-op → Vulkan stays byte-identical.
+//	  FaultString makes this a no-op.
 //	- a "load_tensors: ... <DeviceToken> model buffer size = N MiB" with N>0 → PASS
 //	  (real weight bytes resident on the GPU device)
 //	- the same line with N == 0, OR only a CPU buffer line and no DeviceToken → FAIL
@@ -194,7 +193,7 @@ func scrapeBufferResidency(journal string, m ResidencyMarkers, g bufferLine) Off
 	}
 
 	// Fault scan FIRST: an abort marker voids residency before any buffer-line
-	// PASS. Empty FaultString (Vulkan) skips this entirely → byte-identical.
+	// PASS. An empty FaultString skips it.
 	if m.FaultString != "" && strings.Contains(journal, m.FaultString) {
 		return OffloadResult{
 			Status: StatusFail,
@@ -226,8 +225,7 @@ func scrapeBufferResidency(journal string, m ResidencyMarkers, g bufferLine) Off
 			sawDeviceBuffer = true
 			// Keep the MAX, not the last value: a build at higher verbosity can
 			// emit a real non-zero device-buffer line followed by a "0.00 MiB"
-			// first-pass estimate line bearing the same token (see backend_vulkan.go
-			// on -lv 5). Last-write-wins would flip a genuine residency PASS to a
+			// first-pass estimate line bearing the same token (at -lv 5). Last-write-wins would flip a genuine residency PASS to a
 			// false "0 MiB → no weights resident" FAIL; max() is robust to ordering.
 			if size > deviceSize {
 				deviceSize = size
@@ -331,8 +329,8 @@ func gttFloor(used detect.Bytes, weight uint64) OffloadResult {
 //   - busy.Known && busy.Value == 0 → FAIL (a claimed-healthy decode at 0% busy is a
 //     silent CPU fallback, R1)
 //   - !busy.Known                   → PASS-equivalent typed-Unknown (NEVER WARN).
-//     combineOffload has NO neutral state — a WARN would downgrade every Vulkan PASS
-//     so the caller SKIPS folding this case entirely; this branch returns a
+//     combineOffload has NO neutral state — a WARN would downgrade every PASS on a
+//     host with no busy reading, so the caller SKIPS folding this case entirely; this branch returns a
 //     PASS-equivalent result only as a defensive fallback if invoked unconditionally.
 //
 // It is pure and never panics.
@@ -381,16 +379,15 @@ func verdictAsResult(v Verdict) OffloadResult {
 // point-in-time GTT floor is the "sysfs" signal. The sysfs gpu_busy_percent reading
 // is folded as a residency corroborator — but only when Known: an
 // absent/Unknown busy reading is combine-neutral (the fold is SKIPPED, never a WARN,
-// since combineOffload has no neutral state and a WARN would break the byte-identical
-// Vulkan guard). The /props response is folded in ONLY as a config-identity drift
+// since combineOffload has no neutral state and a WARN would downgrade a
+// residency-proven PASS). The /props response is folded in ONLY as a config-identity drift
 // overlay: a confirmed mismatch downgrades a PASS to WARN (Pitfall 1 — /props is
 // identity corroboration, never placement proof), while an unavailable /props (nil)
 // is left as Unknown and never upgrades or downgrades the residency-proven verdict.
 func RunningOffloadVerdict(in RunningOffloadInput) Verdict {
 	residency := scrapeLoadTensorsResidency(in.JournalText, in.Markers, in.DraftExpected)
-	// Provenance embeds the backend-owned DeviceToken so it stays byte-identical to the
-	// pre-refactor Vulkan string ("journald load_tensors Vulkan0 residency + …") — the
-	// status --json golden is byte-frozen and must NOT change for Vulkan.
+	// Provenance embeds the backend-owned DeviceToken ("journald load_tensors ROCm0
+	// residency + …"); the status --json golden freezes it.
 	v := foldFloors(residency, in, "journald load_tensors "+in.Markers.DeviceToken+" residency + point-in-time mem_info_gtt_used floor")
 
 	// props config-identity drift overlay. Only ever downgrades a PASS to
@@ -414,8 +411,7 @@ func foldFloors(residency OffloadResult, in RunningOffloadInput, provenance stri
 	v := combineOffload(residency, floor)
 
 	// busy-signal fold — CONDITIONAL on a Known reading. When the busy reading is
-	// Unknown/absent (e.g. Vulkan, which supplies none), SKIP the fold entirely so the
-	// verdict is exactly residency+floor and stays byte-identical. When Known, re-fold
+	// Unknown/absent, SKIP the fold entirely so the verdict is exactly residency+floor. When Known, re-fold
 	// the already-combined verdict with the busy signal through combineOffload (reused,
 	// not re-rolled): Known non-zero corroborates a PASS, Known-zero FAILs.
 	if in.GPUBusyPercent.Known {

@@ -146,7 +146,7 @@ func TestHandleStatusCarriesBackendIdentity(t *testing.T) {
 		t.Fatalf("backend = %q, want %q (resolved backend, not a literal)", got.Backend, want.Backend)
 	}
 	if got.Backend == "" {
-		t.Fatalf("backend should be the resolved name (vulkan stub), got empty")
+		t.Fatalf("backend should be the resolved name, got empty")
 	}
 	if got.Image != want.Image {
 		t.Fatalf("image = %q, want %q", got.Image, want.Image)

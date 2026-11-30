@@ -42,7 +42,7 @@ func newFakeDeps() *fakeDeps {
 		chat:         inference.ChatResult{OK: true, Tokens: 7},
 		busy:         []detect.Int{detect.KnownInt(84, "test")},
 		gtt:          detect.KnownBytes(20<<30, "test"),
-		journal:      "load_tensors: Vulkan0 model buffer size = 21504.49 MiB",
+		journal:      "load_tensors: ROCm0 model buffer size = 21504.49 MiB",
 		journalFound: true,
 		verdict:      inference.Verdict{Status: inference.StatusPass, Detail: "offload proven"},
 	}

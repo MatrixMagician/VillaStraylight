@@ -16,7 +16,13 @@ package detect
 // v4 (issue #224): APPEND-ONLY bump — FirmwareDate was added AFTER
 // render_node_access and BEFORE schema_version so the preflight gate can read
 // the probed linux-firmware date instead of hard-coding it Unknown.
-const hostProfileSchemaVersion = 4
+//
+// v5 (issue #476, ADR-0048): vulkan_icd_path, vulkan_device and mesa_version were
+// REMOVED, the one non-append bump. ROCm is the only GPU runtime, so those three
+// no longer describe anything villa runs, and their only source was a host tool
+// for the removed runtime. igpu_name keeps its key and now comes from rocminfo's
+// GPU agent.
+const hostProfileSchemaVersion = 5
 
 // HostProfile is the structured result of Probe — the single source of truth for
 // `villa detect --json` AND the struct the Phase 5 dashboard consumes.
@@ -24,7 +30,7 @@ const hostProfileSchemaVersion = 4
 // Field names are deliberate and stable: the dashboard reads them verbatim, so
 // the golden JSON test guards this contract. Every field is a typed Optional
 // (value.go) so consumers can tell "couldn't detect" from a real zero, and the
-// struct is backend-neutral — nothing here names Vulkan/ROCm/AMD specifics;
+// struct is backend-neutral — nothing here names ROCm/AMD specifics;
 // those live only in gpu_amd.go (the backend seam).
 type HostProfile struct {
 	// CPU / system.
@@ -41,13 +47,11 @@ type HostProfile struct {
 	MemAvailableBytes Bytes `json:"mem_available_bytes"`
 
 	// Integrated GPU identity and backend availability.
-	IGPUName      Str      `json:"igpu_name"`
-	IGPUGfxID     Str      `json:"igpu_gfx_id"` // e.g. "gfx1151"
-	VulkanICDPath Str      `json:"vulkan_icd_path"`
-	VulkanDevice  Str      `json:"vulkan_device"`
-	DRINodes      []string `json:"dri_nodes"`
-	DRINodeCount  Int      `json:"dri_node_count"`
-	ROCmPresent   Bool     `json:"rocm_present"`
+	IGPUName     Str      `json:"igpu_name"`
+	IGPUGfxID    Str      `json:"igpu_gfx_id"` // e.g. "gfx1151"
+	DRINodes     []string `json:"dri_nodes"`
+	DRINodeCount Int      `json:"dri_node_count"`
+	ROCmPresent  Bool     `json:"rocm_present"`
 
 	// The memory envelope story. UsableEnvelopeBytes is the authoritative usable
 	// ceiling and is sourced from GTTTotalBytes (mem_info_gtt_total) — NEVER from
@@ -57,10 +61,9 @@ type HostProfile struct {
 	TTMLimitBytes       Bytes `json:"ttm_limit_bytes"`
 	BIOSVRAMBytes       Bytes `json:"bios_vram_bytes"`
 
-	// Floor-gate data (kernel/Mesa version). Used as gates by preflight, never as
-	// an envelope multiplier.
+	// Floor-gate data (kernel version). Used as a gate by preflight, never as an
+	// envelope multiplier.
 	KernelVersion Str `json:"kernel_version"`
-	MesaVersion   Str `json:"mesa_version"`
 
 	// ROCmReadiness is the v1.1 (schema 2) ROCm opt-in readiness sub-tree the
 	// dashboard and Phase-10 recommend consume. It is appended AFTER the GPU block

@@ -91,8 +91,8 @@ const (
 	OpenWebUI ComponentID = orchestrate.ComponentOpenWebUI
 	// Qdrant is the vector store image.
 	Qdrant ComponentID = orchestrate.ComponentQdrant
-	// Embedder is the image villa-embed serves the embeddings llama-server from: the
-	// vulkan-radv toolbox, run on the CPU with no device.
+	// Embedder is the image villa-embed and villa-rerank serve the embeddings
+	// llama-server from: a Strix-Halo toolbox kept as a CPU runtime, run with no device.
 	Embedder ComponentID = orchestrate.ComponentEmbedder
 	// Extractor is the Apache Tika image villa-extract serves document
 	// extraction from (ADR-0033).

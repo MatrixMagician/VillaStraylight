@@ -1,10 +1,10 @@
 overall  PASS
 
-PRE-01                        BLOCK  PASS  RADV ICD present; 2 /dev/dri node(s)
+PRE-01                        BLOCK  PASS  2 /dev/dri node(s)
 MEM-PRE-disk                  BLOCK  PASS  free disk 469.22 GiB ≥ 1.00 GiB at the podman volume root
 MEM-PRE-headroom              BLOCK  PASS  free memory 76.67 GiB ≥ embedding reservation 0.50 GiB
 health:villa-llama.service    WARN   PASS  /health is ready (200)
-offload:villa-llama.service   BLOCK  PASS  residency proven on Vulkan; GTT floor corroborated
+offload:villa-llama.service   BLOCK  PASS  residency proven on ROCm0; GTT floor corroborated
 health:villa-qdrant.service   WARN   PASS  /health is ready (200)
 health:villa-embed.service    WARN   PASS  /health is ready (200)
 health:villa-rerank.service   WARN   PASS  /health is ready (200)

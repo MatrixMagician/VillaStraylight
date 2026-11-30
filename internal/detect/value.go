@@ -1,5 +1,5 @@
 // Package detect produces a read-only HostProfile describing the machine:
-// CPU/arch, the AMD iGPU, Vulkan/ROCm backend availability, total RAM, and the
+// CPU/arch, the AMD iGPU, ROCm availability, total RAM, and the
 // real usable GTT/unified-memory envelope.
 //
 // Every probe degrades to a typed "Unknown" value (Known=false) on a missing

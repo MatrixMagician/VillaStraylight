@@ -21,7 +21,7 @@ import (
 
 // maxJournalOutput bounds the journald residency-scrape read (still mirrors the
 // internal/preflight maxToolOutput / internal/detect bound contract, just larger).
-// 256 KiB: the residency proof line (`load_tensors: Vulkan0 model buffer size`) sits
+// 256 KiB: the residency proof line (`load_tensors: ROCm0 model buffer size`) sits
 // ~14 KiB into an invocation's oldest-first startup at the `-lv 4` verbosity the
 // backend now requests, so the prior 8 KiB head-window truncated it before the
 // scraper could see it (F-3). 256 KiB comfortably covers startup while still bounding

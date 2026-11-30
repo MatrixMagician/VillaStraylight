@@ -412,7 +412,7 @@ func ValidSpeculation(s string) bool {
 // as the default backend with RemovedBackend set, rather than failing closed: villa
 // or a documented verb wrote the name. Any other unknown name is left for
 // inference.BackendFor to refuse.
-var removedBackends = []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"}
+var removedBackends = []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} // ADR-0048
 
 // validateVilla rejects a parsed config carrying a value villa cannot render, so
 // an unknown mode is a refusal at the boundary rather than a silent downgrade to

@@ -109,7 +109,7 @@ func TestConfigSetCtxParsesInt(t *testing.T) {
 // TestConfigSetBackendIsNotAKey: `config set backend=...` exits 1 and never writes.
 // ROCm 10.0 is the one runtime (ADR-0048), so there is no backend to set.
 func TestConfigSetBackendIsNotAKey(t *testing.T) {
-	for _, val := range []string{"rocm", "vulkan"} {
+	for _, val := range []string{"rocm", "rocm-6.4.4"} {
 		f := newFakeConfigDeps(fixtureConfig())
 		cmd, _, errOut := lifecycleTestCmd()
 		if code := runConfigSet(cmd, "backend="+val, f.configDeps); code != exitBlocked {

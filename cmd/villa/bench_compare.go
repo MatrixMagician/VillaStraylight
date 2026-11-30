@@ -149,7 +149,7 @@ func runBenchCompare(cmd *cobra.Command, list, _, asJSON bool, d benchstore.Deps
 	// --compare: need at least two reports to compute a delta.
 	if len(reports) < 2 {
 		fmt.Fprintln(errOut, "bench: need at least two saved reports to compare — run `villa bench` first "+
-			"(e.g. once on vulkan and once on rocm, same model/quant/host)")
+			"(e.g. once before and once after a kernel upgrade, same model/quant/host)")
 		return exitBlocked
 	}
 

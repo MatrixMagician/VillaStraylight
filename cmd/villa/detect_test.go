@@ -21,10 +21,8 @@ func fixtureProfile() detect.HostProfile {
 		Arch:                detect.KnownStr("amd64", "runtime.GOARCH"),
 		TotalRAMBytes:       detect.KnownBytes(137438953472, "/proc/meminfo:MemTotal"),
 		MemAvailableBytes:   detect.KnownBytes(122191437824, "/proc/meminfo:MemAvailable"),
-		IGPUName:            detect.KnownStr("AMD Radeon 8060S Graphics (RADV STRIX_HALO)", "vulkaninfo --summary:deviceName"),
+		IGPUName:            detect.UnknownStr("rocminfo unavailable (iGPU name not enumerated)", ""),
 		IGPUGfxID:           detect.UnknownStr("rocminfo unavailable (gfx id not enumerated)", ""),
-		VulkanICDPath:       detect.KnownStr("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json", "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"),
-		VulkanDevice:        detect.KnownStr("AMD Radeon 8060S Graphics (RADV STRIX_HALO)", "vulkaninfo --summary:deviceName"),
 		DRINodes:            []string{"renderD128", "card1"},
 		DRINodeCount:        detect.KnownInt(2, "/dev/dri"),
 		ROCmPresent:         detect.KnownBool(false, "rocminfo not on PATH"),
@@ -33,7 +31,7 @@ func fixtureProfile() detect.HostProfile {
 		TTMLimitBytes:       detect.KnownBytes(67149381632, "/sys/module/ttm/parameters/pages_limit"),
 		BIOSVRAMBytes:       detect.KnownBytes(536870912, "/sys/class/drm/card1/device/mem_info_vram_total"),
 		KernelVersion:       detect.KnownStr("7.0.10-201.fc44.x86_64", "/proc/sys/kernel/osrelease"),
-		MesaVersion:         detect.KnownStr("26.0.8", "vulkaninfo --summary:driverVersion"),
+
 		// rocm_readiness (v1.1, schema 2): mix a Known value (kernel_floor_ok) and an
 		// Unknown value (rocminfo_gfx1151) so the golden locks BOTH serialized shapes
 		// a real bool and an unset (Known=false) Optional that must never read as a
@@ -54,7 +52,7 @@ func fixtureProfile() detect.HostProfile {
 		// firmware_date (schema 4, issue #224): Unknown off-hardware, the shape the
 		// golden must lock so the gate's WARN branch stays distinct from a probed date.
 		FirmwareDate:  detect.UnknownStr("rpm query for linux-firmware failed or rpm absent", ""),
-		SchemaVersion: 4,
+		SchemaVersion: 5,
 	}
 }
 

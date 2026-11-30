@@ -20,24 +20,14 @@
     "source": "/proc/meminfo:MemAvailable"
   },
   "igpu_name": {
-    "value": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
-    "known": true,
-    "source": "vulkaninfo --summary:deviceName"
+    "value": "",
+    "known": false,
+    "source": "rocminfo unavailable (iGPU name not enumerated)"
   },
   "igpu_gfx_id": {
     "value": "",
     "known": false,
     "source": "rocminfo unavailable (gfx id not enumerated)"
-  },
-  "vulkan_icd_path": {
-    "value": "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json",
-    "known": true,
-    "source": "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"
-  },
-  "vulkan_device": {
-    "value": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
-    "known": true,
-    "source": "vulkaninfo --summary:deviceName"
   },
   "dri_nodes": [
     "renderD128",
@@ -77,11 +67,6 @@
     "value": "7.0.10-201.fc44.x86_64",
     "known": true,
     "source": "/proc/sys/kernel/osrelease"
-  },
-  "mesa_version": {
-    "value": "26.0.8",
-    "known": true,
-    "source": "vulkaninfo --summary:driverVersion"
   },
   "rocm_readiness": {
     "hsa_override_viable": {
@@ -125,5 +110,5 @@
     "known": false,
     "source": "rpm query for linux-firmware failed or rpm absent"
   },
-  "schema_version": 4
+  "schema_version": 5
 }

@@ -33,7 +33,7 @@ func chatTarget() Target {
 func inferenceTarget() Target {
 	return Target{
 		Subsystem: subsystem.Inference,
-		Pins:      map[string]string{"backend-vulkan-radv": "new-backend"},
+		Pins:      map[string]string{"backend-rocm-6.4.4": "new-backend"},
 	}
 }
 

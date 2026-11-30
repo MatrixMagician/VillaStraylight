@@ -20,7 +20,7 @@ func newDetect() *cobra.Command {
 	return &cobra.Command{
 		Use:   "detect",
 		Short: "Print a hardware profile of this host",
-		Long:  "Detect CPU/arch, the AMD iGPU, Vulkan/ROCm backend availability, total RAM, and the real usable GTT envelope. Read-only.",
+		Long:  "Detect CPU/arch, the AMD iGPU, ROCm availability, total RAM, and the real usable GTT envelope. Read-only.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			profile := detect.Probe()
@@ -55,8 +55,7 @@ func renderDetectTable(w io.Writer, p detect.HostProfile, withProvenance bool) e
 		{"Mem available", bytesVal(p.MemAvailableBytes), p.MemAvailableBytes.Source},
 		{"iGPU", strVal(p.IGPUName.Value, p.IGPUName.Known, p.IGPUName.Source), p.IGPUName.Source},
 		{"iGPU gfx id", strVal(p.IGPUGfxID.Value, p.IGPUGfxID.Known, p.IGPUGfxID.Source), p.IGPUGfxID.Source},
-		{"Vulkan ICD", strVal(p.VulkanICDPath.Value, p.VulkanICDPath.Known, p.VulkanICDPath.Source), p.VulkanICDPath.Source},
-		{"Vulkan device", strVal(p.VulkanDevice.Value, p.VulkanDevice.Known, p.VulkanDevice.Source), p.VulkanDevice.Source},
+
 		{"/dev/dri nodes", driVal(p), p.DRINodeCount.Source},
 		{"ROCm present", boolVal(p.ROCmPresent), p.ROCmPresent.Source},
 		{"Usable envelope", bytesVal(p.UsableEnvelopeBytes), p.UsableEnvelopeBytes.Source},
@@ -64,7 +63,6 @@ func renderDetectTable(w io.Writer, p detect.HostProfile, withProvenance bool) e
 		{"  ttm limit", bytesVal(p.TTMLimitBytes), p.TTMLimitBytes.Source},
 		{"  BIOS VRAM", bytesVal(p.BIOSVRAMBytes), p.BIOSVRAMBytes.Source},
 		{"Kernel", strVal(p.KernelVersion.Value, p.KernelVersion.Known, p.KernelVersion.Source), p.KernelVersion.Source},
-		{"Mesa", strVal(p.MesaVersion.Value, p.MesaVersion.Known, p.MesaVersion.Source), p.MesaVersion.Source},
 	}
 
 	for _, r := range rows {

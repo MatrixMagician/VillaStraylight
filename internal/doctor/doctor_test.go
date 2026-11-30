@@ -19,7 +19,7 @@
 // WARN-tier WARN Finding and Report.Overall=="WARN", never a blocking FAIL (
 // a stopped stack is exit-2, not exit-1).
 //
-// NOTE: this file deliberately types NO backend marker literal (Vulkan0/ROCm0/image
+// NOTE: this file deliberately types NO backend marker literal (ROCm0/image
 // tags). Offload Verdicts are constructed opaquely via inference.Verdict only, so
 // TestSeamGrepGate (which walks internal/) stays green.
 package doctor
@@ -702,7 +702,7 @@ func memoryOnStatusReport() status.Report {
 // service names, and the memory-on status report whose two memory services carry the
 // typed-Unknown offload WARNs the down-rank targets. It is based on rocmDoctorDeps()
 // because that is the ONLY off-hardware fixture where host-prep PASS (and therefore
-// Overall=="PASS") is constructible: the vulkan path runs preflight.Run over the
+// Overall=="PASS") is constructible: the default fixture runs preflight.Run over the
 // empty test HostProfile, which emits typed-Unknown WARNs by construction (the same
 // PASS-reachability constraint TestROCmResidencySupersedesHostPrepWARN works under).
 // The memory fold + down-rank predicate under test are backend-independent.
@@ -747,7 +747,7 @@ func TestMemoryOffNoMemoryFindings(t *testing.T) {
 			t.Errorf("memory-off Aggregate emitted finding %q (no PASS-by-default)", id)
 		}
 	}
-	// NOTE: no Overall assertion here — the off-hardware vulkan fixture's host-prep
+	// NOTE: no Overall assertion here — the off-hardware default fixture's host-prep
 	// checks are typed-Unknown WARNs by construction (profile-dependent), so the
 	// byte-identical memory-off guard is the absence of memory findings above PLUS
 	// every pre-existing test in this file passing unchanged.

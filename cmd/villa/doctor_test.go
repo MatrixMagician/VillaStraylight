@@ -36,10 +36,10 @@ import (
 func healthyReport() doctor.Report {
 	return doctor.Report{
 		Findings: []doctor.Finding{
-			{ID: "PRE-01", Name: "Vulkan ICD + iGPU enumeration", Tier: "BLOCK", Status: "PASS", Detail: "RADV ICD present; 2 /dev/dri node(s)", Provenance: "icd; /dev/dri"},
+			{ID: "PRE-01", Name: "iGPU enumeration", Tier: "BLOCK", Status: "PASS", Detail: "2 /dev/dri node(s)", Provenance: "/dev/dri"},
 			{ID: "PRE-08", Name: "compute device access", Tier: "BLOCK", Status: "PASS", Detail: "/dev/kfd and /dev/dri/renderD128 are readable and writable", Provenance: "/dev/kfd; /dev/dri/renderD128"},
 			{ID: "health:villa-llama", Name: "villa-llama health", Tier: "WARN", Status: "PASS", Detail: "/health is ready (200)", Provenance: "status.Report.Services[].Health"},
-			{ID: "offload:villa-llama", Name: "villa-llama GPU offload", Tier: "BLOCK", Status: "PASS", Detail: "residency proven on Vulkan; GTT floor corroborated", Provenance: "status.Report.Services[].Offload"},
+			{ID: "offload:villa-llama", Name: "villa-llama GPU offload", Tier: "BLOCK", Status: "PASS", Detail: "residency proven on ROCm0; GTT floor corroborated", Provenance: "status.Report.Services[].Offload"},
 			{ID: "drift", Name: "Config-vs-disk drift", Tier: "WARN", Status: "PASS", Detail: "on-disk units match the rendered-from-config units", Provenance: "orchestrate.Reconcile (empty Plan.Changed)"},
 			{ID: "TMD-01", Name: "Tools-mode drift", Tier: "BLOCK", Status: "PASS", Detail: "the served unit's tool-calling flag matches tools mode (off)", Provenance: "on-disk villa-llama unit vs subsystem.ToolsOn"},
 		},
@@ -208,11 +208,11 @@ func TestDoctorJSON(t *testing.T) {
 func memoryHealthyReport() doctor.Report {
 	return doctor.Report{
 		Findings: []doctor.Finding{
-			{ID: "PRE-01", Name: "Vulkan ICD + iGPU enumeration", Tier: "BLOCK", Status: "PASS", Detail: "RADV ICD present; 2 /dev/dri node(s)", Provenance: "icd; /dev/dri"},
+			{ID: "PRE-01", Name: "iGPU enumeration", Tier: "BLOCK", Status: "PASS", Detail: "2 /dev/dri node(s)", Provenance: "/dev/dri"},
 			{ID: "MEM-PRE-disk", Name: "Vector-index disk space", Tier: "BLOCK", Status: "PASS", Detail: "free disk 469.22 GiB ≥ 1.00 GiB at the podman volume root", Provenance: "syscall.Statfs"},
 			{ID: "MEM-PRE-headroom", Name: "Embedder memory headroom", Tier: "BLOCK", Status: "PASS", Detail: "free memory 76.67 GiB ≥ embedding reservation 0.50 GiB", Provenance: "/proc/meminfo MemAvailable"},
 			{ID: "health:villa-llama.service", Name: "villa-llama.service health", Tier: "WARN", Status: "PASS", Detail: "/health is ready (200)", Provenance: "status.Report.Services[].Health"},
-			{ID: "offload:villa-llama.service", Name: "villa-llama.service GPU offload", Tier: "BLOCK", Status: "PASS", Detail: "residency proven on Vulkan; GTT floor corroborated", Provenance: "status.Report.Services[].Offload (inference.RunningOffloadVerdict)"},
+			{ID: "offload:villa-llama.service", Name: "villa-llama.service GPU offload", Tier: "BLOCK", Status: "PASS", Detail: "residency proven on ROCm0; GTT floor corroborated", Provenance: "status.Report.Services[].Offload (inference.RunningOffloadVerdict)"},
 			{ID: "health:villa-qdrant.service", Name: "villa-qdrant.service health", Tier: "WARN", Status: "PASS", Detail: "/health is ready (200)", Provenance: "status.Report.Services[].Health"},
 			{ID: "health:villa-embed.service", Name: "villa-embed.service health", Tier: "WARN", Status: "PASS", Detail: "/health is ready (200)", Provenance: "status.Report.Services[].Health"},
 			{ID: "health:villa-rerank.service", Name: "villa-rerank.service health", Tier: "WARN", Status: "PASS", Detail: "/health is ready (200)", Provenance: "status.Report.Services[].Health"},

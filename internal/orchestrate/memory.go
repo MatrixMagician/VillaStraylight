@@ -4,7 +4,7 @@ package orchestrate
 // Like openwebui.go, neither villa-qdrant nor villa-embed
 // is an inference Backend: they are fixed OSS / pinned-toolbox managed services, so
 // their image, volume mount, and Exec are orchestrate-level managed-service constants
-// — a DIFFERENT category from the GPU/Vulkan backend literals that
+// — a DIFFERENT category from the GPU backend literals that
 // internal/inference's TestSeamGrepGate guards (same category as openWebUIImage).
 // Living here keeps the inference seam gate green while giving Render() a dedicated,
 // parseContainerArgs-free render path (Pitfall 4: these views carry no GPU device
@@ -34,10 +34,12 @@ const qdrantImage = "docker.io/qdrant/qdrant:v1.18.2-unprivileged@sha256:b79aaa4
 func QdrantImage() string { return qdrantImage }
 
 // embedImage is the digest-pinned image villa-embed (and villa-rerank) serve the
-// embeddings llama-server from: the kyuz0 Strix-Halo vulkan-radv toolbox, run on the
-// CPU with no device. It is a managed-service const, not a GPU-backend token, which
-// keeps TestSeamGrepGate semantics clean. It was the same digest as the Vulkan
-// inference backend until ADR-0048 removed that backend.
+// embeddings llama-server from: a kyuz0 Strix-Halo toolbox kept as a CPU runtime,
+// run with no device. It is a managed-service const, not a GPU-backend token, which
+// keeps TestSeamGrepGate semantics clean. It was also the chat backend's image until
+// ADR-0048 removed that backend, and the GPU runtime its tag names went with it; the
+// tag stays because moving the pin needs a signed manifest. TestNoRemovedGPURuntimeMarker
+// allows exactly this reference.
 const embedImage = "docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd5994e73d40d9af168a81f560ebb13590c060ee0ea62262388ef3ecfc5ab"
 
 // EmbedImage returns the digest-pinned villa-embed image (mirrors QdrantImage()/
@@ -87,7 +89,7 @@ const (
 	// config field for the embed context window, so it stays a render-time constant.
 	embedContextLen = 8192
 	// embedModelMount binds the SHARED villa-models store read-only with the LOWERCASE
-	// :z shared label + ro (matching backend_vulkan.go's shared-models convention
+	// :z shared label + ro (matching the chat unit's shared-models convention
 	// NOT :Z). villa-embed serves the pre-staged GGUF; it can never write the store
 	// (T-19-05).
 	embedModelMount = "villa-models:/models:ro,z"

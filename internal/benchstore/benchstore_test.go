@@ -34,7 +34,7 @@ func deterministicReport() SavedReport {
 			Temp:     0.0,
 		},
 		Single: &SavedSide{
-			Backend:         "vulkan",
+			Backend:         "rocm-10.0",
 			PromptPerSec:    512.50,
 			PromptStddev:    3.10,
 			PredictedPerSec: 48.25,
@@ -50,7 +50,7 @@ func deterministicReport() SavedReport {
 			Model:         "llama-3.1-8b",
 			Quant:         "Q4_K_M",
 			Ctx:           8192,
-			Backend:       "vulkan",
+			Backend:       "rocm-10.0",
 			HostGfxID:     "gfx1151",
 			KernelVersion: "6.18.4",
 			Speculation:   "ngram",
@@ -82,7 +82,7 @@ func TestSchemaVersion(t *testing.T) {
 // the "draft_acceptance" and "drafted" keys so a pre-#119b v1 record byte-matches a
 // v2 record for an undrafted run; a populated one carries both.
 func TestSavedSideAcceptance(t *testing.T) {
-	off, err := json.Marshal(SavedSide{Backend: "vulkan"})
+	off, err := json.Marshal(SavedSide{Backend: "rocm-10.0"})
 	if err != nil {
 		t.Fatalf("marshal off side: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestSavedSideAcceptance(t *testing.T) {
 	}
 
 	acc := 0.75
-	on, err := json.Marshal(SavedSide{Backend: "vulkan", DraftAcceptance: &acc, Drafted: 4})
+	on, err := json.Marshal(SavedSide{Backend: "rocm-10.0", DraftAcceptance: &acc, Drafted: 4})
 	if err != nil {
 		t.Fatalf("marshal drafted side: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestRecordGolden(t *testing.T) {
 
 // fpBase is a fully-comparable fingerprint; tests mutate one field at a time.
 func fpBase() Fingerprint {
-	return Fingerprint{Model: "llama-3.1-8b", Quant: "Q4_K_M", Ctx: 8192, Backend: "vulkan", HostGfxID: "gfx1151"}
+	return Fingerprint{Model: "llama-3.1-8b", Quant: "Q4_K_M", Ctx: 8192, Backend: "rocm-10.0", HostGfxID: "gfx1151"}
 }
 
 // TestComparableMatrix proves the guard: identical model+quant+ctx+host with a
@@ -266,8 +266,8 @@ func TestUnknownHost(t *testing.T) {
 // figures for a comparable pair, and a non-comparable pair yields no numeric delta.
 func TestCompareDelta(t *testing.T) {
 	a := deterministicReport()
-	a.Fingerprint.Backend = "vulkan"
-	a.Single.Backend = "vulkan"
+	a.Fingerprint.Backend = "rocm-10.0"
+	a.Single.Backend = "rocm-10.0"
 	a.Single.PromptPerSec = 500
 	a.Single.PredictedPerSec = 40
 

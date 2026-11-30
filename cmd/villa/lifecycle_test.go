@@ -86,7 +86,7 @@ func newFakeLifecycleDeps(t *testing.T, units []orchestrate.Unit, plan orchestra
 	d.stack.IsActive = d.isActive
 	d.journalText = func(svc string) (string, bool) {
 		f.journalCalls = append(f.journalCalls, svc)
-		return "load_tensors: Vulkan0 model buffer size = 512 MiB\n", true
+		return "load_tensors: ROCm0 model buffer size = 512 MiB\n", true
 	}
 	d.followJournal = func(svc string) error { f.journalCalls = append(f.journalCalls, svc); return nil }
 	d.stack.SaveConfig = func(c config.VillaConfig) error {
@@ -154,13 +154,13 @@ func TestLifecycleRemovedBackendMigratesBeforeTheApply(t *testing.T) {
 			units := twoUnitStack()
 			f := newFakeLifecycleDeps(t, units, orchestrate.Plan{Unchanged: units})
 			f.migrateBackend = func() (string, stackapply.Outcome) {
-				return "vulkan", stackapply.Outcome{Switched: true}
+				return "rocm-6.4.4", stackapply.Outcome{Switched: true}
 			}
 			cmd, out, _ := lifecycleTestCmd()
 			if code := run(cmd, f.lifecycleDeps); code != exitPass {
 				t.Fatalf("%s exit = %d, want 0", verb, code)
 			}
-			if !strings.Contains(out.String(), `backend "vulkan" was removed`) {
+			if !strings.Contains(out.String(), `backend "rocm-6.4.4" was removed`) {
 				t.Errorf("%s did not report the migration: %q", verb, out.String())
 			}
 		})
@@ -168,7 +168,7 @@ func TestLifecycleRemovedBackendMigratesBeforeTheApply(t *testing.T) {
 			units := twoUnitStack()
 			f := newFakeLifecycleDeps(t, units, orchestrate.Plan{Changed: units})
 			f.migrateBackend = func() (string, stackapply.Outcome) {
-				return "vulkan", stackapply.Outcome{RolledBack: true, FailedStep: "prove", Reason: "not resident"}
+				return "rocm-6.4.4", stackapply.Outcome{RolledBack: true, FailedStep: "prove", Reason: "not resident"}
 			}
 			cmd, _, errOut := lifecycleTestCmd()
 			if code := run(cmd, f.lifecycleDeps); code != exitBlocked {
@@ -552,7 +552,7 @@ func TestLogsPrintsJournalForNamedService(t *testing.T) {
 	if !contains(f.journalCalls, "villa-llama.service") {
 		t.Errorf("logs should read villa-llama.service journal, read %v", f.journalCalls)
 	}
-	if !bytes.Contains(out.Bytes(), []byte("Vulkan0")) {
+	if !bytes.Contains(out.Bytes(), []byte("ROCm0")) {
 		t.Errorf("logs should print the journal text, got %q", out.String())
 	}
 }

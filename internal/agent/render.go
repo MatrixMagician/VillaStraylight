@@ -17,7 +17,7 @@ import (
 //
 // Seam discipline: the ONLY non-config literals here are the loopback inference
 // URL and the villa- model-id prefix — NEITHER is a backend marker (no image
-// tags, no Vulkan0/ROCm0, no device args, no --jinja / sampling flags), so
+// tags, no ROCm0, no device args, no --jinja / sampling flags), so
 // TestSeamGrepGate stays green. `villa code` launches against the ALREADY-served
 // endpoint; this renderer does NOT render inference units.
 

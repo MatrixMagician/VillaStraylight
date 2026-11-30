@@ -1,7 +1,7 @@
 build: 0 (unknown) with cc (GCC) 14.2.1 for x86_64-redhat-linux
 system info: n_threads = 16, n_threads_batch = 16, total_threads = 32
-ggml_vulkan: Found 1 Vulkan devices:
-ggml_vulkan: 0 = AMD Radeon Graphics (RADV GFX1151) (radv) | uma: 1 | fp16: 1 | warp size: 64 | shared memory: 65536 | int dot: 1 | matrix cores: none
+ggml_cuda_init: found 1 ROCm devices:
+ggml_cuda_init:   Device 0: AMD Radeon 8060S Graphics, gfx1151 (0x1151), VMM: no, Wave Size: 32
 llama_model_loader: loaded meta data with 30 key-value pairs and 290 tensors from /models/qwen2.5-0.5b-instruct-q4_k_m.gguf
 load_tensors: offloaded 0/25 layers to GPU
 load_tensors:   CPU_Mapped model buffer size =   511.65 MiB

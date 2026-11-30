@@ -8,10 +8,7 @@ import (
 
 // llama_server.go holds what every chat llama-server run renders whatever its device
 // set: the mandatory flags, the optional render deltas, the loopback publish, and the
-// endpoint accessors. It also holds the Vulkan residency markers, which no unit
-// renders any more (ADR-0048, #474, #475): only the offload-scrape tests still fold a
-// Vulkan journal with them, until #476 removes the scrape's Vulkan branches. Like
-// backend_rocm.go it is behind the seam gate (seam_test.go).
+// endpoint accessors. Like backend_rocm.go it is behind the seam gate (seam_test.go).
 
 // containerModelsDir is the path the host models dir is bind-mounted at, read-only.
 const containerModelsDir = "/models"
@@ -35,9 +32,9 @@ const (
 //
 // `-lv 4` raises the llama-server log verbosity (F-3): the kyuz0 toolbox images
 // suppress the load-bearing residency lines below their default threshold, so
-// at the default verbosity only the `device_info`/`- Vulkan0` enumeration prints and
+// at the default verbosity only the `device_info`/`- ROCm0` enumeration prints and
 // the running-server offload assert (cmd/villa status → inference.RunningOffloadVerdict)
-// never sees the `load_tensors: Vulkan0 model buffer size = N MiB` / `offloaded N/N`
+// never sees the `load_tensors: ROCm0 model buffer size = N MiB` / `offloaded N/N`
 // proof → it degrades to a typed-Unknown WARN. `-lv 4` is the EMPIRICALLY-determined
 // minimal level (verified on-hardware 2026-06-04, gfx1151) that emits those lines at
 // info WITHOUT the per-tensor debug flood `-lv 5` pulls in (~1500 create_tensor/
@@ -192,24 +189,6 @@ func appendToolsArgs(args []string, spec RunSpec) []string {
 		args = append(args, "--cache-reuse", "256")
 	}
 	return args
-}
-
-// VulkanMarkers returns the Vulkan RADV log/journal markers the offload scrapes'
-// Vulkan branches key on. No unit uses them; the scrape tests do:
-//   - DeviceToken "Vulkan0" — the load_tensors buffer-line device token.
-//   - DeviceLabel "- Vulkan" — the device_info enumeration prefix.
-//   - StartLogDevicePrefix "ggml_vulkan:" — the older single-line device-init prefix.
-//   - FaultString "" — Vulkan has no journal abort marker to scan for.
-//   - RejectSoftwareRenderer true — a software-renderer ICD (llvmpipe) IS a real risk
-//     on Vulkan, so the start-time scrape rejects it.
-func VulkanMarkers() ResidencyMarkers {
-	return ResidencyMarkers{
-		DeviceToken:            "Vulkan0",
-		DeviceLabel:            "- Vulkan",
-		StartLogDevicePrefix:   "ggml_vulkan:",
-		FaultString:            "",
-		RejectSoftwareRenderer: true,
-	}
 }
 
 // endpointURL is the loopback base URL the OpenAI-compatible API is published on.

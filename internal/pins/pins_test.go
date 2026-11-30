@@ -180,8 +180,8 @@ func TestForGroupsByProofUnit(t *testing.T) {
 	}
 }
 
-// TestTheVoicePinsNameWhatTheirTagsSay: whisper.cpp's main-vulkan is a rolling
-// channel with no version, and Kokoro's tag names a release, so --check must report
+// TestTheVoicePinsNameWhatTheirTagsSay: whisper.cpp's villa-built image is a rolling
+// digest with no version, and Kokoro's tag names a release, so --check must report
 // a moved whisper digest as a rebuild and a moved Kokoro digest against v0.9.0.
 func TestTheVoicePinsNameWhatTheirTagsSay(t *testing.T) {
 	w, ok := Lookup(Whisper)

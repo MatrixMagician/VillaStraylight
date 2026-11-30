@@ -24,8 +24,8 @@ func benchFixtureLines() []byte {
 		{CapturedAt: "2026-11-02T10:00:00Z", Mode: "single", Single: side("rocm", 950, 42), Fingerprint: benchstore.Fingerprint{
 			Model: "qwen-a", Quant: "Q4_K_M", Backend: "rocm", KernelVersion: "6.19.1", Speculation: "ngram"}},
 		{CapturedAt: "2026-11-03T10:00:00Z", Mode: "ab", VoidExhausted: true,
-			AB:          &benchstore.SavedAB{From: "rocm", To: "vulkan", A: *side("rocm", 1, 1), B: *side("vulkan", 700, 30)},
-			Fingerprint: benchstore.Fingerprint{Model: "qwen-b", Quant: "Q8_0", Backend: "vulkan", KernelVersion: "6.19.1"}},
+			AB:          &benchstore.SavedAB{From: "rocm", To: "rocm-7.2.4", A: *side("rocm", 1, 1), B: *side("rocm-7.2.4", 700, 30)},
+			Fingerprint: benchstore.Fingerprint{Model: "qwen-b", Quant: "Q8_0", Backend: "rocm-7.2.4", KernelVersion: "6.19.1"}},
 	}
 	var buf bytes.Buffer
 	for _, r := range reports {

@@ -300,12 +300,11 @@ func writeFitVerdict(w io.Writer, rec recommend.Recommendation) {
 // already-selected pick. The Note points at `villa bench` and never promises a
 // speed-up.
 //
-// The withheld case (advice == "") is the confidently-not-ready host, and it is the
-// ONE case where readiness changes the recommended backend — Pick falls back to
-// vulkan. It carries a Note naming the blocker instead of an advice value, so it is
-// rendered on its own branch: gating the Note behind a non-empty advice would print
-// NOTHING here and silently move the user off the default backend with no reason
-// given. --json is unaffected (both fields are always stamped).
+// The withheld case (advice == "") is the confidently-not-ready host. Pick keeps
+// rocm, since there is no other runtime to fall back to (ADR-0048), and carries a
+// Note naming the blocker instead of an advice value, so it is rendered on its own
+// branch: gating the Note behind a non-empty advice would print NOTHING here and
+// leave the blocker unsaid. --json is unaffected (both fields are always stamped).
 func writeBackendAdvice(w io.Writer, rec recommend.Recommendation) {
 	if rec.ROCmAdvice != "" {
 		fmt.Fprintf(w, "\nROCm advice: %s\n", rec.ROCmAdvice)

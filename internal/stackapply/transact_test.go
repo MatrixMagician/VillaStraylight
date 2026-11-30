@@ -45,7 +45,7 @@ type txFake struct {
 
 func newTxFake() *txFake {
 	return &txFake{
-		prior:   config.VillaConfig{Model: "chat", Backend: "vulkan"},
+		prior:   config.VillaConfig{Model: "chat", Backend: "rocm-10.0"},
 		units:   map[string]string{"villa-llama.container": "PRIOR-LLAMA", "villa-llama-small.container": "PRIOR-SMALL"},
 		changed: []string{"villa-llama.container", "villa-llama-small.container", "villa.network"},
 		states:  map[string]string{},
@@ -155,7 +155,7 @@ func TestTransactCutsOverInOrder(t *testing.T) {
 	if !o.Switched || o.Prove.Status != prove.StatusPass {
 		t.Fatalf("expected Switched with the passing verdict, got %+v", o)
 	}
-	wantCalls(t, f, "lock", "load", "capture:vulkan", "save:rocm", "apply:rocm",
+	wantCalls(t, f, "lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm",
 		"restart:villa-llama.service", "restart:villa-llama-small.service", "prove")
 	if !reflect.DeepEqual(f.proved, []string{"rocm"}) {
 		t.Errorf("the proof must drive the target backend, got %v", f.proved)
@@ -198,7 +198,7 @@ func TestTransactRestartsTheProvenServiceWhenOnlyAnotherUnitChanged(t *testing.T
 	if !o.Switched {
 		t.Fatalf("expected Switched, got %+v", o)
 	}
-	wantCalls(t, f, "lock", "load", "capture:vulkan", "save:rocm", "apply:rocm",
+	wantCalls(t, f, "lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm",
 		"restart:villa-llama-small.service", "restart:villa-llama.service", "prove")
 
 	f = newTxFake()
@@ -269,7 +269,7 @@ func TestTransactCaptureFailureRefuses(t *testing.T) {
 	if !o.Refused || o.FailedStep != "capture" || o.Err == nil {
 		t.Errorf("Outcome = %+v, want a capture refusal", o)
 	}
-	wantCalls(t, f, "lock", "load", "capture:vulkan")
+	wantCalls(t, f, "lock", "load", "capture:rocm-10.0")
 }
 
 // TestTransactNoUnitChangedIsANoOp: a target that renders the units already on disk
@@ -281,7 +281,7 @@ func TestTransactNoUnitChangedIsANoOp(t *testing.T) {
 	if !o.NoOp || o.Switched {
 		t.Errorf("Outcome = %+v, want NoOp", o)
 	}
-	wantCalls(t, f, "lock", "load", "capture:vulkan", "save:rocm", "apply:rocm")
+	wantCalls(t, f, "lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm")
 }
 
 // TestTransactRemovalOnlyIsANoOp (#330): an apply whose only effect was removing a
@@ -296,7 +296,7 @@ func TestTransactRemovalOnlyIsANoOp(t *testing.T) {
 	if !o.NoOp || o.Switched {
 		t.Errorf("Outcome = %+v, want NoOp", o)
 	}
-	wantCalls(t, f, "lock", "load", "capture:vulkan", "save:rocm", "apply:rocm")
+	wantCalls(t, f, "lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm")
 }
 
 // TestTransactRollbackRestartsWhatTheApplyStopped (#330): a rollback restores the
@@ -309,12 +309,12 @@ func TestTransactRollbackRestartsWhatTheApplyStopped(t *testing.T) {
 		want  []string
 	}{
 		{"write", func(f *txFake) { f.applyErr = errors.New("remove units") },
-			[]string{"lock", "load", "capture:vulkan", "save:rocm", "apply:rocm",
-				"restore", "save:vulkan", "reload", "restart:villa-searxng.service"}},
+			[]string{"lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm",
+				"restore", "save:rocm-10.0", "reload", "restart:villa-searxng.service"}},
 		{"prove", func(f *txFake) { f.proveStatus = prove.StatusFail },
-			[]string{"lock", "load", "capture:vulkan", "save:rocm", "apply:rocm",
+			[]string{"lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm",
 				"restart:villa-llama.service", "restart:villa-llama-small.service", "prove",
-				"restore", "save:vulkan", "reload", "restart:villa-searxng.service",
+				"restore", "save:rocm-10.0", "reload", "restart:villa-searxng.service",
 				"restart:villa-llama.service", "restart:villa-llama-small.service"}},
 	}
 	for _, tc := range cases {
@@ -343,17 +343,17 @@ func TestTransactRollsBackEveryFailure(t *testing.T) {
 		want  []string
 	}{
 		{"save", func(f *txFake) { f.saveErr = errors.New("disk full") },
-			[]string{"lock", "load", "capture:vulkan", "save:rocm", "restore", "save:vulkan", "reload"}},
+			[]string{"lock", "load", "capture:rocm-10.0", "save:rocm", "restore", "save:rocm-10.0", "reload"}},
 		{"write", func(f *txFake) { f.applyErr = errors.New("write units") },
-			[]string{"lock", "load", "capture:vulkan", "save:rocm", "apply:rocm", "restore", "save:vulkan", "reload"}},
+			[]string{"lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm", "restore", "save:rocm-10.0", "reload"}},
 		{"restart", func(f *txFake) {
 			f.restartErr = map[string]error{"villa-llama-small.service": errors.New("start failed")}
-		}, []string{"lock", "load", "capture:vulkan", "save:rocm", "apply:rocm",
+		}, []string{"lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm",
 			"restart:villa-llama.service", "restart:villa-llama-small.service",
-			"restore", "save:vulkan", "reload", "restart:villa-llama.service", "restart:villa-llama-small.service"}},
-		{"prove", func(f *txFake) { f.proveStatus = prove.StatusFail }, []string{"lock", "load", "capture:vulkan", "save:rocm", "apply:rocm",
+			"restore", "save:rocm-10.0", "reload", "restart:villa-llama.service", "restart:villa-llama-small.service"}},
+		{"prove", func(f *txFake) { f.proveStatus = prove.StatusFail }, []string{"lock", "load", "capture:rocm-10.0", "save:rocm", "apply:rocm",
 			"restart:villa-llama.service", "restart:villa-llama-small.service", "prove",
-			"restore", "save:vulkan", "reload", "restart:villa-llama.service", "restart:villa-llama-small.service"}},
+			"restore", "save:rocm-10.0", "reload", "restart:villa-llama.service", "restart:villa-llama-small.service"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -434,7 +434,7 @@ func TestTransactHoldsTheStackLock(t *testing.T) {
 // transaction, which restarts and proves the served unit even when no unit file
 // changed, so the proof gates the move. Every removed name takes the same path.
 func TestTransactAppliesARemovedBackendUnderTheProof(t *testing.T) {
-	for _, name := range []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} {
+	for _, name := range []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} { // ADR-0048
 		t.Run(name, func(t *testing.T) {
 			f := newTxFake()
 			f.prior = config.VillaConfig{Model: "chat", Backend: "rocm", RemovedBackend: name}
@@ -457,14 +457,14 @@ func TestTransactAppliesARemovedBackendUnderTheProof(t *testing.T) {
 // name, so the rollback restores the operator's bytes.
 func TestTransactRemovedBackendRollbackKeepsTheOldName(t *testing.T) {
 	f := newTxFake()
-	f.prior = config.VillaConfig{Model: "chat", Backend: "rocm", RemovedBackend: "vulkan"}
+	f.prior = config.VillaConfig{Model: "chat", Backend: "rocm", RemovedBackend: "rocm-6.4.4"}
 	f.proveStatus = prove.StatusFail
 	o := Transact(f.deps(), MigrateRemovedBackend)
 	if !o.RolledBack {
 		t.Fatalf("Outcome = %+v, want RolledBack", o)
 	}
-	if last := f.saved[len(f.saved)-1]; last.RemovedBackend != "vulkan" {
-		t.Errorf("rollback saved RemovedBackend %q, want vulkan", last.RemovedBackend)
+	if last := f.saved[len(f.saved)-1]; last.RemovedBackend != "rocm-6.4.4" {
+		t.Errorf("rollback saved RemovedBackend %q, want rocm-6.4.4", last.RemovedBackend)
 	}
 }
 

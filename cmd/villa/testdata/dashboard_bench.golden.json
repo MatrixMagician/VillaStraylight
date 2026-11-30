@@ -4,7 +4,7 @@
       "captured_at": "2026-11-03T10:00:00Z",
       "model": "qwen-b",
       "quant": "Q8_0",
-      "backend": "vulkan",
+      "backend": "rocm-7.2.4",
       "speculation": "",
       "pp": 700,
       "tg": 30,

@@ -18,7 +18,7 @@
 //
 // Seam discipline (CLAUDE.md / TestSeamGrepGate, which walks internal/):
 // internal/agent imports NEITHER internal/inference NOR internal/detect, and it
-// holds NO backend marker tokens (image tags, Vulkan0/ROCm0, HSA_OVERRIDE…,
+// holds NO backend marker tokens (image tags, ROCm0, HSA_OVERRIDE…,
 // device args, --jinja / sampling flags). The ONLY non-config literals the core
 // may carry are the loopback inference URL (http://127.0.0.1:8080/v1) and the
 // villa- model-id prefix — neither is a backend marker. Backend literals live

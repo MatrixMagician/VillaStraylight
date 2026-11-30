@@ -49,28 +49,20 @@ const (
 )
 
 // scrapeOffloadLog parses captured llama-server stderr for the markers that prove a
-// real Vulkan GPU was selected, rejecting software renderers
-// (llvmpipe/softpipe/lavapipe/swrast via the reused detect.IsSoftwareRendererName).
-// It accepts BOTH llama-server log formats, because the kyuz0 image auto-rebuilds on
-// llama.cpp master and the format drifted:
+// GPU device was enumerated and selected. It reads the "device_info:" block, whose
+// entry for the selected device starts with the backend-owned m.DeviceLabel
+// ("- ROCm0 : AMD Radeon 8060S Graphics (gfx1151) (…)"), and the
+// "load_tensors: offloaded N/N layers to GPU" line when the build prints it.
 //
-//   - OLD: "ggml_vulkan: 0 = AMD … (RADV …) (radv)" + "load_tensors: offloaded N/N
-//     layers to GPU". When the offloaded line is present it is the strong signal:
-//     N==0 → FAIL.
-//   - NEW (auto-fit builds): a "device_info:" block listing "- Vulkan0 : AMD … (RADV
-//     GFX1151) (…)" with NO "offloaded N/N" line emitted at the default verbosity.
+// The log signal's claim is "a GPU device was enumerated and selected". It is
+// deliberately ONE of the two independent signals: the sysfs GTT-used delta
+// (offloadSysfsDelta) is what proves the weights actually became resident on that
+// device. Both are required for a PASS, so a device log + a ~zero sysfs delta still
+// FAILs (GPU present but unused).
 //
-// The log signal's claim is "a real RADV GPU was enumerated and selected (not a
-// software renderer)". It is deliberately ONE of the two independent signals:
-// the sysfs GTT-used delta (offloadSysfsDelta) is what proves the weights actually
-// became resident on that device. Both are required for a PASS, so a real-device log
-// + a ~zero sysfs delta still FAILs (GPU present but unused) — coverage the dropped
-// per-layer count used to give is preserved by the sysfs signal.
-//
-//   - real RADV device (either format), offloaded N/N absent or N>0   → PASS
-//   - a software-renderer device line                                 → FAIL
-//   - offloaded 0/N explicitly                                        → FAIL
-//   - no real Vulkan device and no offload evidence / stderr empty    → Unknown (WARN)
+//   - a GPU device, offloaded N/N absent or N == total               → PASS
+//   - offloaded 0/N, or 0 < N < total (partial offload)               → FAIL
+//   - no GPU device and no offload evidence / stderr empty            → Unknown (WARN)
 //
 // When draftExpected is true (ADR-0009), the target verdict above is folded with
 // the draft sidecar's own judgment from the log's second model-load block (see
@@ -85,10 +77,10 @@ func scrapeOffloadLog(stderr string, m ResidencyMarkers, draftExpected bool) Off
 	return foldDraft(target, judgeDraftBlock(modelBlocks(stderr), m))
 }
 
-// scrapeOffloadLogTarget is the unchanged, pre-draft target-only scrape: the whole
-// stderr text scanned for the device/offload markers. It is unaffected by a second
-// model-load block, since those markers (ggml_vulkan/device_info/"offloaded N/N")
-// never appear in a draft's own block.
+// scrapeOffloadLogTarget is the target-only scrape: the whole stderr text scanned
+// for the device/offload markers. It is unaffected by a second model-load block,
+// since those markers (device_info, "offloaded N/N") never appear in a draft's own
+// block.
 func scrapeOffloadLogTarget(stderr string, m ResidencyMarkers) OffloadResult {
 	if strings.TrimSpace(stderr) == "" {
 		return OffloadResult{
@@ -99,51 +91,27 @@ func scrapeOffloadLogTarget(stderr string, m ResidencyMarkers) OffloadResult {
 	}
 
 	var (
-		sawVulkanDevice  bool
 		deviceName       string
-		softwareDevice   string
 		offloaded, total int
 		sawOffloadLine   bool
 	)
-
-	noteDevice := func(name string) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return
-		}
-		sawVulkanDevice = true
-		deviceName = name
-		// Only the Vulkan backend has a software-renderer (llvmpipe) ICD analog; a
-		// backend with no such analog (ROCm) sets RejectSoftwareRenderer=false so this
-		// check is skipped.
-		if m.RejectSoftwareRenderer && detect.IsSoftwareRendererName(name) {
-			softwareDevice = name
-		}
-	}
 
 	sc := bufio.NewScanner(strings.NewReader(stderr))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 
-		// OLD device line: "ggml_vulkan: 0 = AMD Radeon … (RADV …) (radv) | …".
-		if name, ok := startLogDeviceName(line, m); ok {
-			noteDevice(name)
-		}
-
-		// NEW device_info entry: "- Vulkan0 : AMD Radeon 8060S Graphics (RADV GFX1151)
-		// (64550 MiB, …)". The label prefix ("- Vulkan"/"- ROCm") is backend-owned via
-		// m.DeviceLabel. Name is the text after the "<device> :" separator (the trailing
-		// memory parenthetical is harmless for the software-renderer check and is kept
-		// as the device label).
+		// device_info entry: the name is the text after the "<device> :" separator.
 		if m.DeviceLabel != "" {
 			if idx := strings.Index(line, m.DeviceLabel); idx >= 0 {
 				if c := strings.Index(line[idx:], ":"); c >= 0 {
-					noteDevice(line[idx+c+1:])
+					if name := strings.TrimSpace(line[idx+c+1:]); name != "" {
+						deviceName = name
+					}
 				}
 			}
 		}
 
-		// Offload line (old format only): "load_tensors: offloaded N/N layers to GPU".
+		// Offload line: "load_tensors: offloaded N/N layers to GPU".
 		if strings.Contains(line, "offloaded") && strings.Contains(line, "layers to GPU") {
 			if n, tot, ok := parseOffloadedLayers(line); ok {
 				offloaded, total = n, tot
@@ -152,17 +120,7 @@ func scrapeOffloadLogTarget(stderr string, m ResidencyMarkers) OffloadResult {
 		}
 	}
 
-	// A software renderer is a confident FAIL — the silent-CPU-fallback path.
-	if softwareDevice != "" {
-		return OffloadResult{
-			Status: StatusFail,
-			Signal: detect.KnownBool(false, "vulkan device line"),
-			Detail: fmt.Sprintf("software renderer %q enumerated, not a real GPU", softwareDevice),
-			Raw:    softwareDevice,
-		}
-	}
-
-	// Explicit "offloaded 0/N" → confident FAIL (the old format reported it directly).
+	// Explicit "offloaded 0/N" → confident FAIL.
 	if sawOffloadLine && offloaded == 0 {
 		return OffloadResult{
 			Status: StatusFail,
@@ -171,11 +129,10 @@ func scrapeOffloadLogTarget(stderr string, m ResidencyMarkers) OffloadResult {
 		}
 	}
 
-	// Partial offload "offloaded N/M" with 0 < N < M → confident FAIL (Pitfall 3:
-	// today's scrape only caught offloaded==0, but a partial offload is also a CPU
-	// fallback for the un-offloaded layers). This is GATED on sawOffloadLine && total > 0
-	// so a Vulkan auto-fit run (no "offloaded N/N" line emitted, so total stays 0) still
-	// PASSes — the rule only fires when an offloaded line IS present with N < M.
+	// Partial offload "offloaded N/M" with 0 < N < M → confident FAIL (Pitfall 3: a
+	// partial offload is a CPU fallback for the un-offloaded layers). This is GATED on
+	// sawOffloadLine && total > 0 so an auto-fit run (no "offloaded N/N" line emitted,
+	// so total stays 0) still PASSes on its device line.
 	if sawOffloadLine && total > 0 && offloaded < total {
 		return OffloadResult{
 			Status: StatusFail,
@@ -184,54 +141,29 @@ func scrapeOffloadLogTarget(stderr string, m ResidencyMarkers) OffloadResult {
 		}
 	}
 
-	// A real RADV device was enumerated and selected → log signal PASS. The sysfs
-	// delta is the second, independent residency proof.
-	if sawVulkanDevice {
+	// A GPU device was enumerated and selected → log signal PASS. The sysfs delta is
+	// the second, independent residency proof.
+	if deviceName != "" {
 		if sawOffloadLine {
 			return OffloadResult{
 				Status: StatusPass,
-				Signal: detect.KnownBool(true, "vulkan device + load_tensors offloaded line"),
-				Detail: fmt.Sprintf("RADV Vulkan device + offloaded %d/%d layers to GPU", offloaded, total),
+				Signal: detect.KnownBool(true, "device_info GPU device + load_tensors offloaded line"),
+				Detail: fmt.Sprintf("GPU device %s + offloaded %d/%d layers to GPU", deviceName, offloaded, total),
 			}
 		}
 		return OffloadResult{
 			Status: StatusPass,
-			Signal: detect.KnownBool(true, "device_info vulkan device"),
-			Detail: fmt.Sprintf("real Vulkan GPU enumerated (%s); layer count not reported by this llama.cpp build — sysfs delta confirms residency", strings.TrimSpace(deviceName)),
+			Signal: detect.KnownBool(true, "device_info GPU device"),
+			Detail: fmt.Sprintf("GPU device enumerated (%s); layer count not reported by this llama.cpp build — sysfs delta confirms residency", deviceName),
 		}
 	}
 
-	// No real Vulkan device and no offload evidence → could not evaluate → WARN.
+	// No GPU device and no offload evidence → could not evaluate → WARN.
 	return OffloadResult{
 		Status: StatusWarn,
-		Signal: detect.UnknownBool("no real Vulkan device or 'offloaded N/N' line found in stderr", ""),
-		Detail: "offload could not be confirmed from stderr (no Vulkan device line)",
+		Signal: detect.UnknownBool("no GPU device_info entry or 'offloaded N/N' line found in stderr", ""),
+		Detail: "offload could not be confirmed from stderr (no GPU device line)",
 	}
-}
-
-// startLogDeviceName reads the device name off an old-format device line,
-// "ggml_vulkan: 0 = AMD Radeon … (RADV …) (radv) | …": the segment after "N =" up
-// to the first " | ". The marker is the backend-owned StartLogDevicePrefix; empty
-// disables the match. It is located anywhere in the line, not only at the start:
-// the chat scrape reads bare stderr lines, the image scrape reads the invocation
-// journal, where journalctl's "Oct 08 22:39:47 host villa-image[pid]: " precedes
-// every line. Shared by both scrapes, which read the same ggml enumeration line.
-func startLogDeviceName(line string, m ResidencyMarkers) (string, bool) {
-	if m.StartLogDevicePrefix == "" {
-		return "", false
-	}
-	idx := strings.Index(line, m.StartLogDevicePrefix)
-	if idx < 0 {
-		return "", false
-	}
-	_, after, ok := strings.Cut(line[idx:], "=")
-	if !ok {
-		return "", false
-	}
-	if idx := strings.Index(after, "|"); idx >= 0 {
-		after = after[:idx]
-	}
-	return after, true
 }
 
 // scrapeProjectorLog reads the vision projector's start-time load line. It is
@@ -371,7 +303,7 @@ func combineOffload(log, sysfs OffloadResult) Verdict {
 	case log.Status == StatusFail || sysfs.Status == StatusFail:
 		v.Status = StatusFail
 		v.Detail = joinDetail("offload FAILED", log, sysfs)
-		v.Remediation = "GPU offload did not engage — check /dev/dri passthrough, keep-groups, and that the RADV ICD is present (not llvmpipe)"
+		v.Remediation = "GPU offload did not engage — check the /dev/kfd and /dev/dri passthrough and keep-groups, then run `villa preflight`"
 		v.Raw = firstNonEmpty(log.Raw, sysfs.Raw)
 	case log.Status == StatusWarn || sysfs.Status == StatusWarn:
 		v.Status = StatusWarn
