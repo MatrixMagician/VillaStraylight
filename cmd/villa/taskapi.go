@@ -66,8 +66,9 @@ func (a taskAPIDeps) do(ctx context.Context, method, path string, body any) ([]b
 	if err != nil {
 		return nil, err
 	}
-	if body != nil {
-		// The API's same-origin guard demands both on a mutation.
+	if method != http.MethodGet {
+		// The API's same-origin guard demands both on every mutation, including
+		// approve, deny and cancel, which carry no body.
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", a.base)
 	}
