@@ -40,6 +40,7 @@ func TestPollDoctorProjectsNonPassAndDrivesNoProof(t *testing.T) {
 		},
 		IsActive:             func(string) (string, error) { return "inactive", nil },
 		ReadVerifyState:      func() *verifystate.State { return &verifystate.State{} },
+		RunLingerChecks:      func() []preflight.CheckResult { return nil },
 		RunMemoryChecks:      func(detect.HostProfile, preflight.MemoryGateInput) []preflight.CheckResult { return nil },
 		ResidencyUnderLoad:   func() inference.Verdict { proofRan = true; return inference.Verdict{} },
 		UnitDirExists:        func() (bool, error) { return false, nil },

@@ -143,7 +143,11 @@ const (
 //     unit, the reference and `villa build <subsystem>` while this host's store lacks
 //     it, else a PASS. A host with image generation and voice off is byte-identical
 //     except this bump.
-const reportSchemaVersion = 17
+//   - v18: the PRE-03 lingering finding (#458, ADR-0017) — folded for free through the
+//     unchanged findingFromCheck path like v4/v5, bound through the RunLingerChecks seam to
+//     the check `villa preflight` runs. Unlike the subsystem folds it is unconditional, so
+//     every report gains one line. Doctor only reads: it never runs `loginctl enable-linger`.
+const reportSchemaVersion = 18
 
 // The three typed-Unknown ROCm host-prep check IDs that a PROVEN ROCm residency
 // supersedes (down-ranks, never deletes). They INTENTIONALLY duplicate the preflight
@@ -227,6 +231,10 @@ type Deps struct {
 	// to know whether the embedder is already resident). An error, or a state other
 	// than "active", keeps the strict pre-install semantics.
 	IsActive func(unit string) (string, error)
+	// RunLingerChecks is PRE-03 (preflight.RunLinger, bound by the cmd tier): user
+	// lingering keeps the Quadlet services alive across logout and reboot, so it matters
+	// to every stack and is folded unconditionally. Read-only; doctor never enables it.
+	RunLingerChecks func() []preflight.CheckResult
 	// RunMemoryChecks is the opt-in memory host gate (preflight.RunMemory, bound by the
 	// cmd tier — composition over re-implementation; it is a seam because the gate's
 	// own probes read the host). Doctor builds the input from the config and the
@@ -506,6 +514,12 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 		checks = preflight.RunROCmForImage(profile, b.Image())
 	}
 	for _, c := range checks {
+		findings = append(findings, findingFromCheck(c))
+	}
+
+	// 1'. LINGERING: PRE-03 through the same check `villa preflight` runs, with its
+	// remediation text. Not gated on a subsystem.
+	for _, c := range d.RunLingerChecks() {
 		findings = append(findings, findingFromCheck(c))
 	}
 
