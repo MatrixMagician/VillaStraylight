@@ -20,14 +20,24 @@
     "source": "/proc/meminfo:MemAvailable"
   },
   "igpu_name": {
-    "value": "",
-    "known": false,
-    "source": "rocminfo unavailable (iGPU name not enumerated)"
+    "value": "AMD Radeon 8060S Graphics",
+    "known": true,
+    "source": "rocminfo:Marketing Name"
   },
   "igpu_gfx_id": {
     "value": "",
     "known": false,
     "source": "rocminfo unavailable (gfx id not enumerated)"
+  },
+  "vulkan_icd_path": {
+    "value": "",
+    "known": false,
+    "source": "removed with ADR-0048 (vulkaninfo is no longer run)"
+  },
+  "vulkan_device": {
+    "value": "",
+    "known": false,
+    "source": "removed with ADR-0048 (vulkaninfo is no longer run)"
   },
   "dri_nodes": [
     "renderD128",
@@ -67,6 +77,11 @@
     "value": "7.0.10-201.fc44.x86_64",
     "known": true,
     "source": "/proc/sys/kernel/osrelease"
+  },
+  "mesa_version": {
+    "value": "",
+    "known": false,
+    "source": "removed with ADR-0048 (vulkaninfo is no longer run)"
   },
   "rocm_readiness": {
     "hsa_override_viable": {
@@ -110,5 +125,5 @@
     "known": false,
     "source": "rpm query for linux-firmware failed or rpm absent"
   },
-  "schema_version": 5
+  "schema_version": 4
 }

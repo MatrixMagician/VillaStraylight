@@ -300,18 +300,40 @@ const keptCPURuntimePin = "docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@
 // driver, in any case.
 var removedRuntimeMarker = regexp.MustCompile(`(?i)vulkan|radv`) // ADR-0048
 
+// historicalRecordFiles are whole fixture files that hold data a host wrote while the
+// removed runtime was live, named by exact slash path from the repo root. They are
+// ADR-0048 historical record: villa's stores are append-only and survive an upgrade,
+// so the readers must keep loading them, and a test needs a real one. A new entry is
+// a reviewed change to this list, with its reason; there is no pattern.
+var historicalRecordFiles = map[string]string{
+	"internal/benchstore/testdata/historical-reports.jsonl": "stored bench reports (single and ab) whose backend is the removed name; " +
+		"benchstore.Load, `bench --list` and the dashboard Benchmarks panel must keep reading them",
+}
+
+// frozenContractKeys are JSON key names a byte-frozen `--json` contract still carries
+// after ADR-0048 removed the probes behind them (always typed Unknown), allowed as the
+// exact quoted key, in the named file only. Go source cites ADR-0048 on the line.
+var frozenContractKeys = map[string][]string{
+	"cmd/villa/testdata/detect.golden.json": {`"vulkan_icd_path"`, `"vulkan_device"`}, // ADR-0048
+}
+
 // removedRuntimeLeaks returns each line of src that names the removed runtime, as
 // "line: text". Two kinds of line are allowed. A line that cites ADR-0048 is
 // history: the decision itself, a removed backend name that migrates, a
 // measurement taken before the move. The kept CPU-runtime pin is allowed as that
-// exact string and nothing looser.
-func removedRuntimeLeaks(src string) []string {
+// exact string and nothing looser. frozenKeys are exact strings the file's
+// contract still carries (frozenContractKeys).
+func removedRuntimeLeaks(src string, frozenKeys ...string) []string {
 	var leaks []string
 	for i, line := range strings.Split(src, "\n") {
 		if strings.Contains(line, "ADR-0048") {
 			continue
 		}
-		if removedRuntimeMarker.MatchString(strings.ReplaceAll(line, keptCPURuntimePin, "")) {
+		scrubbed := strings.ReplaceAll(line, keptCPURuntimePin, "")
+		for _, key := range frozenKeys {
+			scrubbed = strings.ReplaceAll(scrubbed, key, "")
+		}
+		if removedRuntimeMarker.MatchString(scrubbed) {
 			leaks = append(leaks, fmt.Sprintf("%d: %s", i+1, strings.TrimSpace(line)))
 		}
 	}
@@ -330,7 +352,14 @@ func removedRuntimeLeaksUnder(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		for _, leak := range removedRuntimeLeaks(string(data)) {
+		// rel is the path from the repo root ("../.." above the walked roots). A path
+		// outside it, a planted temp dir, never matches an allowlist entry.
+		rel, relErr := filepath.Rel("../..", path)
+		rel = filepath.ToSlash(rel)
+		if _, ok := historicalRecordFiles[rel]; ok && relErr == nil {
+			return nil
+		}
+		for _, leak := range removedRuntimeLeaks(string(data), frozenContractKeys[rel]...) {
 			leaks = append(leaks, filepath.ToSlash(path)+":"+leak)
 		}
 		return nil
@@ -355,6 +384,24 @@ func TestNoRemovedGPURuntimeMarker(t *testing.T) {
 	}
 }
 
+// TestRemovedRuntimeAllowlistsNameRealFiles guards the exact-path allowlists
+// (ADR-0048): an entry for a file that no longer exists is a stale exemption that
+// would silently cover a file re-created at that path.
+func TestRemovedRuntimeAllowlistsNameRealFiles(t *testing.T) {
+	var paths []string
+	for p := range historicalRecordFiles {
+		paths = append(paths, p)
+	}
+	for p := range frozenContractKeys {
+		paths = append(paths, p)
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(filepath.Join("../..", filepath.FromSlash(p))); err != nil {
+			t.Errorf("allowlist entry %q: %v", p, err)
+		}
+	}
+}
+
 // TestRemovedRuntimeGateCatchesAPlantedMarker proves the gate is not vacuous: a
 // marker planted in a file under a walked root is reported, in Go source and in a
 // fixture alike, and so is the kept pin's tag on its own; a line citing the
@@ -370,6 +417,9 @@ func TestRemovedRuntimeGateCatchesAPlantedMarker(t *testing.T) {
 		"history.go":   "package x\n\n// The chat unit ran " + marker + " until " + "ADR-0048" + ".\n",
 		"kept_pin.go":  "package x\n\nconst embed = \"" + keptCPURuntimePin + "\"\n",
 		"clean.golden": "load_tensors: ROCm0 model buffer size = 1.00 MiB\n",
+		// The allowlists name exact repo paths, so the same file names elsewhere leak.
+		"historical-reports.jsonl": "{\"backend\":\"" + strings.ToLower(marker) + "\"}\n",
+		"detect.golden.json":       "  \"vul" + "kan_device\": {\n",
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
@@ -385,7 +435,7 @@ func TestRemovedRuntimeGateCatchesAPlantedMarker(t *testing.T) {
 		got = append(got, filepath.Base(strings.SplitN(leak, ":", 2)[0]))
 	}
 	slices.Sort(got)
-	if want := []string{"fixture.txt", "leak.go", "tag.go"}; !slices.Equal(got, want) {
+	if want := []string{"detect.golden.json", "fixture.txt", "historical-reports.jsonl", "leak.go", "tag.go"}; !slices.Equal(got, want) {
 		t.Errorf("gate reported %v, want exactly %v (leaks: %q)", got, want, leaks)
 	}
 }

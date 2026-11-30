@@ -17,20 +17,24 @@ var update = flag.Bool("update", false, "regenerate golden files")
 // full --json contract shape (dashboard contract).
 func fixtureProfile() detect.HostProfile {
 	return detect.HostProfile{
-		CPUModel:            detect.KnownStr("AMD RYZEN AI MAX+ 395 w/ Radeon 8060S", "/proc/cpuinfo:model name"),
-		Arch:                detect.KnownStr("amd64", "runtime.GOARCH"),
-		TotalRAMBytes:       detect.KnownBytes(137438953472, "/proc/meminfo:MemTotal"),
-		MemAvailableBytes:   detect.KnownBytes(122191437824, "/proc/meminfo:MemAvailable"),
-		IGPUName:            detect.UnknownStr("rocminfo unavailable (iGPU name not enumerated)", ""),
-		IGPUGfxID:           detect.UnknownStr("rocminfo unavailable (gfx id not enumerated)", ""),
-		DRINodes:            []string{"renderD128", "card1"},
-		DRINodeCount:        detect.KnownInt(2, "/dev/dri"),
-		ROCmPresent:         detect.KnownBool(false, "rocminfo not on PATH"),
-		UsableEnvelopeBytes: detect.KnownBytes(67149381632, "mem_info_gtt_total (/sys/class/drm/card1/device/mem_info_gtt_total)"),
-		GTTTotalBytes:       detect.KnownBytes(67149381632, "/sys/class/drm/card1/device/mem_info_gtt_total"),
-		TTMLimitBytes:       detect.KnownBytes(67149381632, "/sys/module/ttm/parameters/pages_limit"),
-		BIOSVRAMBytes:       detect.KnownBytes(536870912, "/sys/class/drm/card1/device/mem_info_vram_total"),
-		KernelVersion:       detect.KnownStr("7.0.10-201.fc44.x86_64", "/proc/sys/kernel/osrelease"),
+		CPUModel:          detect.KnownStr("AMD RYZEN AI MAX+ 395 w/ Radeon 8060S", "/proc/cpuinfo:model name"),
+		Arch:              detect.KnownStr("amd64", "runtime.GOARCH"),
+		TotalRAMBytes:     detect.KnownBytes(137438953472, "/proc/meminfo:MemTotal"),
+		MemAvailableBytes: detect.KnownBytes(122191437824, "/proc/meminfo:MemAvailable"),
+		IGPUName:          detect.KnownStr("AMD Radeon 8060S Graphics", "rocminfo:Marketing Name"),
+		IGPUGfxID:         detect.UnknownStr("rocminfo unavailable (gfx id not enumerated)", ""),
+		// The three keys ADR-0048's removal left frozen: always typed Unknown.
+		RemovedICDPath:       detect.UnknownStr("removed with ADR-0048 (vulkaninfo is no longer run)", ""),
+		RemovedDevice:        detect.UnknownStr("removed with ADR-0048 (vulkaninfo is no longer run)", ""),
+		RemovedDriverVersion: detect.UnknownStr("removed with ADR-0048 (vulkaninfo is no longer run)", ""),
+		DRINodes:             []string{"renderD128", "card1"},
+		DRINodeCount:         detect.KnownInt(2, "/dev/dri"),
+		ROCmPresent:          detect.KnownBool(false, "rocminfo not on PATH"),
+		UsableEnvelopeBytes:  detect.KnownBytes(67149381632, "mem_info_gtt_total (/sys/class/drm/card1/device/mem_info_gtt_total)"),
+		GTTTotalBytes:        detect.KnownBytes(67149381632, "/sys/class/drm/card1/device/mem_info_gtt_total"),
+		TTMLimitBytes:        detect.KnownBytes(67149381632, "/sys/module/ttm/parameters/pages_limit"),
+		BIOSVRAMBytes:        detect.KnownBytes(536870912, "/sys/class/drm/card1/device/mem_info_vram_total"),
+		KernelVersion:        detect.KnownStr("7.0.10-201.fc44.x86_64", "/proc/sys/kernel/osrelease"),
 
 		// rocm_readiness (v1.1, schema 2): mix a Known value (kernel_floor_ok) and an
 		// Unknown value (rocminfo_gfx1151) so the golden locks BOTH serialized shapes
@@ -52,7 +56,7 @@ func fixtureProfile() detect.HostProfile {
 		// firmware_date (schema 4, issue #224): Unknown off-hardware, the shape the
 		// golden must lock so the gate's WARN branch stays distinct from a probed date.
 		FirmwareDate:  detect.UnknownStr("rpm query for linux-firmware failed or rpm absent", ""),
-		SchemaVersion: 5,
+		SchemaVersion: 4,
 	}
 }
 

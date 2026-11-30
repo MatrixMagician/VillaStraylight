@@ -471,3 +471,45 @@ func TestSavedReportSchemaVersionMirrorsConst(t *testing.T) {
 		t.Fatalf("SavedReportSchemaVersion() = %d, want %d (must mirror the const)", got, savedReportSchemaVersion)
 	}
 }
+
+// historicalFixture is a bench-reports.jsonl a host wrote while villa still ran
+// the removed GPU runtime (ADR-0048, historical record): a single report and an ab
+// report whose backend is the removed name. The store is append-only and survives an
+// upgrade, so real hosts still hold such lines.
+const historicalFixture = "testdata/historical-reports.jsonl"
+
+// removedBackendName is the stored backend name the fixture carries (ADR-0048, historical record).
+const removedBackendName = "vulkan" // ADR-0048 historical record
+
+// TestHistoricalRemovedBackendReportsStillLoad guards the append-only store across ADR-0048:
+// a stored report whose backend is the removed name loads, keeps that name verbatim,
+// and still compares against a ROCm report (Backend may differ by design).
+func TestHistoricalRemovedBackendReportsStillLoad(t *testing.T) {
+	data, err := os.ReadFile(historicalFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports, err := Load(Deps{ReadAll: func() ([]byte, error) { return data, nil }})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(reports) != 2 {
+		t.Fatalf("loaded %d reports, want 2 (single + ab): a historical line was dropped", len(reports))
+	}
+	if got := reports[0].Single.Backend; got != removedBackendName {
+		t.Errorf("single backend = %q, want the stored name kept verbatim", got)
+	}
+	if got := reports[1].AB.B.Backend; got != removedBackendName {
+		t.Errorf("ab B backend = %q, want the stored name kept verbatim", got)
+	}
+
+	rocm := reports[0]
+	rocm.Fingerprint.Backend = "rocm-10.0"
+	single := *rocm.Single
+	single.Backend = "rocm-10.0"
+	rocm.Single = &single
+	res := Compare(reports[0], rocm)
+	if !res.Comparable {
+		t.Errorf("a stored removed-backend report and a rocm report of one model must stay comparable, differing %v", res.DifferingFields)
+	}
+}

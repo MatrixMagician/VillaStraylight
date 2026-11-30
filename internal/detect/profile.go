@@ -17,12 +17,12 @@ package detect
 // render_node_access and BEFORE schema_version so the preflight gate can read
 // the probed linux-firmware date instead of hard-coding it Unknown.
 //
-// v5 (issue #476, ADR-0048): vulkan_icd_path, vulkan_device and mesa_version were
-// REMOVED, the one non-append bump. ROCm is the only GPU runtime, so those three
-// no longer describe anything villa runs, and their only source was a host tool
-// for the removed runtime. igpu_name keeps its key and now comes from rocminfo's
-// GPU agent.
-const hostProfileSchemaVersion = 5
+// Issue #476 (ADR-0048) removed the Vulkan probes but NOT the contract: the three
+// keys they filled stay, in place, always typed Unknown (removedProbe), so the
+// schema stays at 4. A consumer that reads them gets the honest "not detected"
+// it already handled; nothing it decodes moved or changed type. igpu_name keeps
+// its key and now carries rocminfo's GPU-agent marketing name.
+const hostProfileSchemaVersion = 4
 
 // HostProfile is the structured result of Probe — the single source of truth for
 // `villa detect --json` AND the struct the Phase 5 dashboard consumes.
@@ -47,11 +47,15 @@ type HostProfile struct {
 	MemAvailableBytes Bytes `json:"mem_available_bytes"`
 
 	// Integrated GPU identity and backend availability.
-	IGPUName     Str      `json:"igpu_name"`
-	IGPUGfxID    Str      `json:"igpu_gfx_id"` // e.g. "gfx1151"
-	DRINodes     []string `json:"dri_nodes"`
-	DRINodeCount Int      `json:"dri_node_count"`
-	ROCmPresent  Bool     `json:"rocm_present"`
+	IGPUName  Str `json:"igpu_name"`
+	IGPUGfxID Str `json:"igpu_gfx_id"` // e.g. "gfx1151"
+	// RemovedICDPath and RemovedDevice keep the frozen keys of the probes ADR-0048
+	// removed. Probe fills them with removedProbe, always Unknown.
+	RemovedICDPath Str      `json:"vulkan_icd_path"` // ADR-0048: frozen key, always Unknown
+	RemovedDevice  Str      `json:"vulkan_device"`   // ADR-0048: frozen key, always Unknown
+	DRINodes       []string `json:"dri_nodes"`
+	DRINodeCount   Int      `json:"dri_node_count"`
+	ROCmPresent    Bool     `json:"rocm_present"`
 
 	// The memory envelope story. UsableEnvelopeBytes is the authoritative usable
 	// ceiling and is sourced from GTTTotalBytes (mem_info_gtt_total) — NEVER from
@@ -62,8 +66,10 @@ type HostProfile struct {
 	BIOSVRAMBytes       Bytes `json:"bios_vram_bytes"`
 
 	// Floor-gate data (kernel version). Used as a gate by preflight, never as an
-	// envelope multiplier.
-	KernelVersion Str `json:"kernel_version"`
+	// envelope multiplier. RemovedDriverVersion keeps mesa_version's frozen key
+	// (ADR-0048), always Unknown.
+	KernelVersion        Str `json:"kernel_version"`
+	RemovedDriverVersion Str `json:"mesa_version"` // ADR-0048: frozen key, always Unknown
 
 	// ROCmReadiness is the v1.1 (schema 2) ROCm opt-in readiness sub-tree the
 	// dashboard and Phase-10 recommend consume. It is appended AFTER the GPU block
@@ -116,3 +122,10 @@ type ROCmReadiness struct {
 	// literals live behind the gpu_amd.go seam).
 	ImagePolicyOK Bool `json:"image_policy_ok"`
 }
+
+// removedProbeReason is the provenance every ADR-0048 frozen key carries.
+const removedProbeReason = "removed with ADR-0048 (vulkaninfo is no longer run)"
+
+// removedProbe is the value of a `--json` key whose probe ADR-0048 removed. It is
+// typed Unknown, never a zero, so a consumer cannot read the removal as a finding.
+func removedProbe() Str { return UnknownStr(removedProbeReason, "") }
