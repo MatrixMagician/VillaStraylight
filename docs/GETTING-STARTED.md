@@ -31,8 +31,9 @@ tells you exactly what is missing, so you do not have to verify them all by hand
 - **Fedora Workstation 44 or 45** on **AMD Strix Halo (gfx1151)**, the only supported
   host platform for v1. Tested set: Fedora 44 and 45. On 45 (kernel 7.3.3, Podman
   6.1.3, crun 1.31) the preflight and doctor checks, `verify search/memory/agent`,
-  backup/restore and the krun task VM were run; voice, image generation, the
-  reranker and the extractor were not re-proven there. The
+  backup/restore and the krun task VM were run, and voice and image generation
+  were proven on their ROCm images on Podman 6.2 (#496, #497); the reranker and
+  the extractor were not re-proven there. The
   architecture leaves room for a future macOS/Apple-Silicon backend, but it is not
   yet implemented.
 - **Podman v5 or v6 (rootless)** with the user socket enabled. `villa preflight`
