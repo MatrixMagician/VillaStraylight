@@ -8,7 +8,7 @@
     "temp": 0
   },
   "single": {
-    "backend": "vulkan",
+    "backend": "rocm-10.0",
     "prompt_per_sec": 120,
     "prompt_per_sec_stddev": 0,
     "predicted_per_sec": 40,

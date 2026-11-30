@@ -8,71 +8,38 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 )
 
-// checkVulkanIGPU is PRE-01 (BLOCK): the host must expose a working Vulkan
-// backend — a present RADV ICD manifest AND at least one enumerated /dev/dri
-// node — or llama.cpp silently falls back to CPU / fails to load.
+// checkIGPU is PRE-01 (BLOCK): the host must expose the iGPU as at least one
+// enumerated /dev/dri node, or the inference container has no device to open and
+// llama.cpp fails to load or falls back to the CPU.
 //
 // It does NOT re-probe the hardware: it reuses the facts already gathered into the
-// HostProfile by internal/detect (the backend seam). That keeps all Vulkan/DRI
-// knowledge inside the detect package and preserves the backend-neutrality seam
-// preflight only reasons over typed facts.
+// HostProfile by internal/detect (the backend seam). That keeps all DRI knowledge
+// inside the detect package and preserves the backend-neutrality seam: preflight
+// only reasons over typed facts.
 //
-// Degradation: if the underlying facts are Unknown (vulkaninfo missing,
-// /dev/dri unreadable — i.e. we could not EVALUATE the requirement), the BLOCK
-// downgrades to WARN ("could not verify") rather than a false hard block. Only a
-// confident known-absence (the ICD or DRI fact is Known and bad) is a true FAIL.
-func checkVulkanIGPU(p detect.HostProfile) CheckResult {
+// Degradation: if /dev/dri could not be read (we could not EVALUATE the
+// requirement), the BLOCK downgrades to WARN ("could not verify") rather than a
+// false hard block. Only a confident known-absence (zero nodes) is a true FAIL.
+func checkIGPU(p detect.HostProfile) CheckResult {
 	const (
 		id   = "PRE-01"
-		name = "Vulkan ICD + iGPU enumeration"
+		name = "iGPU enumeration"
 	)
-	const remediation = "Install Mesa RADV (e.g. `sudo dnf install mesa-vulkan-drivers`) and confirm the iGPU exposes /dev/dri nodes (`ls /dev/dri`); verify with `vulkaninfo --summary`."
+	const remediation = "Confirm the amdgpu kernel driver is loaded and the iGPU exposes /dev/dri nodes (`ls /dev/dri`)."
 
-	icd := p.VulkanICDPath
 	dri := p.DRINodeCount
-
-	icdKnown := icd.Known
-	driKnown := dri.Known
-
-	// Unevaluable: neither fact is Known → we cannot verify; downgrade to WARN.
-	if !icdKnown && !driKnown {
+	if !dri.Known {
 		return warn(id, name, TierBlock,
-			"could not verify Vulkan ICD or /dev/dri enumeration",
-			remediation,
-			joinProvenance(icd.Source, dri.Source),
-			joinRaw(icd.Raw, dri.Raw))
+			"could not verify /dev/dri enumeration",
+			remediation, dri.Source, dri.Raw)
 	}
-
-	// A confident known-absence of either structural signal is a true BLOCK fail.
-	if icdKnown && icd.Value == "" {
-		return fail(id, name,
-			"Vulkan RADV ICD manifest is absent",
-			remediation, icd.Source, icd.Raw)
-	}
-	if driKnown && dri.Value == 0 {
+	if dri.Value == 0 {
 		return fail(id, name,
 			"no /dev/dri device nodes enumerated (iGPU not visible)",
 			remediation, dri.Source, dri.Raw)
 	}
-
-	// One fact known-good but the other unevaluable → we cannot fully confirm;
-	// surface the uncertainty as WARN rather than claim a clean pass.
-	if !icdKnown || !driKnown {
-		missing := "Vulkan ICD"
-		if icdKnown {
-			missing = "/dev/dri enumeration"
-		}
-		return warn(id, name, TierBlock,
-			fmt.Sprintf("partially verified: %s could not be evaluated", missing),
-			remediation,
-			joinProvenance(icd.Source, dri.Source),
-			joinRaw(icd.Raw, dri.Raw))
-	}
-
-	// Both structural signals present.
 	return pass(id, name, TierBlock,
-		fmt.Sprintf("RADV ICD present (%s); %d /dev/dri node(s)", icd.Value, dri.Value),
-		joinProvenance(icd.Source, dri.Source))
+		fmt.Sprintf("%d /dev/dri node(s)", dri.Value), dri.Source)
 }
 
 // checkKernelFloor is a WARN-tier floor gate: a kernel below KernelFloor has
@@ -134,10 +101,10 @@ func computeDeviceRemediation(source string) string {
 // probes (KFDAccess/RenderNodeAccess) rather than re-checking the filesystem
 // itself — preflight stays a pure function of the HostProfile.
 //
-// The render node is required on EVERY backend (Vulkan and ROCm both need it); a
-// confident known-absence there is always a real BLOCK fail. /dev/kfd is
-// required only when requireKFD is true (ROCm bring-up): on the Vulkan
-// fallback a denied/absent /dev/kfd is informational only, noted in the Detail.
+// The render node is required on every run; a confident known-absence there is
+// always a real BLOCK fail. /dev/kfd is required only when requireKFD is true: the
+// ROCm bring-up gate (checks_rocm.go) passes true and decides on it, while the base
+// gate notes a denied/absent /dev/kfd in the Detail so it is not reported twice.
 //
 // Degradation mirrors PRE-01: neither fact evaluable → WARN "could not verify";
 // one evaluable and good, the other unevaluable → WARN "partially verified".
@@ -168,8 +135,8 @@ func checkComputeDeviceAccess(p detect.HostProfile, requireKFD bool) CheckResult
 			render.Source, render.Raw)
 	}
 
-	// A confident known-false /dev/kfd is a BLOCK fail only when this backend
-	// requires it (ROCm bring-up); Vulkan never touches /dev/kfd.
+	// A confident known-false /dev/kfd is a BLOCK fail only when the caller requires
+	// it (the ROCm bring-up gate).
 	if requireKFD && kfd.Known && !kfd.Value {
 		return fail(id, name,
 			"/dev/kfd is not accessible as this user",
@@ -191,10 +158,9 @@ func checkComputeDeviceAccess(p detect.HostProfile, requireKFD bool) CheckResult
 			joinRaw(kfd.Raw, render.Raw))
 	}
 
-	// Both facts are Known at this point. On a backend that does not require
-	// /dev/kfd (Vulkan), a confidently-false KFD is informational only — the
-	// render node alone is sufficient, so note KFD's state in the detail rather
-	// than blocking on a device this backend never opens.
+	// Both facts are Known at this point. When the caller does not require
+	// /dev/kfd, a confidently-false KFD is informational only: note its state in
+	// the detail and leave the verdict to the ROCm bring-up gate.
 	if !requireKFD && !kfd.Value {
 		return pass(id, name, TierBlock,
 			fmt.Sprintf("%s is readable and writable; kfd: %s, informational on this backend", render.Source, kfd.Source),

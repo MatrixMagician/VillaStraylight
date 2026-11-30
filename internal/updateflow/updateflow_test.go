@@ -490,7 +490,7 @@ func TestTheFirstFailureHaltsAndTheRestAreReportedAsNotTried(t *testing.T) {
 	}
 
 	targets := []Target{
-		{Subsystem: subsystem.Inference, Pins: map[string]string{"backend-vulkan-radv": "new"}},
+		{Subsystem: subsystem.Inference, Pins: map[string]string{"backend-rocm-6.4.4": "new"}},
 		{Subsystem: subsystem.Chat, Pins: map[string]string{"open-webui": "new"}},
 		{Subsystem: subsystem.Memory, Pins: map[string]string{"qdrant": "new"}},
 		{Subsystem: subsystem.Agent, Pins: map[string]string{"crush": "new"}},
@@ -533,7 +533,7 @@ func TestPerSubsystemBudgetsAreUsed(t *testing.T) {
 	}
 
 	targets := []Target{
-		{Subsystem: subsystem.Inference, Pins: map[string]string{"backend-vulkan-radv": "new"}},
+		{Subsystem: subsystem.Inference, Pins: map[string]string{"backend-rocm-6.4.4": "new"}},
 		{Subsystem: subsystem.Chat, Pins: map[string]string{"open-webui": "new"}},
 	}
 	Run(context.Background(), d, targets)

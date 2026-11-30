@@ -86,7 +86,7 @@ func TestBackendFor(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"cuda", "rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} {
+	for _, name := range []string{"cuda", "rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} { // ADR-0048 removed names
 		t.Run("fails closed on "+name, func(t *testing.T) {
 			b, err := BackendFor(name)
 			if err == nil || b != nil {

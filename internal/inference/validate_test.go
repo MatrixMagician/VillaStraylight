@@ -102,14 +102,14 @@ func baseInput(t *testing.T, fr *fakeRunner) ValidateInput {
 		ReadGTTUsed:  gttSeam(detect.KnownBytes(1<<30, "before"), detect.KnownBytes(1<<30+400<<20, "after")),
 		ReadyTimeout: 200 * time.Millisecond,
 		PollInterval: 10 * time.Millisecond,
-		Markers:      VulkanMarkers(),
+		Markers:      rocmMarkersForTest(t),
 	}
 }
 
-// TestValidatePass: radv_pass stderr + a positive sysfs delta + a healthy chat + a
+// TestValidatePass: a ROCm device_info + offloaded N/N stderr + a positive sysfs delta + a healthy chat + a
 // clearing ceiling → Verdict PASS.
 func TestValidatePass(t *testing.T) {
-	fr := &fakeRunner{stderr: readFixture(t, "radv_pass.stderr")}
+	fr := &fakeRunner{stderr: readFixture(t, "rocm_devinfo_pass.stderr")}
 	in := baseInput(t, fr)
 	// A delta well above 0.5×weight (491400032) → sysfs PASS.
 	in.ReadGTTUsed = gttSeam(detect.KnownBytes(1<<30, "before"), detect.KnownBytes(1<<30+400<<20, "after"))
@@ -134,7 +134,7 @@ func TestValidatePass(t *testing.T) {
 // renders no ContainerArgs, so only an explicit passthrough assertion catches this.
 func TestValidatePassesModelsDirToRunner(t *testing.T) {
 	const modelsDir = "/home/u/.local/share/villa/models"
-	fr := &fakeRunner{stderr: readFixture(t, "radv_pass.stderr")}
+	fr := &fakeRunner{stderr: readFixture(t, "rocm_devinfo_pass.stderr")}
 	in := baseInput(t, fr)
 	in.ModelsDir = modelsDir
 
@@ -149,12 +149,12 @@ func TestValidatePassesModelsDirToRunner(t *testing.T) {
 }
 
 // TestValidatePassNewLogFormat reproduces the live on-hardware case: the auto-fit
-// llama.cpp build emits only a "device_info: - Vulkan0 : … (RADV GFX1151)" line and
-// NO "offloaded N/N" line, yet the iGPU offload genuinely happened (a positive GTT
-// delta). The dual assert must now PASS (log signal recognizes the real RADV device,
-// sysfs proves residency) rather than degrading to WARN on the missing legacy line.
+// llama.cpp build emits only a "device_info: - ROCm0 : … (gfx1151)" line and NO
+// "offloaded N/N" line, yet the iGPU offload genuinely happened (a positive GTT
+// delta). The dual assert must PASS (log signal recognizes the GPU device, sysfs
+// proves residency) rather than degrading to WARN on the missing offloaded line.
 func TestValidatePassNewLogFormat(t *testing.T) {
-	fr := &fakeRunner{stderr: readFixture(t, "radv_devinfo_pass.stderr")}
+	fr := &fakeRunner{stderr: readFixture(t, "rocm_devinfo_autofit.stderr")}
 	in := baseInput(t, fr)
 	in.ModelsDir = "/models-host"
 	// A delta ~2× weight (observed live: 983621632 vs 491400032) → sysfs PASS.
@@ -165,7 +165,7 @@ func TestValidatePassNewLogFormat(t *testing.T) {
 		t.Fatalf("Validate (new device_info log fmt + real GTT delta): Status=%v, want PASS (detail=%q)", v.Status, v.Detail)
 	}
 	if !v.LogOffload.Known || !v.LogOffload.Value {
-		t.Errorf("log offload signal: %+v, want Known/true from the device_info Vulkan device line", v.LogOffload)
+		t.Errorf("log offload signal: %+v, want Known/true from the device_info GPU device line", v.LogOffload)
 	}
 }
 
@@ -175,7 +175,7 @@ func TestValidatePassNewLogFormat(t *testing.T) {
 // readiness poll hits the still-live primary and false-clears (the bug on-hardware
 // reported as "ceiling cleared at ctx 4768884").
 func TestValidateStopsPrimaryBeforeCeiling(t *testing.T) {
-	fr := &fakeRunner{stderr: readFixture(t, "radv_devinfo_pass.stderr")}
+	fr := &fakeRunner{stderr: readFixture(t, "rocm_devinfo_autofit.stderr")}
 	in := baseInput(t, fr)
 	in.ReadGTTUsed = gttSeam(detect.KnownBytes(1<<30, "before"), detect.KnownBytes(1<<30+983621632, "after"))
 
@@ -197,10 +197,10 @@ func TestValidateStopsPrimaryBeforeCeiling(t *testing.T) {
 	}
 }
 
-// TestValidateCPUFallbackFails: llvmpipe stderr (CPU fallback) with a 200/healthy
-// server → FAIL (responds-but-on-CPU is a FAIL, not PASS).
+// TestValidateCPUFallbackFails: an "offloaded 0/N" stderr (CPU fallback) with a
+// 200/healthy server → FAIL (responds-but-on-CPU is a FAIL, not PASS).
 func TestValidateCPUFallbackFails(t *testing.T) {
-	fr := &fakeRunner{stderr: readFixture(t, "llvmpipe_fail.stderr")}
+	fr := &fakeRunner{stderr: readFixture(t, "offloaded_zero.stderr")}
 	in := baseInput(t, fr)
 
 	v := Validate(t.Context(), in)
@@ -229,14 +229,14 @@ func TestValidateUnknownOffloadWarns(t *testing.T) {
 // TestValidateCeilingCliffWarns: offload passes + chat OK, but the ceiling probe
 // reports an OOM cliff → WARN with the cliff reported (not a crash).
 func TestValidateCeilingCliffWarns(t *testing.T) {
-	fr := &fakeRunner{stderr: readFixture(t, "radv_pass.stderr")}
+	fr := &fakeRunner{stderr: readFixture(t, "rocm_devinfo_pass.stderr")}
 	in := baseInput(t, fr)
 	in.ReadGTTUsed = gttSeam(detect.KnownBytes(1<<30, "before"), detect.KnownBytes(1<<30+400<<20, "after"))
 	// Ceiling Runner hits an OOM cliff (never ready + alloc-failure marker).
 	in.NewCeilingRunner = func(stress RunSpec) Runner {
 		return &fakeProbeRunner{
 			health: detect.UnknownBool("never ready", ""),
-			logs:   "ggml_vulkan: Device memory allocation of 99999999999 bytes failed",
+			logs:   "ggml_backend_cuda_buffer_type_alloc_buffer: allocating 95367.43 MiB on device 0: cudaMalloc failed: out of memory",
 		}
 	}
 
@@ -261,7 +261,7 @@ func TestValidateChatFailWarns(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	fr := &fakeRunner{stderr: readFixture(t, "radv_pass.stderr"), health: detect.KnownBool(true, "/health"), endpoint: srv.URL}
+	fr := &fakeRunner{stderr: readFixture(t, "rocm_devinfo_pass.stderr"), health: detect.KnownBool(true, "/health"), endpoint: srv.URL}
 	in := ValidateInput{
 		Model:            testModel(),
 		ContextLen:       4096,
@@ -275,7 +275,7 @@ func TestValidateChatFailWarns(t *testing.T) {
 		ReadGTTUsed:      gttSeam(detect.KnownBytes(1<<30, "before"), detect.KnownBytes(1<<30+400<<20, "after")),
 		ReadyTimeout:     200 * time.Millisecond,
 		PollInterval:     10 * time.Millisecond,
-		Markers:          VulkanMarkers(),
+		Markers:          rocmMarkersForTest(t),
 	}
 
 	v := Validate(t.Context(), in)

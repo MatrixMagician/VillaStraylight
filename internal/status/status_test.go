@@ -426,17 +426,17 @@ func rocmUnits(t *testing.T) []orchestrate.Unit {
 // TestRunROCmResidencyKeysOnResolvedMarkers is the correctness PROOF,
 // exercisable off-hardware: on a rocm-configured install the offload/residency verdict
 // must key on the RESOLVED backend's markers (backendROCm.ResidencyProof() →
-// DeviceToken "ROCm0"), NOT a hardcoded Vulkan default. The fixture journal carries a
-// ROCm0 buffer line and NO Vulkan0 line; a verdict that proves residency PASS confirms
-// the markers came from the resolved ROCm backend. A Vulkan-default would not match the
-// ROCm0 token and could not reach PASS — so this asserts the wiring is backend-correct.
+// DeviceToken "ROCm0"), NOT a hardcoded token. The fixture journal carries only a
+// ROCm0 buffer line; a verdict that proves residency PASS confirms the markers came
+// from the resolved ROCm backend. A verdict keyed on any other token would not match
+// ROCm0 and could not reach PASS — so this asserts the wiring is backend-correct.
 // (The seam grep gate excludes _test.go, so the ROCm0 token may appear here.)
 func TestRunROCmResidencyKeysOnResolvedMarkers(t *testing.T) {
 	d := newDeps(t, rocmUnits(t))
 	d.LoadConfig = func() (config.VillaConfig, error) {
 		return config.VillaConfig{Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm"}, nil
 	}
-	// A ROCm0 residency journal with NO Vulkan0 line: only a verdict keyed on the
+	// A ROCm0-only residency journal: only a verdict keyed on the
 	// resolved ROCm backend's ROCm0 marker can prove residency from this.
 	d.JournalText = func(string) (string, bool) {
 		return "load_tensors:      ROCm0 model buffer size = 21504.49 MiB\n", true
@@ -461,7 +461,7 @@ func TestRunROCmResidencyKeysOnResolvedMarkers(t *testing.T) {
 	}
 	if inf.Offload.Status != inference.StatusPass {
 		t.Fatalf("rocm-config residency must PASS keying on the resolved ROCm0 markers "+
-			"(a Vulkan default could not match ROCm0); got status=%v detail=%q",
+			"(any other token could not match ROCm0); got status=%v detail=%q",
 			inf.Offload.Status, inf.Offload.Detail)
 	}
 }
@@ -554,7 +554,7 @@ const (
 	embedService  = "villa-embed.service"
 )
 
-// memoryCfg is the memory-ON config fixture: the standard qwen3/vulkan install
+// memoryCfg is the memory-ON config fixture: the standard qwen3/rocm install
 // plus the typed memory defaults (single-sourced from config.DefaultVillaConfig,
 // never re-typed literals).
 func memoryCfg() config.VillaConfig {
@@ -826,7 +826,7 @@ func TestRunMemorySkewField(t *testing.T) {
 // ONLY when cfg.AgentEnabled; identity from cfg, pin/residency/cache from nil-safe
 // seams that degrade typed-Unknown. ---
 
-// agentCfg is the agent-ON config fixture: the standard qwen3/vulkan install plus
+// agentCfg is the agent-ON config fixture: the standard qwen3/rocm install plus
 // the persisted coding-agent fields (agent enabled, a coder model, coding mode on).
 func agentCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()
@@ -1042,7 +1042,7 @@ func TestRunCodingCacheGate(t *testing.T) {
 // freshness gate — NEVER from cfg.WebSearchEnabled. searxng/websafe surface as
 // dedicated ServiceStatus rows via their own health seams. ---
 
-// webSearchCfg is the web-search-ON config fixture: the standard qwen3/vulkan install
+// webSearchCfg is the web-search-ON config fixture: the standard qwen3/rocm install
 // plus the persisted v1.5 web-search endpoints.
 func webSearchCfg() config.VillaConfig {
 	cfg := config.DefaultVillaConfig()

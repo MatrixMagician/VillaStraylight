@@ -207,7 +207,7 @@ func TestContextProbe(t *testing.T) {
 	t.Run("allocation failure is an OOM cliff finding with teardown", func(t *testing.T) {
 		fr := &fakeProbeRunner{
 			health: detect.UnknownBool("never became ready", ""),
-			logs:   "ggml_vulkan: Device memory allocation of 12884901888 bytes failed\nfailed to allocate buffer",
+			logs:   "ggml_backend_cuda_buffer_type_alloc_buffer: allocating 12288.00 MiB on device 0: cudaMalloc failed: out of memory\nfailed to allocate buffer",
 		}
 		res := contextCeilingProbe(t.Context(), fr, stressSpec, 100*time.Millisecond, 10*time.Millisecond)
 		if res.Status != StatusWarn {

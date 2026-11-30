@@ -254,7 +254,7 @@ func TestReferencesAreCountedOverRefValuesNotComponents(t *testing.T) {
 	if err := Save(deps, State{
 		Pins: map[string]Effective{
 			string(pins.Embedder): {Ref: shared},
-			"backend-vulkan-radv": {Ref: shared},
+			"backend-rocm-6.4.4":  {Ref: shared},
 		},
 		Previous: map[string]Previous{
 			subsystem.Memory.String(): {Refs: map[string]string{string(pins.Qdrant): "example.invalid/qdrant@sha256:old"}},

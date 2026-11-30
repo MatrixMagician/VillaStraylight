@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/benchstore"
@@ -24,8 +25,8 @@ func benchFixtureLines() []byte {
 		{CapturedAt: "2026-11-02T10:00:00Z", Mode: "single", Single: side("rocm", 950, 42), Fingerprint: benchstore.Fingerprint{
 			Model: "qwen-a", Quant: "Q4_K_M", Backend: "rocm", KernelVersion: "6.19.1", Speculation: "ngram"}},
 		{CapturedAt: "2026-11-03T10:00:00Z", Mode: "ab", VoidExhausted: true,
-			AB:          &benchstore.SavedAB{From: "rocm", To: "vulkan", A: *side("rocm", 1, 1), B: *side("vulkan", 700, 30)},
-			Fingerprint: benchstore.Fingerprint{Model: "qwen-b", Quant: "Q8_0", Backend: "vulkan", KernelVersion: "6.19.1"}},
+			AB:          &benchstore.SavedAB{From: "rocm", To: "rocm-7.2.4", A: *side("rocm", 1, 1), B: *side("rocm-7.2.4", 700, 30)},
+			Fingerprint: benchstore.Fingerprint{Model: "qwen-b", Quant: "Q8_0", Backend: "rocm-7.2.4", KernelVersion: "6.19.1"}},
 	}
 	var buf bytes.Buffer
 	for _, r := range reports {
@@ -132,5 +133,49 @@ func TestEvalRowNeverPassesAnUnconductedCase(t *testing.T) {
 		if got := evalRow(mk(tc.statuses...)).Verdict; got != tc.want {
 			t.Errorf("%s: verdict %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// historicalReportsFixture is a bench-reports.jsonl written while villa still ran the
+// removed GPU runtime (ADR-0048, historical record). It lives beside the store's tests.
+const historicalReportsFixture = "../../internal/benchstore/testdata/historical-reports.jsonl"
+
+// historicalDeps reads the historical fixture through the store seam.
+func historicalDeps(t *testing.T) benchstore.Deps {
+	t.Helper()
+	data, err := os.ReadFile(historicalReportsFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return benchstore.Deps{ReadAll: func() ([]byte, error) { return data, nil }}
+}
+
+// TestDashboardBenchRendersHistoricalRemovedBackend guards the Benchmarks panel across
+// ADR-0048: stored reports naming the removed backend still project to rows, newest
+// first, with that name shown as recorded (an ab report shows its B side).
+func TestDashboardBenchRendersHistoricalRemovedBackend(t *testing.T) {
+	view := projectBench(historicalDeps(t), evalstore.Deps{}, 10)
+	if len(view.Reports) != 2 {
+		t.Fatalf("rows = %d, want 2 (a historical report was dropped)", len(view.Reports))
+	}
+	for _, row := range view.Reports {
+		if row.Backend != "vulkan" { // ADR-0048 historical record
+			t.Errorf("row %s backend = %q, want the recorded name", row.CapturedAt, row.Backend)
+		}
+	}
+	if view.Reports[0].Model != "qwen-b" || view.Reports[0].PP != 700 {
+		t.Errorf("newest row = %+v, want the ab report's B side (qwen-b, pp 700)", view.Reports[0])
+	}
+}
+
+// TestBenchCompareListsHistoricalRemovedBackend guards `villa bench --list`: a store
+// written before ADR-0048 still lists, and the recorded backend name is printed.
+func TestBenchCompareListsHistoricalRemovedBackend(t *testing.T) {
+	cmd, out, errOut := benchTestCmd()
+	if code := runBenchCompare(cmd, true, false, false, historicalDeps(t)); code != exitPass {
+		t.Fatalf("--list exit = %d, want %d; stderr: %s", code, exitPass, errOut.String())
+	}
+	if !strings.Contains(out.String(), "vulkan") { // ADR-0048 historical record
+		t.Errorf("--list output does not show the recorded backend:\n%s", out.String())
 	}
 }

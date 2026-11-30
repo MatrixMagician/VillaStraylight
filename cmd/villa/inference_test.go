@@ -17,7 +17,7 @@ func passVerdict() inference.Verdict {
 		Status:        inference.StatusPass,
 		Detail:        "offload proven (log + sysfs), chat returned 7 tokens, and the context ceiling cleared at ctx 131072",
 		Provenance:    "log-scrape + amdgpu mem_info_gtt_used delta",
-		LogOffload:    detect.KnownBool(true, "ggml_vulkan device + load_tensors offloaded line"),
+		LogOffload:    detect.KnownBool(true, "device_info GPU device + load_tensors offloaded line"),
 		SysfsOffload:  detect.KnownBool(true, "mem_info_gtt_used before/after delta"),
 		GTTDeltaBytes: 419430400,
 	}
@@ -36,10 +36,10 @@ func warnVerdict() inference.Verdict {
 func failVerdict() inference.Verdict {
 	return inference.Verdict{
 		Status:       inference.StatusFail,
-		Detail:       "offload FAILED — log: software renderer \"llvmpipe\" enumerated, not a real GPU; sysfs: GTT-used grew only 0 bytes",
-		Remediation:  "GPU offload did not engage — check /dev/dri passthrough, keep-groups, and that the RADV ICD is present (not llvmpipe)",
+		Detail:       "offload FAILED — log: offloaded 0/25 layers — GPU offload did not engage; sysfs: GTT-used grew only 0 bytes",
+		Remediation:  "GPU offload did not engage — check the /dev/kfd and /dev/dri passthrough and keep-groups, then run `villa preflight`",
 		Provenance:   "log-scrape + amdgpu mem_info_gtt_used delta",
-		LogOffload:   detect.KnownBool(false, "ggml_vulkan device line"),
+		LogOffload:   detect.KnownBool(false, "load_tensors offloaded line"),
 		SysfsOffload: detect.KnownBool(false, "mem_info_gtt_used before/after delta"),
 	}
 }

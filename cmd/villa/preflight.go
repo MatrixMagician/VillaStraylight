@@ -78,7 +78,7 @@ func newPreflight() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "preflight",
 		Short: "Check whether this host is ready to install the AI stack",
-		Long: "Run the host-prep gate: Vulkan ICD + iGPU enumeration, Podman rootless readiness, " +
+		Long: "Run the host-prep gate: iGPU enumeration, Podman rootless readiness, " +
 			"user lingering, and free disk/memory — classified BLOCK vs WARN. Exits 0 (pass), " +
 			"2 (warnings), or 1 (a BLOCK check failed). --force overrides BLOCK failures and prints " +
 			"an auditable summary of exactly what was bypassed. With --backend rocm (or rocm-10.0) it gates " +

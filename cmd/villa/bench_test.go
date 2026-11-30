@@ -223,13 +223,13 @@ func TestBenchCleanPass(t *testing.T) {
 
 // TestBenchSingleNamesBackend proves single-mode names the measured backend in BOTH the
 // human header and the --json single.backend field (BENCH-01/02 UAT Test 1 gap): with the
-// configured backend "vulkan", the rendered header reads `backend (vulkan):` (NOT the empty
-// `backend ():` form) and decoded `single.backend == "vulkan"`. The fix is a cmd-layer
+// configured backend "rocm-10.0", the rendered header reads `backend (rocm-10.0):` (NOT the empty
+// `backend ():` form) and decoded `single.backend == "rocm-10.0"`. The fix is a cmd-layer
 // wiring (runBench sets res.Backend from the benchConfiguredBackend seam in the !ab path);
 // the pure internal/bench core stays config-unaware.
 func TestBenchSingleNamesBackend(t *testing.T) {
 	withReachable(t, true)
-	withConfiguredBackend(t, "vulkan")
+	withConfiguredBackend(t, "rocm-10.0")
 
 	// (1) human single mode — header names the backend, never the empty form.
 	d := newBenchStub(cannedTimings{120.5, 42.25}, true, 0)
@@ -237,8 +237,8 @@ func TestBenchSingleNamesBackend(t *testing.T) {
 	if code := runBench(cmd, benchSpec(3, 1), false, d); code != exitPass {
 		t.Fatalf("single human exit = %d, want %d (exitPass)", code, exitPass)
 	}
-	if !bytes.Contains(out.Bytes(), []byte("backend (vulkan):")) {
-		t.Errorf("single-mode header must name the configured backend `backend (vulkan):`, got %q", out.String())
+	if !bytes.Contains(out.Bytes(), []byte("backend (rocm-10.0):")) {
+		t.Errorf("single-mode header must name the configured backend `backend (rocm-10.0):`, got %q", out.String())
 	}
 	if bytes.Contains(out.Bytes(), []byte("backend ():")) {
 		t.Errorf("single-mode header must NOT be the empty `backend ():` form, got %q", out.String())
@@ -258,8 +258,8 @@ func TestBenchSingleNamesBackend(t *testing.T) {
 	if err := json.Unmarshal(out2.Bytes(), &decoded); err != nil {
 		t.Fatalf("decode single --json: %v (out: %s)", err, out2.String())
 	}
-	if decoded.Single.Backend != "vulkan" {
-		t.Errorf("single --json single.backend = %q, want %q (configured backend)", decoded.Single.Backend, "vulkan")
+	if decoded.Single.Backend != "rocm-10.0" {
+		t.Errorf("single --json single.backend = %q, want %q (configured backend)", decoded.Single.Backend, "rocm-10.0")
 	}
 }
 
@@ -325,7 +325,7 @@ func TestBenchJSONNoBlendedKey(t *testing.T) {
 // omitempty "drafted" key absent, on the off path) — the byte-identical-off-path
 // invariant the existing bench.json.golden/bench-compare.json.golden already pin.
 func TestSideFromStatsAcceptance(t *testing.T) {
-	off := sideFromStats("vulkan", bench.Stats{MedianPP: 100, MedianTG: 40, Drafted: 0})
+	off := sideFromStats("rocm-10.0", bench.Stats{MedianPP: 100, MedianTG: 40, Drafted: 0})
 	if off.DraftAcceptance != nil {
 		t.Errorf("off path: DraftAcceptance = %v, want nil", *off.DraftAcceptance)
 	}
@@ -333,7 +333,7 @@ func TestSideFromStatsAcceptance(t *testing.T) {
 		t.Errorf("off path: Drafted = %d, want 0", off.Drafted)
 	}
 
-	drafted := sideFromStats("vulkan", bench.Stats{MedianPP: 100, MedianTG: 40, MedianAcceptance: 0.82, Drafted: 3})
+	drafted := sideFromStats("rocm-10.0", bench.Stats{MedianPP: 100, MedianTG: 40, MedianAcceptance: 0.82, Drafted: 3})
 	if drafted.DraftAcceptance == nil {
 		t.Fatal("drafted path: DraftAcceptance = nil, want a populated pointer")
 	}
@@ -367,7 +367,7 @@ func draftBenchDeps(pp, tg float64, draftN, draftAccepted int) *bench.Deps {
 // existing byte-for-byte human-output assertions elsewhere must keep passing).
 func TestBenchTableAcceptanceColumn(t *testing.T) {
 	withReachable(t, true)
-	withConfiguredBackend(t, "vulkan")
+	withConfiguredBackend(t, "rocm-10.0")
 
 	cmd, out, _ := benchTestCmd()
 	code := runBench(cmd, benchSpec(2, 0), false, draftBenchDeps(120, 40, 200, 164))
@@ -393,7 +393,7 @@ func TestBenchTableAcceptanceColumn(t *testing.T) {
 // append-only alongside the existing pp/tg keys. Run with -update to regenerate.
 func TestBenchSpeculationJSONGolden(t *testing.T) {
 	withReachable(t, true)
-	withConfiguredBackend(t, "vulkan")
+	withConfiguredBackend(t, "rocm-10.0")
 	cmd, out, _ := benchTestCmd()
 
 	code := runBench(cmd, benchSpec(2, 0), true, draftBenchDeps(120, 40, 200, 164))
@@ -437,7 +437,7 @@ func TestCaptureBenchFingerprintSpeculation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.cfgSpeculation+"->"+tc.want, func(t *testing.T) {
 			cfg := config.VillaConfig{Model: "qwen3", Speculation: tc.cfgSpeculation}
-			fp := captureBenchFingerprint(cfg, "vulkan")
+			fp := captureBenchFingerprint(cfg, "rocm-10.0")
 			if fp.Speculation != tc.want {
 				t.Errorf("Speculation = %q, want %q", fp.Speculation, tc.want)
 			}
@@ -457,7 +457,7 @@ func TestCaptureBenchFingerprintGPU(t *testing.T) {
 			ClockHz:     detect.KnownInt(2100000000, "test"),
 		}
 	}
-	fp := captureBenchFingerprint(config.VillaConfig{Model: "qwen3"}, "vulkan")
+	fp := captureBenchFingerprint(config.VillaConfig{Model: "qwen3"}, "rocm-10.0")
 	if fp.GPUTempC == nil || *fp.GPUTempC != 61.5 {
 		t.Errorf("GPUTempC = %v, want 61.5", fp.GPUTempC)
 	}
@@ -472,12 +472,12 @@ func TestCaptureBenchFingerprintGPU(t *testing.T) {
 // TestSavedSideFromStatsAcceptance mirrors TestSideFromStatsAcceptance for the
 // persisted benchstore.SavedSide: DraftAcceptance is populated ONLY when Drafted > 0.
 func TestSavedSideFromStatsAcceptance(t *testing.T) {
-	off := savedSideFromStats("vulkan", bench.Stats{MedianPP: 100, MedianTG: 40, Drafted: 0})
+	off := savedSideFromStats("rocm-10.0", bench.Stats{MedianPP: 100, MedianTG: 40, Drafted: 0})
 	if off.DraftAcceptance != nil {
 		t.Errorf("off path: DraftAcceptance = %v, want nil", *off.DraftAcceptance)
 	}
 
-	drafted := savedSideFromStats("vulkan", bench.Stats{MedianPP: 100, MedianTG: 40, MedianAcceptance: 0.6, Drafted: 2})
+	drafted := savedSideFromStats("rocm-10.0", bench.Stats{MedianPP: 100, MedianTG: 40, MedianAcceptance: 0.6, Drafted: 2})
 	if drafted.DraftAcceptance == nil || *drafted.DraftAcceptance != 0.6 {
 		t.Errorf("DraftAcceptance = %v, want a pointer to 0.6", drafted.DraftAcceptance)
 	}
@@ -672,13 +672,13 @@ func TestBenchFingerprintHonorsKnownGuard(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	cfg := config.VillaConfig{Model: "qwen3", Quant: "UD-Q4_K_M", Ctx: 8192, Backend: "rocm"}
-	fp := captureBenchFingerprint(cfg, "vulkan")
+	fp := captureBenchFingerprint(cfg, "rocm-10.0")
 
 	if fp.Model != "qwen3" || fp.Quant != "UD-Q4_K_M" || fp.Ctx != 8192 {
 		t.Errorf("config fields not carried verbatim: %+v", fp)
 	}
-	if fp.Backend != "vulkan" {
-		t.Errorf("Backend = %q, want vulkan (recorded as the benched backend)", fp.Backend)
+	if fp.Backend != "rocm-10.0" {
+		t.Errorf("Backend = %q, want rocm-10.0 (recorded as the benched backend)", fp.Backend)
 	}
 
 	// The captured host facts must EXACTLY mirror the .Known guard over the same probe:
@@ -731,7 +731,7 @@ func withBenchstoreWrite(t *testing.T, err error) *[]benchstore.SavedReport {
 // Result's Stats, and the captured fingerprint populated (BENCH-03 persist-on-success).
 func TestBenchWriteHookFiresSingle(t *testing.T) {
 	withReachable(t, true)
-	withConfiguredBackend(t, "vulkan")
+	withConfiguredBackend(t, "rocm-10.0")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	got := withBenchstoreWrite(t, nil)
@@ -761,8 +761,8 @@ func TestBenchWriteHookFiresSingle(t *testing.T) {
 	if r.Fingerprint.Model == "" && r.Fingerprint.Backend == "" {
 		t.Error("fingerprint must be populated (model/backend captured at cmd tier)")
 	}
-	if r.Fingerprint.Backend != "vulkan" {
-		t.Errorf("fingerprint backend = %q, want vulkan (the benched backend)", r.Fingerprint.Backend)
+	if r.Fingerprint.Backend != "rocm-10.0" {
+		t.Errorf("fingerprint backend = %q, want rocm-10.0 (the benched backend)", r.Fingerprint.Backend)
 	}
 	if r.VoidExhausted {
 		t.Error("a clean run must record VoidExhausted=false")
@@ -774,7 +774,7 @@ func TestBenchWriteHookFiresSingle(t *testing.T) {
 // writes a WARN to stderr — the measurement exit code is unchanged (availability).
 func TestBenchWriteNonFatal(t *testing.T) {
 	withReachable(t, true)
-	withConfiguredBackend(t, "vulkan")
+	withConfiguredBackend(t, "rocm-10.0")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	got := withBenchstoreWrite(t, fmt.Errorf("disk full"))
@@ -801,7 +801,7 @@ func TestBenchWriteNonFatal(t *testing.T) {
 // and compare against another empty-fingerprint record. The exit code is unchanged.
 func TestBenchPersistSkipsOnConfigLoadError(t *testing.T) {
 	withReachable(t, true)
-	withConfiguredBackend(t, "vulkan")
+	withConfiguredBackend(t, "rocm-10.0")
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
 	// Point XDG_CONFIG_HOME at a temp dir holding a MALFORMED config.toml so
@@ -888,13 +888,11 @@ func comparableReport(backend, capturedAt string, pp, tg float64, void bool) ben
 }
 
 // TestBenchCompareFlagExclusive proves the read-only --compare/--list flags reject
-// combination with the live-measurement flags (--ab/--ab-target/changed --reps/--warmup)
+// combination with the live-measurement flags (changed --reps/--warmup)
 // AND each other, at the cobra boundary — runBenchCompare is never reached on a bad combo.
 func TestBenchCompareFlagExclusive(t *testing.T) {
 	cases := [][]string{
-		{"--compare", "--ab"},
-		{"--list", "--ab"},
-		{"--compare", "--ab-target", "rocm-6.4.4"},
+
 		{"--compare", "--reps", "3"},
 		{"--list", "--warmup", "2"},
 		{"--compare", "--list"},
@@ -918,7 +916,7 @@ func TestBenchCompareFlagExclusive(t *testing.T) {
 // (index, captured_at, model/quant/backend, pp/tg, void) and exits 0; an empty store
 // refuses with remediation and exits 1.
 func TestBenchCompareList(t *testing.T) {
-	a := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
+	a := comparableReport("rocm-10.0", "2026-06-07T10:00:00Z", 120, 40, false)
 	b := comparableReport("rocm-7.2.4", "2026-06-07T11:00:00Z", 150, 55, false)
 
 	cmd, out, _ := benchTestCmd()
@@ -927,7 +925,7 @@ func TestBenchCompareList(t *testing.T) {
 		t.Fatalf("--list exit = %d, want %d (exitPass)", code, exitPass)
 	}
 	s := out.String()
-	for _, want := range []string{"vulkan", "rocm-7.2.4", "qwen3", "120", "150"} {
+	for _, want := range []string{"rocm-10.0", "rocm-7.2.4", "qwen3", "120", "150"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("--list output missing %q\n%s", want, s)
 		}
@@ -945,7 +943,7 @@ func TestBenchCompareList(t *testing.T) {
 // TestBenchCompareComparable proves --compare over 2 comparable reports (same
 // model/quant/host, differing backend) prints Δpp and Δtg on SEPARATE lines, exit 0.
 func TestBenchCompareComparable(t *testing.T) {
-	a := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
+	a := comparableReport("rocm-10.0", "2026-06-07T10:00:00Z", 120, 40, false)
 	b := comparableReport("rocm-7.2.4", "2026-06-07T11:00:00Z", 150, 55, false)
 
 	cmd, out, _ := benchTestCmd()
@@ -970,7 +968,7 @@ func TestBenchCompareComparable(t *testing.T) {
 // STILL prints Δpp/Δtg AND flags the void side as not-authoritative, exiting 0 (RESEARCH
 // Q3/A5: the void flag is advisory, not a refusal).
 func TestBenchCompareVoidSide(t *testing.T) {
-	a := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
+	a := comparableReport("rocm-10.0", "2026-06-07T10:00:00Z", 120, 40, false)
 	b := comparableReport("rocm-7.2.4", "2026-06-07T11:00:00Z", 150, 55, true) // void side
 
 	cmd, out, _ := benchTestCmd()
@@ -990,7 +988,7 @@ func TestBenchCompareVoidSide(t *testing.T) {
 // TestBenchCompareNotComparable proves --compare over a mismatched-model pair prints
 // "not comparable" + the differing field(s) and NO numeric delta, exiting 2.
 func TestBenchCompareNotComparable(t *testing.T) {
-	a := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
+	a := comparableReport("rocm-10.0", "2026-06-07T10:00:00Z", 120, 40, false)
 	b := comparableReport("rocm-7.2.4", "2026-06-07T11:00:00Z", 150, 55, false)
 	b.Fingerprint.Model = "llama3" // mismatched model → not comparable
 
@@ -1022,7 +1020,7 @@ func TestBenchCompareNoReports(t *testing.T) {
 		t.Errorf("empty --compare must print remediation, got %q", errOut.String())
 	}
 
-	a := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
+	a := comparableReport("rocm-10.0", "2026-06-07T10:00:00Z", 120, 40, false)
 	cmd2, _, errOut2 := benchTestCmd()
 	if code := runBenchCompare(cmd2, false, true, false, stubBenchstoreReadAll(t, a)); code != exitBlocked {
 		t.Fatalf("--compare single-report store exit = %d, want %d (exitBlocked)", code, exitBlocked)
@@ -1036,7 +1034,7 @@ func TestBenchCompareNoReports(t *testing.T) {
 // Deps.AppendLine fatals if called. The two reports carry backends ADR-0048 removed,
 // which a store written before the removal holds and --compare still reads.
 func TestBenchCompareReadOnly(t *testing.T) {
-	a := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
+	a := comparableReport("rocm-10.0", "2026-06-07T10:00:00Z", 120, 40, false)
 	b := comparableReport("rocm-7.2.4", "2026-06-07T11:00:00Z", 150, 55, false)
 
 	cmd, _, _ := benchTestCmd()
@@ -1050,11 +1048,11 @@ func TestBenchCompareReadOnly(t *testing.T) {
 // differing_fields and zeroed deltas. Run with -update to regenerate.
 func TestBenchCompareGolden(t *testing.T) {
 	// Comparable pair, side B void (RESEARCH Q3/A5 — flag, never suppress the delta).
-	ca := comparableReport("vulkan", "2026-06-07T10:00:00Z", 120, 40, false)
+	ca := comparableReport("rocm-10.0", "2026-06-07T10:00:00Z", 120, 40, false)
 	cb := comparableReport("rocm-7.2.4", "2026-06-07T11:00:00Z", 150, 55, true)
 
 	// Not-comparable pair (mismatched model).
-	na := comparableReport("vulkan", "2026-06-07T12:00:00Z", 120, 40, false)
+	na := comparableReport("rocm-10.0", "2026-06-07T12:00:00Z", 120, 40, false)
 	nb := comparableReport("rocm-7.2.4", "2026-06-07T13:00:00Z", 150, 55, false)
 	nb.Fingerprint.Model = "llama3"
 
@@ -1119,7 +1117,7 @@ func TestBenchCompareNoBlendedKey(t *testing.T) {
 // policy A5): the hook fires on the exitWarn path too, recording VoidExhausted=true.
 func TestBenchVoidPersist(t *testing.T) {
 	withReachable(t, true)
-	withConfiguredBackend(t, "vulkan")
+	withConfiguredBackend(t, "rocm-10.0")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	got := withBenchstoreWrite(t, nil)

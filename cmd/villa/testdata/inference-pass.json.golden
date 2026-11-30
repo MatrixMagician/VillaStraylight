@@ -6,7 +6,7 @@
   "log_offload": {
     "value": true,
     "known": true,
-    "source": "ggml_vulkan device + load_tensors offloaded line"
+    "source": "device_info GPU device + load_tensors offloaded line"
   },
   "sysfs_offload": {
     "value": true,

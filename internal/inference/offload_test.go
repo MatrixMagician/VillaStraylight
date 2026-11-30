@@ -44,41 +44,13 @@ func gttUsedFromFile(t *testing.T, path string) detect.Bytes {
 
 const fixtureWeightBytes = 491400032 // 0.5B model on-disk weight (RESEARCH seed)
 
-// TestOffloadLogScrape: RADV+offloaded-N/N → PASS; llvmpipe → FAIL; offloaded-0 →
-// FAIL; empty/truncated stderr → Unknown (WARN, not FAIL). The renderer denylist is
-// reused from internal/detect (isSoftwareRendererName).
+// TestOffloadLogScrape drives the START-TIME scrape with the ROCm descriptor
+// (backendROCm{}.ResidencyProof()): a ROCm device (device_info, with or without
+// offloaded N/N) → PASS; a partial offload (1/65, Pitfall 3) or offloaded 0/N →
+// FAIL; a CPU fallback (no ROCm device, CPU buffer) and an empty or truncated
+// stderr → WARN (could-not-evaluate, never FAIL). The start-time path takes NO busy
+// signal — busy is a running-path corroborator only.
 func TestOffloadLogScrape(t *testing.T) {
-	cases := []struct {
-		name    string
-		fixture string
-		want    Status
-	}{
-		{"radv pass (old fmt)", "radv_pass.stderr", StatusPass},
-		{"radv pass (new device_info fmt)", "radv_devinfo_pass.stderr", StatusPass},
-		{"llvmpipe fail (old fmt)", "llvmpipe_fail.stderr", StatusFail},
-		{"llvmpipe fail (new device_info fmt)", "llvmpipe_devinfo_fail.stderr", StatusFail},
-		{"offloaded zero fail", "offloaded_zero.stderr", StatusFail},
-		{"partial offload 1/65 fail (0<N<M)", "radv_partial_fail.stderr", StatusFail},
-		{"loading/empty unknown", "loading_503.stderr", StatusWarn},
-	}
-	markers := VulkanMarkers()
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := scrapeOffloadLog(readFixture(t, tc.fixture), markers, false)
-			if got.Status != tc.want {
-				t.Errorf("scrapeOffloadLog(%s): Status=%v, want %v (detail=%q)", tc.fixture, got.Status, tc.want, got.Detail)
-			}
-		})
-	}
-}
-
-// TestROCmOffloadLogScrape drives the START-TIME scrape with the ROCm descriptor
-// (backendROCm{}.ResidencyProof()), proving the same offload-assert logic distinguishes
-// a real ROCm device (device_info + offloaded N/N → PASS) from a partial offload
-// (1/65 → FAIL, Pitfall 3) and a CPU fallback (no ROCm device, CPU buffer → WARN, the
-// start-time scrape sees no offloaded line and no device → could-not-evaluate). The
-// start-time path takes NO busy signal — busy is a running-path corroborator only.
-func TestROCmOffloadLogScrape(t *testing.T) {
 	rocmMarkers, err := BackendFor("rocm")
 	if err != nil {
 		t.Fatalf("BackendFor(rocm): %v", err)
@@ -90,8 +62,11 @@ func TestROCmOffloadLogScrape(t *testing.T) {
 		want    Status
 	}{
 		{"rocm device + offloaded 65/65 → PASS", "rocm_devinfo_pass.stderr", StatusPass},
+		{"rocm device, auto-fit (no offloaded line) → PASS", "rocm_devinfo_autofit.stderr", StatusPass},
 		{"rocm partial offload 1/65 → FAIL", "rocm_offloaded_partial.stderr", StatusFail},
+		{"offloaded 0/25 → FAIL", "offloaded_zero.stderr", StatusFail},
 		{"rocm cpu fallback → WARN", "load_tensors_rocm_cpu.txt", StatusWarn},
+		{"loading/empty → WARN", "loading_503.stderr", StatusWarn},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,19 +78,18 @@ func TestROCmOffloadLogScrape(t *testing.T) {
 	}
 }
 
-// TestScrapeOffloadPartialGating proves the N<M partial-FAIL rule is GATED so a
-// Vulkan auto-fit run (a device_info enumeration with NO "offloaded N/N" line, so the
-// parse yields no total) still PASSes — only an explicit offloaded line with 0<N<M
-// FAILs.
+// TestScrapeOffloadPartialGating proves the N<M partial-FAIL rule is GATED so an
+// auto-fit run (a device_info enumeration with NO "offloaded N/N" line, so the parse
+// yields no total) still PASSes — only an explicit offloaded line with 0<N<M FAILs.
 func TestScrapeOffloadPartialGating(t *testing.T) {
-	markers := VulkanMarkers()
+	markers := rocmMarkersForTest(t)
 
 	// Auto-fit: device_info enumeration, no offloaded line → still PASS (the gating proof).
-	if r := scrapeOffloadLog(readFixture(t, "radv_devinfo_pass.stderr"), markers, false); r.Status != StatusPass {
+	if r := scrapeOffloadLog(readFixture(t, "rocm_devinfo_autofit.stderr"), markers, false); r.Status != StatusPass {
 		t.Fatalf("auto-fit (no offloaded line) status = %s, want PASS (N<M rule must be gated)", r.Status)
 	}
 	// Explicit partial offload 1/65 → FAIL.
-	if r := scrapeOffloadLog(readFixture(t, "radv_partial_fail.stderr"), markers, false); r.Status != StatusFail {
+	if r := scrapeOffloadLog(readFixture(t, "rocm_offloaded_partial.stderr"), markers, false); r.Status != StatusFail {
 		t.Fatalf("partial offload 1/65 status = %s, want FAIL", r.Status)
 	}
 }
@@ -177,7 +151,7 @@ func TestModelBlocks(t *testing.T) {
 		t.Fatalf("single-block log: len(blocks) = %d, want 1", len(blocks))
 	}
 
-	pre := "build: 0 (unknown)\nggml_vulkan: 0 = AMD Radeon (radv)\n" + single
+	pre := "build: 0 (unknown)\nggml_cuda_init: found 1 ROCm devices:\n" + single
 	blocks = modelBlocks(pre)
 	if len(blocks) != 1 {
 		t.Fatalf("pre-opener lines: len(blocks) = %d, want 1 (folded into block 0)", len(blocks))
@@ -222,9 +196,9 @@ func TestScrapeOffloadLogDraftExpected(t *testing.T) {
 // FAIL) → WARN.
 func TestOffloadVerdict(t *testing.T) {
 	before := readSysfsBytes(t, "gtt_before")
-	markers := VulkanMarkers()
-	logPass := scrapeOffloadLog(readFixture(t, "radv_pass.stderr"), markers, false)
-	logFail := scrapeOffloadLog(readFixture(t, "llvmpipe_fail.stderr"), markers, false)
+	markers := rocmMarkersForTest(t)
+	logPass := scrapeOffloadLog(readFixture(t, "rocm_devinfo_pass.stderr"), markers, false)
+	logFail := scrapeOffloadLog(readFixture(t, "offloaded_zero.stderr"), markers, false)
 	logUnknown := scrapeOffloadLog(readFixture(t, "loading_503.stderr"), markers, false)
 	sysPass := offloadSysfsDelta(before, readSysfsBytes(t, "gtt_after_pass"), fixtureWeightBytes)
 	sysFail := offloadSysfsDelta(before, readSysfsBytes(t, "gtt_after_fail"), fixtureWeightBytes)

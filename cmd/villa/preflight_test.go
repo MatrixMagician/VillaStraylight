@@ -16,7 +16,7 @@ import (
 // passResults is an all-pass fixture (exit 0).
 func passResults() []preflight.CheckResult {
 	return []preflight.CheckResult{
-		{ID: "PRE-01", Name: "Vulkan ICD + iGPU enumeration", Tier: preflight.TierBlock, Status: preflight.StatusPass, Detail: "RADV ICD present; 2 /dev/dri node(s)", Provenance: "icd; /dev/dri"},
+		{ID: "PRE-01", Name: "iGPU enumeration", Tier: preflight.TierBlock, Status: preflight.StatusPass, Detail: "2 /dev/dri node(s)", Provenance: "/dev/dri"},
 		{ID: "PRE-02", Name: "Podman rootless-ready", Tier: preflight.TierBlock, Status: preflight.StatusPass, Detail: "podman present; subuid/subgid mapped; systemd --user reachable", Provenance: "podman --version"},
 		{ID: "PRE-03", Name: "User lingering enabled", Tier: preflight.TierWarn, Status: preflight.StatusPass, Detail: "lingering is enabled", Provenance: "loginctl"},
 		{ID: "PRE-04", Name: "Free disk + free memory", Tier: preflight.TierBlock, Status: preflight.StatusPass, Detail: "free memory and disk sufficient", Provenance: "statfs"},
@@ -108,15 +108,14 @@ func TestPreflightBlockedWithoutForce(t *testing.T) {
 	}
 }
 
-// TestPreflightConfirmedAbsentGPUBlocks is the end-to-end regression: a
-// CONFIRMED-absent Vulkan ICD and an empty /dev/dri enumeration (the probe ran and
-// found nothing — KnownStr("") / KnownInt(0)) must drive PRE-01 to a BLOCK FAIL and
+// TestPreflightConfirmedAbsentGPUBlocks is the end-to-end regression: an empty
+// /dev/dri enumeration (the probe ran and found nothing — KnownInt(0)) must drive
+// PRE-01 to a BLOCK FAIL and
 // map to exit 1, NOT downgrade to WARN/exit 2. This is the silent-CPU-fallback gate.
 func TestPreflightConfirmedAbsentGPUBlocks(t *testing.T) {
 	profile := detect.HostProfile{
 		// Confirmed-absent: probe ran successfully and found nothing.
-		VulkanICDPath: detect.KnownStr("", "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"),
-		DRINodeCount:  detect.KnownInt(0, "/dev/dri"),
+		DRINodeCount: detect.KnownInt(0, "/dev/dri"),
 		// Keep the other BLOCK checks evaluable enough that PRE-01 is the decider.
 		MemAvailableBytes: detect.KnownBytes(64<<30, "/proc/meminfo"),
 		KernelVersion:     detect.KnownStr("7.0.10-201.fc44.x86_64", "osrelease"),
@@ -272,7 +271,7 @@ func TestPreflightGatesROCmRouting(t *testing.T) {
 		{"rocm", true},
 		{"rocm-10.0", true},
 		{"rocm-6.4.4", false}, // removed by ADR-0048: no longer a backend name
-		{"vulkan", false},
+
 		{"bogus", false},
 	}
 	for _, c := range cases {

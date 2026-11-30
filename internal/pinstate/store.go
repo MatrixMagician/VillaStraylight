@@ -230,9 +230,9 @@ func (s State) SerialFloor() uint64 {
 // cannot tell what is referenced", and only the first permits a removal (ADR-0004).
 //
 // References are counted over resolved REF VALUES, not component ids, so two
-// components that happen to share one image (the embedder and the vulkan backend do
-// today) count as two references to it without either needing to know about the
-// other.
+// components that happen to share one image (the embedder and a removed backend's pin
+// still recorded in the store, prune.go) count as two references to it without either
+// needing to know about the other.
 func ReferencedRefs(d Deps) (map[string]bool, bool, error) {
 	s, err := Load(d)
 	if err != nil {

@@ -57,7 +57,7 @@ func newStatus() *cobra.Command {
 		Short: "Show aggregated health: unit + container + /health + GPU-offload proof, and the loopback/no-telemetry posture",
 		Long: "Aggregate, for every service in the generated stack, the systemd unit active-state, the " +
 			"container /health, and the running-server GPU-offload Verdict (residency proven from the " +
-			"journald load_tensors Vulkan0 line, corroborated by a point-in-time GTT floor) into one " +
+			"journald load_tensors device buffer line, corroborated by a point-in-time GTT floor) into one " +
 			"table. Asserts every published port binds loopback (none on 0.0.0.0) and that there is no " +
 			"telemetry. Exits 0 (all PASS), 2 (any WARN), or 1 (any FAIL).",
 		Args: cobra.NoArgs,

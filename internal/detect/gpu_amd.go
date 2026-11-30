@@ -14,17 +14,13 @@ import (
 )
 
 // This file is the BACKEND SEAM: it is the only file in internal/detect allowed
-// to know about Vulkan, /dev/dri, ROCm, or AMD specifics. The Phase 2 Backend
+// to know about /dev/dri, ROCm, or AMD specifics. The Phase 2 Backend
 // interface slots in here without reshaping the (backend-neutral) HostProfile.
 // A grep gate in the plan asserts these tokens appear nowhere else in the package.
 
 // maxToolOutput bounds how much untrusted tool stdout we read/capture, so a
-// runaway vulkaninfo/rocminfo cannot exhaust memory (threat).
+// runaway rocminfo/rpm cannot exhaust memory (threat).
 const maxToolOutput = 8 << 10 // 8 KiB
-
-// radeonICDPath is the Mesa RADV ICD manifest. Its existence is the primary,
-// structural Vulkan signal (vulkaninfo only enriches the device name).
-const radeonICDPath = "/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"
 
 // liveDRIRoot is the device-node directory enumerated for GPU presence. It lives
 // here (the backend seam) rather than in detect.go so the orchestrator carries
@@ -99,17 +95,15 @@ func renderNodeAccess(driRoot string) Bool {
 	return KnownBool(false, nodes[0]+": "+AccessDenied)
 }
 
-// gpuInfo bundles every backend-specific (Vulkan/ROCm/DRI/AMD) detection result.
+// gpuInfo bundles every backend-specific (ROCm/DRI/AMD) detection result.
 // detect.go consumes this struct and never names a backend itself, keeping the
 // HostProfile assembly backend-neutral (the Phase 2 Backend seam).
 type gpuInfo struct {
-	deviceName   Str
+	name         Str
 	gfxID        Str
-	icdPath      Str
 	driNodes     []string
 	driCount     Int
 	rocmPresent  Bool
-	mesaVersion  Str
 	kfdAccess    Bool
 	renderAccess Bool
 }
@@ -118,22 +112,21 @@ type gpuInfo struct {
 // single struct. It never errors or panics; missing data degrades to Unknown.
 func probeGPU() gpuInfo {
 	names, count := driNodes(liveDRIRoot)
+	name, gfxID := rocmGPUAgent()
 	return gpuInfo{
-		deviceName:   liveVulkanDevice(),
-		gfxID:        igpuGfxID(),
-		icdPath:      vulkanICD(radeonICDPath),
+		name:         name,
+		gfxID:        gfxID,
 		driNodes:     names,
 		driCount:     count,
 		rocmPresent:  rocmPresent(),
-		mesaVersion:  liveMesaVersion(),
 		kfdAccess:    deviceAccess(liveKFDPath),
 		renderAccess: renderNodeAccess(liveDRIRoot),
 	}
 }
 
 // driNodes enumerates /dev/dri render/card device nodes. Structural enumeration
-// is the primary GPU signal (preferred over text-scraping vulkaninfo). driRoot
-// is a seam so tests can point at testdata/.
+// is the primary GPU signal (preferred over text-scraping a tool). driRoot is a
+// seam so tests can point at testdata/.
 //
 // It distinguishes "ran and found nothing" from "could not run":
 //   - directory present but EMPTY → KnownInt(0): a confident known-absence the
@@ -158,151 +151,6 @@ func driNodes(driRoot string) ([]string, Int) {
 		names[i] = filepath.Base(p)
 	}
 	return names, KnownInt(len(all), driRoot)
-}
-
-// vulkanICD reports the RADV ICD manifest path. icdPath is a seam for fixture
-// testing.
-//
-// It distinguishes "ran and found nothing" from "could not run":
-//   - manifest absent but its directory is readable → KnownStr(""): a confident
-//     known-absence the PRE-01 BLOCK gate must hard-FAIL on.
-//   - the manifest's directory cannot even be read (e.g. permission error) →
-//     UnknownStr: the probe could not be evaluated → PRE-01 downgrades to WARN.
-func vulkanICD(icdPath string) Str {
-	if _, err := os.Stat(icdPath); err == nil {
-		return KnownStr(icdPath, icdPath)
-	}
-	// The manifest is not present. Decide whether we could actually look: if the
-	// containing directory is readable, this is a confident known-absence; if not,
-	// we could not evaluate it.
-	dir := filepath.Dir(icdPath)
-	if _, err := os.ReadDir(dir); err != nil {
-		return UnknownStr("RADV ICD dir unreadable (could not verify)", errString(err))
-	}
-	// Directory readable, manifest absent → confident known-absence (empty value).
-	return KnownStr("", icdPath)
-}
-
-// isSoftwareRendererName reports whether a Vulkan deviceName belongs to a known
-// CPU/software rasterizer rather than a real GPU. These renderers (llvmpipe,
-// softpipe, lavapipe, swrast) are the silent-CPU-fallback path the detect/preflight
-// stack exists to catch (Pitfall 3) — they must never be reported as the iGPU.
-func isSoftwareRendererName(name string) bool {
-	lower := strings.ToLower(name)
-	return slices.ContainsFunc([]string{"llvmpipe", "softpipe", "lavapipe", "swrast"}, func(sw string) bool {
-		return strings.Contains(lower, sw)
-	})
-}
-
-// IsSoftwareRendererName is the exported reuse seam for the Phase-2 offload
-// log-scrape (internal/inference): it shares the SAME renderer denylist as the
-// detect/preflight stack so both layers reject the identical silent-CPU-fallback
-// devices (llvmpipe/softpipe/lavapipe/swrast) without duplicating the list.
-func IsSoftwareRendererName(name string) bool { return isSoftwareRendererName(name) }
-
-// vulkanDeviceBlock holds the fields of one GPU block in `vulkaninfo --summary`.
-type vulkanDeviceBlock struct {
-	deviceName    string
-	deviceType    string
-	driverVersion string
-}
-
-// isSoftware reports whether this block is a CPU software renderer (by deviceType
-// or by a known software-renderer deviceName). Device enumeration order is NOT
-// guaranteed to put the real GPU first, so callers must filter on this, not pick
-// the first block.
-func (b vulkanDeviceBlock) isSoftware() bool {
-	if strings.Contains(strings.ToUpper(b.deviceType), "CPU") {
-		return true
-	}
-	return isSoftwareRendererName(b.deviceName)
-}
-
-// parseVulkanDeviceBlocks splits `vulkaninfo --summary` output into per-GPU blocks
-// (delimited by "GPUn:" headers), capturing each block's deviceName / deviceType /
-// driverVersion. It is tolerant of missing fields — a block simply carries empty
-// strings for anything not present.
-func parseVulkanDeviceBlocks(vulkaninfoOutput string) []vulkanDeviceBlock {
-	var blocks []vulkanDeviceBlock
-	var cur *vulkanDeviceBlock
-	flush := func() {
-		if cur != nil {
-			blocks = append(blocks, *cur)
-			cur = nil
-		}
-	}
-	sc := bufio.NewScanner(strings.NewReader(vulkaninfoOutput))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		switch {
-		case strings.HasPrefix(line, "GPU") && strings.HasSuffix(line, ":"):
-			// New device block (e.g. "GPU0:"). Flush any in-progress block.
-			flush()
-			cur = &vulkanDeviceBlock{}
-		case cur == nil:
-			// Field lines before the first GPU header are header/instance noise.
-			continue
-		case strings.HasPrefix(line, "deviceName"):
-			if _, v, ok := strings.Cut(line, "="); ok {
-				cur.deviceName = strings.TrimSpace(v)
-			}
-		case strings.HasPrefix(line, "deviceType"):
-			if _, v, ok := strings.Cut(line, "="); ok {
-				cur.deviceType = strings.TrimSpace(v)
-			}
-		case strings.HasPrefix(line, "driverVersion"):
-			if _, v, ok := strings.Cut(line, "="); ok {
-				cur.driverVersion = strings.TrimSpace(v)
-			}
-		}
-	}
-	flush()
-	return blocks
-}
-
-// firstRealGPUBlock returns the first non-software GPU block, or nil if every
-// enumerated device is a CPU software renderer (or none enumerated). Selecting the
-// real GPU — explicitly skipping CPU renderers regardless of enumeration order
-// is the core fix.
-func firstRealGPUBlock(blocks []vulkanDeviceBlock) *vulkanDeviceBlock {
-	for i := range blocks {
-		if blocks[i].deviceName == "" {
-			continue
-		}
-		if blocks[i].isSoftware() {
-			continue
-		}
-		return &blocks[i]
-	}
-	return nil
-}
-
-// vulkanDevice extracts the real GPU deviceName from `vulkaninfo --summary` output,
-// explicitly skipping CPU software renderers (llvmpipe/softpipe/lavapipe/swrast and
-// any PHYSICAL_DEVICE_TYPE_CPU). Device enumeration order is not guaranteed to put
-// the RADV iGPU first, so picking the first deviceName line would silently report
-// the CPU fallback as the GPU (Pitfall 3). If only a software renderer is
-// present, that is NOT a usable GPU → typed Unknown (never the CPU device).
-//
-// It is tolerant: a parse miss yields typed Unknown with captured raw,
-// never "absent". vulkaninfoOutput is the already-read tool output (so tests pass
-// fixture bytes; production passes the live capture).
-func vulkanDevice(vulkaninfoOutput string) Str {
-	if strings.TrimSpace(vulkaninfoOutput) == "" {
-		return UnknownStr("vulkaninfo produced no output", "")
-	}
-	blocks := parseVulkanDeviceBlocks(vulkaninfoOutput)
-	if gpu := firstRealGPUBlock(blocks); gpu != nil {
-		return KnownStr(gpu.deviceName, "vulkaninfo --summary:deviceName")
-	}
-	// Either no deviceName was found at all, or every enumerated device was a CPU
-	// software renderer — neither is a usable GPU.
-	for _, b := range blocks {
-		if b.deviceName != "" && b.isSoftware() {
-			return UnknownStr("only a CPU software renderer enumerated (no real GPU)", capRaw(vulkaninfoOutput))
-		}
-	}
-	return UnknownStr("vulkaninfo deviceName not found", capRaw(vulkaninfoOutput))
 }
 
 // runTool invokes a tool with a FIXED argument slice (never sh -c, threat
@@ -488,9 +336,9 @@ func firmwareDatePolicyOK(date string) bool {
 	return compareVersionSegments(date, rocmFirmwareFloor) >= 0
 }
 
-// rocmPresent reports whether rocminfo is installed. ROCm is the opt-in
-// performance backend (Vulkan is the gfx1151 default), so absence is a confident
-// false, not Unknown — informational, never blocking here.
+// rocmPresent reports whether rocminfo is installed on the host. Inference runs
+// ROCm inside its container, so a host without rocminfo still serves; absence is a
+// confident false, not Unknown — informational, never blocking here.
 func rocmPresent() Bool {
 	if _, err := exec.LookPath("rocminfo"); err != nil {
 		return KnownBool(false, "rocminfo not on PATH")
@@ -498,40 +346,10 @@ func rocmPresent() Bool {
 	return KnownBool(true, "rocminfo present")
 }
 
-// liveVulkanDevice runs vulkaninfo on the live host and parses the device name.
-func liveVulkanDevice() Str {
-	out, ok := runTool("vulkaninfo", "--summary")
-	if !ok {
-		return UnknownStr("vulkaninfo unavailable or failed", capRaw(out))
-	}
-	return vulkanDevice(out)
-}
-
-// mesaVersion extracts the Mesa/RADV driverVersion from vulkaninfo output, scoped
-// to the REAL GPU block (skipping CPU software renderers) so it never reports the
-// llvmpipe driver version. This gates Vulkan reliability in preflight;
-// parse-fail degrades to Unknown.
-func mesaVersion(vulkaninfoOutput string) Str {
-	blocks := parseVulkanDeviceBlocks(vulkaninfoOutput)
-	if gpu := firstRealGPUBlock(blocks); gpu != nil && gpu.driverVersion != "" {
-		return KnownStr(gpu.driverVersion, "vulkaninfo --summary:driverVersion")
-	}
-	return UnknownStr("vulkaninfo driverVersion not found", capRaw(vulkaninfoOutput))
-}
-
-// liveMesaVersion runs vulkaninfo on the live host and parses the driver version.
-func liveMesaVersion() Str {
-	out, ok := runTool("vulkaninfo", "--summary")
-	if !ok {
-		return UnknownStr("vulkaninfo unavailable or failed", capRaw(out))
-	}
-	return mesaVersion(out)
-}
-
 // isGfxTargetID reports whether s is a bare gfx target ID of the form "gfx" + at
 // least one digit (e.g. "gfx1151"), with no trailing junk. This rejects ISA-name
 // lines like "amdgcn-amd-amdhsa--gfx1151" (which carry a prefix) and instruction-
-// set blocks, anchoring igpuGfxID on the marketing Name field.
+// set blocks, anchoring parseROCmGPUAgent on the agent's Name field.
 func isGfxTargetID(s string) bool {
 	if !strings.HasPrefix(s, "gfx") {
 		return false
@@ -548,41 +366,52 @@ func isGfxTargetID(s string) bool {
 	return true
 }
 
-// igpuGfxID reports the gfx target ID (e.g. "gfx1151") from rocminfo when
-// available, else Unknown. The iGPU still functions on Vulkan without rocminfo,
-// so absence is informational.
-//
-// It anchors on the `Name:` field whose value is a BARE gfx target ID,
-// rather than accepting any "gfx"-bearing line — rocminfo output contains many
-// such lines (ISA names like "amdgcn-amd-amdhsa--gfx1151", instruction-set blocks)
-// and the first match is not guaranteed to be the marketing Name field.
-func igpuGfxID() Str {
+// rocmGPUAgent reports the iGPU's marketing name and gfx target ID (e.g. "AMD
+// Radeon 8060S Graphics", "gfx1151") from rocminfo when it is installed on the
+// host, else Unknown. Inference runs ROCm in its container, so a host without
+// rocminfo still serves; absence is informational.
+func rocmGPUAgent() (name, gfxID Str) {
 	out, ok := runTool("rocminfo")
 	if !ok {
-		return UnknownStr("rocminfo unavailable (gfx id not enumerated)", "")
+		return UnknownStr("rocminfo unavailable (iGPU name not enumerated)", ""),
+			UnknownStr("rocminfo unavailable (gfx id not enumerated)", "")
 	}
-	return parseGfxID(out)
+	return parseROCmGPUAgent(out)
 }
 
-// parseGfxID extracts the bare gfx target ID from rocminfo output. It is the
-// testable seam for igpuGfxID (tests pass fixture bytes). A parse miss degrades to
-// typed Unknown with the raw captured, never a panic.
-func parseGfxID(rocminfoOutput string) Str {
+// parseROCmGPUAgent reads the GPU agent out of rocminfo output: the agent whose
+// `Name:` field is a BARE gfx target ID, and that agent's `Marketing Name:`. It
+// anchors on the bare ID rather than any "gfx"-bearing line, because rocminfo
+// prints many (ISA names like "amdgcn-amd-amdhsa--gfx1151", instruction-set
+// blocks), and the CPU agent's Marketing Name comes first. It is the testable seam
+// for rocmGPUAgent; a parse miss degrades each value to typed Unknown with the raw
+// captured, never a panic.
+func parseROCmGPUAgent(rocminfoOutput string) (name, gfxID Str) {
+	name = UnknownStr("rocminfo Marketing Name not found for the GPU agent", capRaw(rocminfoOutput))
+	gfxID = UnknownStr("rocminfo gfx id not found", capRaw(rocminfoOutput))
 	sc := bufio.NewScanner(strings.NewReader(rocminfoOutput))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
+		if gfxID.Known && strings.HasPrefix(line, "Agent ") {
+			break // the next agent: the GPU agent's own fields are behind us
+		}
 		key, val, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
 		}
-		if strings.TrimSpace(key) != "Name" {
-			continue
-		}
-		if id := strings.TrimSpace(val); isGfxTargetID(id) {
-			return KnownStr(id, "rocminfo:Name")
+		val = strings.TrimSpace(val)
+		switch strings.TrimSpace(key) {
+		case "Name":
+			if !gfxID.Known && isGfxTargetID(val) {
+				gfxID = KnownStr(val, "rocminfo:Name")
+			}
+		case "Marketing Name":
+			if gfxID.Known && !name.Known && val != "" {
+				name = KnownStr(val, "rocminfo:Marketing Name")
+			}
 		}
 	}
-	return UnknownStr("rocminfo gfx id not found", capRaw(rocminfoOutput))
+	return name, gfxID
 }
 
 // GPUBusyPercent reads the LIVE amdgpu gpu_busy_percent (0..100) from the real host

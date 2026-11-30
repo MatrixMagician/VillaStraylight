@@ -34,7 +34,7 @@ func deterministicReport() SavedReport {
 			Temp:     0.0,
 		},
 		Single: &SavedSide{
-			Backend:         "vulkan",
+			Backend:         "rocm-10.0",
 			PromptPerSec:    512.50,
 			PromptStddev:    3.10,
 			PredictedPerSec: 48.25,
@@ -50,7 +50,7 @@ func deterministicReport() SavedReport {
 			Model:         "llama-3.1-8b",
 			Quant:         "Q4_K_M",
 			Ctx:           8192,
-			Backend:       "vulkan",
+			Backend:       "rocm-10.0",
 			HostGfxID:     "gfx1151",
 			KernelVersion: "6.18.4",
 			Speculation:   "ngram",
@@ -82,7 +82,7 @@ func TestSchemaVersion(t *testing.T) {
 // the "draft_acceptance" and "drafted" keys so a pre-#119b v1 record byte-matches a
 // v2 record for an undrafted run; a populated one carries both.
 func TestSavedSideAcceptance(t *testing.T) {
-	off, err := json.Marshal(SavedSide{Backend: "vulkan"})
+	off, err := json.Marshal(SavedSide{Backend: "rocm-10.0"})
 	if err != nil {
 		t.Fatalf("marshal off side: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestSavedSideAcceptance(t *testing.T) {
 	}
 
 	acc := 0.75
-	on, err := json.Marshal(SavedSide{Backend: "vulkan", DraftAcceptance: &acc, Drafted: 4})
+	on, err := json.Marshal(SavedSide{Backend: "rocm-10.0", DraftAcceptance: &acc, Drafted: 4})
 	if err != nil {
 		t.Fatalf("marshal drafted side: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestRecordGolden(t *testing.T) {
 
 // fpBase is a fully-comparable fingerprint; tests mutate one field at a time.
 func fpBase() Fingerprint {
-	return Fingerprint{Model: "llama-3.1-8b", Quant: "Q4_K_M", Ctx: 8192, Backend: "vulkan", HostGfxID: "gfx1151"}
+	return Fingerprint{Model: "llama-3.1-8b", Quant: "Q4_K_M", Ctx: 8192, Backend: "rocm-10.0", HostGfxID: "gfx1151"}
 }
 
 // TestComparableMatrix proves the guard: identical model+quant+ctx+host with a
@@ -266,8 +266,8 @@ func TestUnknownHost(t *testing.T) {
 // figures for a comparable pair, and a non-comparable pair yields no numeric delta.
 func TestCompareDelta(t *testing.T) {
 	a := deterministicReport()
-	a.Fingerprint.Backend = "vulkan"
-	a.Single.Backend = "vulkan"
+	a.Fingerprint.Backend = "rocm-10.0"
+	a.Single.Backend = "rocm-10.0"
 	a.Single.PromptPerSec = 500
 	a.Single.PredictedPerSec = 40
 
@@ -469,5 +469,47 @@ func TestBenchReportsPathXDG(t *testing.T) {
 func TestSavedReportSchemaVersionMirrorsConst(t *testing.T) {
 	if got := SavedReportSchemaVersion(); got != savedReportSchemaVersion {
 		t.Fatalf("SavedReportSchemaVersion() = %d, want %d (must mirror the const)", got, savedReportSchemaVersion)
+	}
+}
+
+// historicalFixture is a bench-reports.jsonl a host wrote while villa still ran
+// the removed GPU runtime (ADR-0048, historical record): a single report and an ab
+// report whose backend is the removed name. The store is append-only and survives an
+// upgrade, so real hosts still hold such lines.
+const historicalFixture = "testdata/historical-reports.jsonl"
+
+// removedBackendName is the stored backend name the fixture carries (ADR-0048, historical record).
+const removedBackendName = "vulkan" // ADR-0048 historical record
+
+// TestHistoricalRemovedBackendReportsStillLoad guards the append-only store across ADR-0048:
+// a stored report whose backend is the removed name loads, keeps that name verbatim,
+// and still compares against a ROCm report (Backend may differ by design).
+func TestHistoricalRemovedBackendReportsStillLoad(t *testing.T) {
+	data, err := os.ReadFile(historicalFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports, err := Load(Deps{ReadAll: func() ([]byte, error) { return data, nil }})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(reports) != 2 {
+		t.Fatalf("loaded %d reports, want 2 (single + ab): a historical line was dropped", len(reports))
+	}
+	if got := reports[0].Single.Backend; got != removedBackendName {
+		t.Errorf("single backend = %q, want the stored name kept verbatim", got)
+	}
+	if got := reports[1].AB.B.Backend; got != removedBackendName {
+		t.Errorf("ab B backend = %q, want the stored name kept verbatim", got)
+	}
+
+	rocm := reports[0]
+	rocm.Fingerprint.Backend = "rocm-10.0"
+	single := *rocm.Single
+	single.Backend = "rocm-10.0"
+	rocm.Single = &single
+	res := Compare(reports[0], rocm)
+	if !res.Comparable {
+		t.Errorf("a stored removed-backend report and a rocm report of one model must stay comparable, differing %v", res.DifferingFields)
 	}
 }

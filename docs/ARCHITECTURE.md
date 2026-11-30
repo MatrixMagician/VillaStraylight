@@ -185,12 +185,15 @@ the ROCm `HSA_OVERRIDE_GFX_VERSION` override) are the files of `internal/inferen
 the AMD detection seam `internal/detect/gpu_amd.go`. A future Metal backend slots in as
 a sibling `Backend` implementation behind `BackendFor` without touching callers.
 
-Vulkan is not an inference backend, and no unit runs it: `villa-image` and
-`villa-stt` run on villa-built ROCm 10.0 images (ADR-0052) and read their device pair
-and markers from `inference.ImageGPUAccess()` / `ImageResidencyMarkers()` and
-`inference.STTGPUAccess()` / `STTResidencyMarkers()`.
-`TestNoVulkanAccessOutsideInference` (`internal/inference/seam_test.go`) fails the
-build when a file outside `internal/inference` calls a Vulkan accessor.
+ROCm 10.0 is the only GPU runtime (ADR-0048), and no unit runs Vulkan: `villa-image`
+and `villa-stt` run on villa-built ROCm 10.0 images (ADR-0052) and read their device
+pair and markers from `inference.ImageGPUAccess()` / `ImageResidencyMarkers()` and
+`inference.STTGPUAccess()` / `STTResidencyMarkers()`. `villa-embed` and `villa-rerank`
+run llama-server on the CPU with no device, from the kyuz0 `vulkan-radv` toolbox
+image; that pin is kept as a CPU runtime because moving it needs a signed manifest.
+`TestNoRemovedGPURuntimeMarker` (`internal/inference/seam_test.go`) fails the build on
+any Vulkan or RADV spelling under `internal/` or `cmd/villa`, except a line citing
+ADR-0048 and that exact pinned reference.
 
 ## Data flow
 
@@ -206,9 +209,9 @@ emits through its `Emit` seam.
 
 1. **Detect**: `detect.Probe()` reads `/proc/meminfo`, `/sys/class/drm`,
    `/sys/module/ttm/parameters/pages_limit`, `/proc/sys/kernel/osrelease`, and the AMD
-   GPU seam to assemble a `detect.HostProfile` (CPU/arch, iGPU name + gfx id, Vulkan
-   ICD, DRI nodes, ROCm presence, total RAM, and the usable GTT/unified-memory
-   envelope). It never errors and never panics: every field degrades to a typed
+   GPU seam to assemble a `detect.HostProfile` (CPU/arch, iGPU name + gfx id from
+   `rocminfo` when the host has it, DRI nodes, ROCm presence, total RAM, and the usable
+   GTT/unified-memory envelope). It never errors and never panics: every field degrades to a typed
    Unknown.
 2. **Recommend**: `recommend.Pick(profile, catalog, overrides)` (a pure function)
    chooses the largest auto-eligible model whose `weight_bytes + kv_cache@ctx +
@@ -222,7 +225,7 @@ emits through its `Emit` seam.
    Unknown. Every term of the fit inequality is surfaced on the `Recommendation`.
 3. **Preflight gate**: `preflight.RunWithResources(profile, req)` runs the
    host-readiness checks against the concrete model's `weights + KV + headroom`
-   requirement: Vulkan iGPU present, podman rootless ready, user lingering, SELinux
+   requirement: iGPU enumerated under `/dev/dri`, podman rootless ready, user lingering, SELinux
    container-device boolean, free disk/memory floors, kernel and firmware baselines.
    Each check is BLOCK- or WARN-tier; a BLOCK-tier check that cannot be evaluated
    downgrades to WARN. BLOCK gaps are offered as **per-step consented privileged

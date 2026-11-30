@@ -181,7 +181,6 @@ var ceilingOOMMarkers = []string{
 	"failed to allocate",
 	"device memory allocation",
 	"out of memory",
-	"ggml_vulkan: error",
 	"cudamalloc failed", // defensive: other backends' alloc-failure phrasing
 }
 

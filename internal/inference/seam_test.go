@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,17 +17,16 @@ import (
 // without touching callers.
 //
 // SCOPING (deliberate, verified against the live tree). The naive token list
-// `/dev/dri|vulkan|podman|GOOS` over-matches legitimate Phase-1 PROVENANCE and
+// `/dev/dri|podman|GOOS` over-matches legitimate Phase-1 PROVENANCE and
 // REMEDIATION *strings* that merely NAME these tools as findings — e.g.
-// checks_gpu.go remediation text naming vulkaninfo/`/dev/dri`, checks_podman.go
-// naming `podman`, recommend.go naming the "vulkan" backend default, and
-// detect.KnownInt(2, "/dev/dri") provenance labels. Those are DATA, not backend
+// checks_gpu.go remediation text naming `/dev/dri`, checks_podman.go naming
+// `podman`, and detect.KnownInt(2, "/dev/dri") provenance labels. Those are DATA, not backend
 // assumptions, and pre-date this phase. Flagging them would WEAKEN the gate into
 // noise a reviewer learns to ignore. Instead this gate matches only the four
 // imperative leaks that actually break backend-neutrality:
 //
 //	(a) runtime.GOOS / GOOS== platform branching,
-//	(b) the container IMAGE literal (kyuz0 / docker.io/ / server-vulkan),
+//	(b) the container IMAGE literal (kyuz0 / docker.io/),
 //	(c) container DEVICE args (--device /dev/dri, --group-add, keep-groups),
 //	(d) `podman` PROCESS invocations (exec.Command("podman", …) / "podman" run|stop|logs).
 //
@@ -92,7 +92,7 @@ func TestSeamGrepGate(t *testing.T) {
 		// leejet|stable-diffusion\.cpp (#312): the sd-server image literal may live
 		// only in orchestrate/image.go (allowlisted below, the managed-service
 		// precedent) or in the seam. Added in the SAME commit as the literal.
-		"container image literal": regexp.MustCompile(`kyuz0|docker\.io/|server-vulkan|:rocm-10\.0|rocm-10\.0@|rocm7-nightlies|leejet|stable-diffusion\.cpp`),
+		"container image literal": regexp.MustCompile(`kyuz0|docker\.io/|:rocm-10\.0|rocm-10\.0@|rocm7-nightlies|leejet|stable-diffusion\.cpp`),
 		"container device args":   regexp.MustCompile(`--device\s+/dev/dri|--group-add|keep-groups`),
 		"podman invocation":       regexp.MustCompile(`exec\.Command\(\s*"podman"|"podman".*\b(run|stop|logs)\b`),
 	}
@@ -267,33 +267,6 @@ func render() []string { return []string{"llama-server", "--jinja", "--cache-reu
 	if !cmdPatterns["coding-mode and speculation llama-server flags"].MatchString(cmdLeakFixture) {
 		t.Errorf("cmd-tier coding-flag guard FAILED to catch a --jinja leak in a cmd/villa fixture (SC1 regression): the cmdPatterns key is vacuous")
 	}
-
-	// --- Walk 3: the image and STT paths name no Vulkan marker (ADR-0048) -------
-	// villa-image (#474) and villa-stt (#475) run on ROCm 10.0. Every file that
-	// renders, starts or proves them is listed here, and none may name a Vulkan
-	// device token, accessor, log prefix or driver, so a unit, its Exec and its
-	// proof cannot drift back to one runtime while the others moved.
-	vulkanMarker := regexp.MustCompile(`(?i)vulkan|radv`)
-	for _, rel := range []string{
-		"image_server.go",
-		"image_offload.go",
-		"whisper_offload.go",
-		"../orchestrate/image.go",
-		"../orchestrate/voice.go",
-		"../orchestrate/quadlet/image.container.tmpl",
-		"../orchestrate/quadlet/stt.container.tmpl",
-		"../voice/offload.go",
-		"../../cmd/villa/install_image.go",
-		"../../cmd/villa/voice.go",
-	} {
-		data, err := os.ReadFile(rel)
-		if err != nil {
-			t.Fatalf("read GPU-service file %s: %v", rel, err)
-		}
-		if m := vulkanMarker.FindString(string(data)); m != "" {
-			t.Errorf("%s names the Vulkan marker %q: villa-image and villa-stt run on ROCm 10.0 (ADR-0048)", rel, m)
-		}
-	}
 }
 
 // TestROCmMarkerPresence is the POSITIVE grep-gate: the ROCm backend's
@@ -316,36 +289,153 @@ func TestROCmMarkerPresence(t *testing.T) {
 	}
 }
 
-// TestNoVulkanAccessOutsideInference guards ADR-0048's scope for what is left of
-// Vulkan: no unit runs it any more (the chat unit since ADR-0048, villa-image and
-// villa-stt since #474 and #475), so nothing outside this package reaches the Vulkan
-// markers. A caller is a Vulkan path coming back.
-func TestNoVulkanAccessOutsideInference(t *testing.T) {
-	accessor := regexp.MustCompile(`inference\.Vulkan\w*\(`)
-	for _, dir := range []string{"../../cmd/villa", "../../internal"} {
-		err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			rel, err := filepath.Rel("../..", path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			if strings.HasPrefix(rel, "internal/inference/") {
-				return nil
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			if accessor.Match(data) {
-				t.Errorf("%s reaches a Vulkan accessor; no unit runs Vulkan (ADR-0048)", rel)
-			}
-			return nil
-		})
+// keptCPURuntimePin is the one string naming the removed runtime that villa still
+// ships, and the gate allows it verbatim: the image villa-embed and villa-rerank run
+// llama-server from, the kyuz0 toolbox, on the CPU with no device. Moving it is a pin
+// move, which needs a signed manifest, so the gate names the digest and a move to
+// another digest of the same tag fails it too.
+const keptCPURuntimePin = "docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd5994e73d40d9af168a81f560ebb13590c060ee0ea62262388ef3ecfc5ab"
+
+// removedRuntimeMarker matches any spelling of the removed GPU runtime or its
+// driver, in any case.
+var removedRuntimeMarker = regexp.MustCompile(`(?i)vulkan|radv`) // ADR-0048
+
+// historicalRecordFiles are whole fixture files that hold data a host wrote while the
+// removed runtime was live, named by exact slash path from the repo root. They are
+// ADR-0048 historical record: villa's stores are append-only and survive an upgrade,
+// so the readers must keep loading them, and a test needs a real one. A new entry is
+// a reviewed change to this list, with its reason; there is no pattern.
+var historicalRecordFiles = map[string]string{
+	"internal/benchstore/testdata/historical-reports.jsonl": "stored bench reports (single and ab) whose backend is the removed name; " +
+		"benchstore.Load, `bench --list` and the dashboard Benchmarks panel must keep reading them",
+}
+
+// frozenContractKeys are JSON key names a byte-frozen `--json` contract still carries
+// after ADR-0048 removed the probes behind them (always typed Unknown), allowed as the
+// exact quoted key, in the named file only. Go source cites ADR-0048 on the line.
+var frozenContractKeys = map[string][]string{
+	"cmd/villa/testdata/detect.golden.json": {`"vulkan_icd_path"`, `"vulkan_device"`}, // ADR-0048
+}
+
+// removedRuntimeLeaks returns each line of src that names the removed runtime, as
+// "line: text". Two kinds of line are allowed. A line that cites ADR-0048 is
+// history: the decision itself, a removed backend name that migrates, a
+// measurement taken before the move. The kept CPU-runtime pin is allowed as that
+// exact string and nothing looser. frozenKeys are exact strings the file's
+// contract still carries (frozenContractKeys).
+func removedRuntimeLeaks(src string, frozenKeys ...string) []string {
+	var leaks []string
+	for i, line := range strings.Split(src, "\n") {
+		if strings.Contains(line, "ADR-0048") {
+			continue
+		}
+		scrubbed := strings.ReplaceAll(line, keptCPURuntimePin, "")
+		for _, key := range frozenKeys {
+			scrubbed = strings.ReplaceAll(scrubbed, key, "")
+		}
+		if removedRuntimeMarker.MatchString(scrubbed) {
+			leaks = append(leaks, fmt.Sprintf("%d: %s", i+1, strings.TrimSpace(line)))
+		}
+	}
+	return leaks
+}
+
+// removedRuntimeLeaksUnder walks every regular file under root, source, test and
+// testdata alike, and returns each leak as "path:line: text".
+func removedRuntimeLeaksUnder(root string) ([]string, error) {
+	var leaks []string
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil || !info.Mode().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
+			return err
+		}
+		// rel is the path from the repo root ("../.." above the walked roots). A path
+		// outside it, a planted temp dir, never matches an allowlist entry.
+		rel, relErr := filepath.Rel("../..", path)
+		rel = filepath.ToSlash(rel)
+		if _, ok := historicalRecordFiles[rel]; ok && relErr == nil {
+			return nil
+		}
+		for _, leak := range removedRuntimeLeaks(string(data), frozenContractKeys[rel]...) {
+			leaks = append(leaks, filepath.ToSlash(path)+":"+leak)
+		}
+		return nil
+	})
+	return leaks, err
+}
+
+// TestNoRemovedGPURuntimeMarker is ADR-0048's end state: no unit runs the removed
+// runtime, so no file under internal/ or cmd/villa names it. A device token, a log
+// prefix, a driver name, help text or a test fixture that names it is that path
+// coming back, and fails the build. History lines cite ADR-0048; the one kept pin
+// is allowed verbatim.
+func TestNoRemovedGPURuntimeMarker(t *testing.T) {
+	for _, root := range []string{"../../internal", "../../cmd/villa"} {
+		leaks, err := removedRuntimeLeaksUnder(root)
+		if err != nil {
+			t.Fatalf("walk %s: %v", root, err)
+		}
+		for _, leak := range leaks {
+			t.Errorf("removed-runtime marker outside history: %s", leak)
+		}
+	}
+}
+
+// TestRemovedRuntimeAllowlistsNameRealFiles guards the exact-path allowlists
+// (ADR-0048): an entry for a file that no longer exists is a stale exemption that
+// would silently cover a file re-created at that path.
+func TestRemovedRuntimeAllowlistsNameRealFiles(t *testing.T) {
+	var paths []string
+	for p := range historicalRecordFiles {
+		paths = append(paths, p)
+	}
+	for p := range frozenContractKeys {
+		paths = append(paths, p)
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(filepath.Join("../..", filepath.FromSlash(p))); err != nil {
+			t.Errorf("allowlist entry %q: %v", p, err)
+		}
+	}
+}
+
+// TestRemovedRuntimeGateCatchesAPlantedMarker proves the gate is not vacuous: a
+// marker planted in a file under a walked root is reported, in Go source and in a
+// fixture alike, and so is the kept pin's tag on its own; a line citing the
+// decision and the exact kept pin are not.
+func TestRemovedRuntimeGateCatchesAPlantedMarker(t *testing.T) {
+	marker := "Vul" + "kan0"
+	tag := "vul" + "kan-r" + "adv"
+	dir := t.TempDir()
+	files := map[string]string{
+		"leak.go":      "package x\n\nconst device = \"" + marker + "\"\n",
+		"fixture.txt":  "load_tensors: " + marker + " model buffer size = 1.00 MiB\n",
+		"tag.go":       "package x\n\nconst image = \"docker.io/kyuz0/amd-strix-halo-toolboxes:" + tag + "\"\n",
+		"history.go":   "package x\n\n// The chat unit ran " + marker + " until " + "ADR-0048" + ".\n",
+		"kept_pin.go":  "package x\n\nconst embed = \"" + keptCPURuntimePin + "\"\n",
+		"clean.golden": "load_tensors: ROCm0 model buffer size = 1.00 MiB\n",
+		// The allowlists name exact repo paths, so the same file names elsewhere leak.
+		"historical-reports.jsonl": "{\"backend\":\"" + strings.ToLower(marker) + "\"}\n",
+		"detect.golden.json":       "  \"vul" + "kan_device\": {\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	leaks, err := removedRuntimeLeaksUnder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, leak := range leaks {
+		got = append(got, filepath.Base(strings.SplitN(leak, ":", 2)[0]))
+	}
+	slices.Sort(got)
+	if want := []string{"detect.golden.json", "fixture.txt", "historical-reports.jsonl", "leak.go", "tag.go"}; !slices.Equal(got, want) {
+		t.Errorf("gate reported %v, want exactly %v (leaks: %q)", got, want, leaks)
 	}
 }

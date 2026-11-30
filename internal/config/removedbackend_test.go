@@ -8,7 +8,7 @@ import (
 )
 
 // removedNames is every backend name ADR-0048 removed.
-var removedNames = []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"}
+var removedNames = []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma", "vulkan"} // ADR-0048
 
 // TestRemovedBackendLoadsAsROCm guards ADR-0048's migration read: a config naming a
 // removed backend loads as backend "rocm" and says which name it replaced, on every

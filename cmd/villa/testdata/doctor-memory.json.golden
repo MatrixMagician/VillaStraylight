@@ -2,12 +2,12 @@
   "findings": [
     {
       "id": "PRE-01",
-      "name": "Vulkan ICD + iGPU enumeration",
+      "name": "iGPU enumeration",
       "tier": "BLOCK",
       "status": "PASS",
-      "detail": "RADV ICD present; 2 /dev/dri node(s)",
+      "detail": "2 /dev/dri node(s)",
       "remediation": "",
-      "provenance": "icd; /dev/dri"
+      "provenance": "/dev/dri"
     },
     {
       "id": "MEM-PRE-disk",
@@ -41,7 +41,7 @@
       "name": "villa-llama.service GPU offload",
       "tier": "BLOCK",
       "status": "PASS",
-      "detail": "residency proven on Vulkan; GTT floor corroborated",
+      "detail": "residency proven on ROCm0; GTT floor corroborated",
       "remediation": "",
       "provenance": "status.Report.Services[].Offload (inference.RunningOffloadVerdict)"
     },

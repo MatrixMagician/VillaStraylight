@@ -10,7 +10,7 @@ import (
 )
 
 // running_offload_test.go covers the ALREADY-RUNNING-server offload Verdict
-// residency proven by the `load_tensors: Vulkan0 model buffer size
+// residency proven by the `load_tensors: ROCm0 model buffer size
 // = N MiB` journald line (NOT /props), corroborated by a point-in-time
 // mem_info_gtt_used floor (NOT a fragile before/after delta), with /props
 // used only as a config-identity drift overlay. Every signal degrades to a typed
@@ -18,74 +18,27 @@ import (
 
 // readFixture is shared with offload_test.go (reads testdata/<rel>).
 
-// weight is a representative ~21.5 GiB model weight (matches the Vulkan0 fixture's
+// weight is a representative ~21.5 GiB model weight (matches the ROCm0 fixture's
 // 21504.49 MiB buffer size) so the floor band lines up with the residency fixture.
 const testWeightBytes = 21504 * 1024 * 1024
-
-// TestRunningServerOffloadVerdict drives the journald residency scrape: a Vulkan0
-// N>0 line → PASS, a CPU-only journal → FAIL, an empty/absent journal → WARN
-// (typed-Unknown, never a false PASS).
-func TestRunningServerOffloadVerdict(t *testing.T) {
-	vulkanJournal := readFixture(t, "load_tensors_vulkan.txt")
-	cpuJournal := readFixture(t, "load_tensors_cpu.txt")
-
-	// A GTT floor that clears (used ≥ weight) so it does not mask the residency
-	// signal under test. drmRoot with the gtt_used fixture written below.
-	drm := t.TempDir()
-	if err := os.WriteFile(filepath.Join(drm, "mem_info_gtt_used"), []byte("23068672000\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gttUsed := detect.GTTUsedBytesForTest(drm)
-
-	props := &PropsInfo{ModelPath: "/models/qwen3.gguf", NCtx: 131072}
-
-	tests := []struct {
-		name    string
-		journal string
-		props   *PropsInfo
-		gtt     detect.Bytes
-		want    Status
-	}{
-		{"vulkan residency → PASS", vulkanJournal, props, gttUsed, StatusPass},
-		{"cpu-only journal → FAIL", cpuJournal, props, gttUsed, StatusFail},
-		{"empty journal → WARN", "", props, gttUsed, StatusWarn},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			v := RunningOffloadVerdict(RunningOffloadInput{
-				JournalText:  tc.journal,
-				Props:        tc.props,
-				GTTUsedBytes: tc.gtt,
-				WeightBytes:  testWeightBytes,
-				Markers:      VulkanMarkers(),
-				// GPUBusyPercent left UNSET (zero value = typed-Unknown) so the busy
-				// fold is SKIPPED and these Vulkan verdicts stay byte-identical.
-			})
-			if v.Status != tc.want {
-				t.Fatalf("status = %s, want %s (detail: %s)", v.Status, tc.want, v.Detail)
-			}
-		})
-	}
-}
 
 // TestRunningServerBusySignalFold asserts the gpu_busy_percent fold: a Known
 // non-zero busy reading CORROBORATES a residency PASS (stays PASS), a Known-ZERO
 // busy reading on a claimed-healthy decode FAILs (silent CPU fallback), and an
-// absent/Unknown busy reading is combine-neutral so a residency-proven Vulkan PASS
-// stays PASS (the regression guard — Vulkan supplies no busy signal, /Q2).
+// absent/Unknown busy reading is combine-neutral so a residency-proven PASS stays
+// PASS on a host with no busy reading (the regression guard, Q2).
 func TestRunningServerBusySignalFold(t *testing.T) {
-	vulkanJournal := readFixture(t, "load_tensors_vulkan.txt")
+	rocmJournal := readFixture(t, "load_tensors_rocm.txt")
 	drm := t.TempDir()
 	if err := os.WriteFile(filepath.Join(drm, "mem_info_gtt_used"), []byte("23068672000\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gttUsed := detect.GTTUsedBytesForTest(drm)
-	markers := VulkanMarkers()
+	markers := rocmMarkersForTest(t)
 
 	base := func(busy detect.Int) RunningOffloadInput {
 		return RunningOffloadInput{
-			JournalText:    vulkanJournal,
+			JournalText:    rocmJournal,
 			GTTUsedBytes:   gttUsed,
 			WeightBytes:    testWeightBytes,
 			Markers:        markers,
@@ -119,17 +72,17 @@ func TestRunningServerBusySignalFold(t *testing.T) {
 // GTTDeltaBytes calibration record, or nest the Detail string. (Before the fix the re-fold
 // routed busy through combineOffload's sysfs slot, corrupting all three.)
 func TestRunningServerBusyFoldPreservesContract(t *testing.T) {
-	vulkanJournal := readFixture(t, "load_tensors_vulkan.txt")
+	rocmJournal := readFixture(t, "load_tensors_rocm.txt")
 	drm := t.TempDir()
 	const gttUsedValue = uint64(23068672000)
 	if err := os.WriteFile(filepath.Join(drm, "mem_info_gtt_used"), []byte("23068672000\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gttUsed := detect.GTTUsedBytesForTest(drm)
-	markers := VulkanMarkers()
+	markers := rocmMarkersForTest(t)
 
 	in := RunningOffloadInput{
-		JournalText:    vulkanJournal,
+		JournalText:    rocmJournal,
 		GTTUsedBytes:   gttUsed,
 		WeightBytes:    testWeightBytes,
 		Markers:        markers,
@@ -186,8 +139,7 @@ func busyFromTempDRM(t *testing.T, value string) detect.Int {
 // TestRunningServerROCmResidency drives the RUNNING-path verdict with the ROCm
 // descriptor: a ROCm0 N/N journal → PASS, a CPU-only journal → FAIL, a GPU-fault
 // journal → FAIL (the fault string voids residency before any buffer-line PASS,
-// Pitfall 4), and an empty journal → WARN (typed-Unknown). Every existing Vulkan case
-// stays untouched.
+// Pitfall 4), and an empty journal → WARN (typed-Unknown).
 func TestRunningServerROCmResidency(t *testing.T) {
 	markers := rocmMarkersForTest(t)
 	drm := t.TempDir()
@@ -273,22 +225,19 @@ func TestRunningServerROCmBusySignal(t *testing.T) {
 }
 
 // TestScrapeLoadTensorsResidencyFault asserts a non-empty FaultString found in the
-// journal VOIDS residency (FAIL) before any buffer-line PASS, and that the empty
-// Vulkan FaultString makes the scan a no-op (the Vulkan residency journal still PASSes).
+// journal VOIDS residency (FAIL) before any buffer-line PASS, and that an empty
+// FaultString makes the scan a no-op (the same journal then PASSes).
 func TestScrapeLoadTensorsResidencyFault(t *testing.T) {
-	vulkanJournal := readFixture(t, "load_tensors_vulkan.txt")
+	faulted := readFixture(t, "load_tensors_rocm.txt") +
+		"\nMemory access fault by GPU node-1 (Agent handle: 0x...) on address 0x...\n"
 
-	// Vulkan markers (empty FaultString) → fault scan is a no-op → PASS.
-	if r := scrapeLoadTensorsResidency(vulkanJournal, VulkanMarkers(), false); r.Status != StatusPass {
-		t.Fatalf("vulkan residency status = %s, want PASS (fault scan must be a no-op)", r.Status)
+	if r := scrapeLoadTensorsResidency(faulted, rocmMarkersForTest(t), false); r.Status != StatusFail {
+		t.Fatalf("faulted journal status = %s, want FAIL (fault voids residency)", r.Status)
 	}
 
-	// A backend with a fault marker present in the journal → FAIL before the
-	// buffer-line PASS.
-	faultMarkers := ResidencyMarkers{DeviceToken: "Vulkan0", FaultString: "Memory access fault by GPU node"}
-	faulted := vulkanJournal + "\nMemory access fault by GPU node-1 (Agent handle: 0x...) on address 0x...\n"
-	if r := scrapeLoadTensorsResidency(faulted, faultMarkers, false); r.Status != StatusFail {
-		t.Fatalf("faulted journal status = %s, want FAIL (fault voids residency)", r.Status)
+	noFaultScan := ResidencyMarkers{DeviceToken: "ROCm0"}
+	if r := scrapeLoadTensorsResidency(faulted, noFaultScan, false); r.Status != StatusPass {
+		t.Fatalf("empty FaultString status = %s, want PASS (fault scan must be a no-op)", r.Status)
 	}
 }
 
@@ -298,16 +247,16 @@ func TestScrapeLoadTensorsResidencyFault(t *testing.T) {
 // would flip a genuine PASS to a false "0 MiB → no weights resident" FAIL; the
 // parse must keep the MAX and report PASS.
 func TestScrapeLoadTensorsResidencyMaxNotLast(t *testing.T) {
-	markers := ResidencyMarkers{DeviceToken: "Vulkan0"}
-	journal := "x villa-llama[1]: load_tensors:      Vulkan0 model buffer size = 21504.49 MiB\n" +
-		"x villa-llama[1]: load_tensors:      Vulkan0 model buffer size =     0.00 MiB\n"
+	markers := ResidencyMarkers{DeviceToken: "ROCm0"}
+	journal := "x villa-llama[1]: load_tensors:      ROCm0 model buffer size = 21504.49 MiB\n" +
+		"x villa-llama[1]: load_tensors:      ROCm0 model buffer size =     0.00 MiB\n"
 	if r := scrapeLoadTensorsResidency(journal, markers, false); r.Status != StatusPass {
 		t.Fatalf("non-zero then 0.00 MiB same-token lines → %s, want PASS (max, not last-write)", r.Status)
 	}
 
 	// All-zero device lines stay a FAIL (no weights resident) — max() must not mask
 	// a genuinely-empty device buffer.
-	allZero := "x villa-llama[1]: load_tensors:      Vulkan0 model buffer size =     0.00 MiB\n"
+	allZero := "x villa-llama[1]: load_tensors:      ROCm0 model buffer size =     0.00 MiB\n"
 	if r := scrapeLoadTensorsResidency(allZero, markers, false); r.Status != StatusFail {
 		t.Fatalf("only a 0.00 MiB device line → %s, want FAIL", r.Status)
 	}
@@ -392,7 +341,7 @@ func TestRunningOffloadVerdictDraftExpected(t *testing.T) {
 // overlay (not the residency proof): a residency-PASS journal with a /props
 // model_path that does NOT match config downgrades to WARN.
 func TestRunningServerOffloadPropsDrift(t *testing.T) {
-	vulkanJournal := readFixture(t, "load_tensors_vulkan.txt")
+	rocmJournal := readFixture(t, "load_tensors_rocm.txt")
 	drm := t.TempDir()
 	if err := os.WriteFile(filepath.Join(drm, "mem_info_gtt_used"), []byte("23068672000\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -402,13 +351,13 @@ func TestRunningServerOffloadPropsDrift(t *testing.T) {
 	// Residency PASS + GTT PASS, but /props reports a different loaded model than
 	// the configured one → config drift → WARN (never a confident PASS).
 	v := RunningOffloadVerdict(RunningOffloadInput{
-		JournalText:   vulkanJournal,
+		JournalText:   rocmJournal,
 		Props:         &PropsInfo{ModelPath: "/models/SOMETHING-ELSE.gguf", NCtx: 4096},
 		GTTUsedBytes:  gttUsed,
 		WeightBytes:   testWeightBytes,
 		ConfigModel:   "/models/qwen3.gguf",
 		ConfigContext: 131072,
-		Markers:       VulkanMarkers(),
+		Markers:       rocmMarkersForTest(t),
 	})
 	if v.Status != StatusWarn {
 		t.Fatalf("props drift status = %s, want WARN (detail: %s)", v.Status, v.Detail)
@@ -418,11 +367,11 @@ func TestRunningServerOffloadPropsDrift(t *testing.T) {
 	// FAIL; with both residency and GTT PASS the overall verdict stays PASS (props
 	// is corroboration, never the proof).
 	v2 := RunningOffloadVerdict(RunningOffloadInput{
-		JournalText:  vulkanJournal,
+		JournalText:  rocmJournal,
 		Props:        nil,
 		GTTUsedBytes: gttUsed,
 		WeightBytes:  testWeightBytes,
-		Markers:      VulkanMarkers(),
+		Markers:      rocmMarkersForTest(t),
 	})
 	if v2.Status != StatusPass {
 		t.Fatalf("nil props status = %s, want PASS (props is corroboration only; detail: %s)", v2.Status, v2.Detail)

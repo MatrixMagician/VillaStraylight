@@ -570,7 +570,7 @@ func TestSelectingASubsystemNarrowsTheWork(t *testing.T) {
 		Result: updatecheck.ResultChecked,
 		Subsystems: []updatecheck.Subsystem{
 			{Name: "inference", State: updatecheck.StateUpdateAvailable,
-				Components: []updatecheck.Component{{Name: "backend-vulkan-radv", Available: "new-backend"}}},
+				Components: []updatecheck.Component{{Name: "backend-rocm-6.4.4", Available: "new-backend"}}},
 			{Name: "memory", State: updatecheck.StateUpdateAvailable,
 				Components: []updatecheck.Component{{Name: "qdrant", Available: "new-qdrant"}}},
 		},
@@ -624,7 +624,7 @@ func TestOnlyCommittedSubsystemsArePruned(t *testing.T) {
 		Halted: true,
 		Subsystems: []updateflow.SubsystemResult{
 			{Subsystem: subsystem.Inference, Outcome: updateflow.Committed,
-				Previous: map[string]string{"backend-vulkan-radv": "old-backend"}},
+				Previous: map[string]string{"backend-rocm-6.4.4": "old-backend"}},
 			{Subsystem: subsystem.Memory, Outcome: updateflow.RolledBackFail,
 				// The image memory was just restored TO. Pruning it would delete
 				// what the stack is running right now.
@@ -722,7 +722,7 @@ func TestARetentionIsReportedWithItsReason(t *testing.T) {
 		Decisions: []prune.Decision{{
 			Ref:    "docker.io/example/toolboxes@sha256:shared",
 			Action: prune.Retain,
-			Reason: "still referenced by the current pin for backend-vulkan-radv",
+			Reason: "still referenced by the current pin for backend-rocm-6.4.4",
 		}},
 	})
 	got := b.String()

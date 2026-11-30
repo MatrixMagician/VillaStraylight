@@ -4,7 +4,7 @@ package orchestrate
 // and view builder. Like searxng.go / memory.go /
 // openwebui.go, villa-websafe is NOT an inference Backend: it is a fixed, digest-pinned
 // managed service, so its base image, secret-env-file contract, and binary bind-mount are
-// orchestrate-level managed-service constants — a DIFFERENT category from the GPU/Vulkan
+// orchestrate-level managed-service constants — a DIFFERENT category from the GPU
 // backend literals that internal/inference's TestSeamGrepGate guards (same category as
 // openWebUIImage / qdrantImage / searxngImage). Living here keeps the inference seam gate
 // green while giving Render() a dedicated, parseContainerArgs-free render path (no GPU

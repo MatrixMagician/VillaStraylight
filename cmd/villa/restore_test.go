@@ -73,7 +73,7 @@ func writeTestArchive(t *testing.T, path string, m backup.ManifestInput, cfgTOML
 }
 
 // fakeRestoreDeps returns a backup.RestoreDeps whose seams are all no-op successes, plus the
-// canned prove verdict. The capture LoadConfig returns a vulkan config so rollback has
+// canned prove verdict. The capture LoadConfig returns a prior config so rollback has
 // a prior to restore.
 func fakeRestoreDeps(verdict prove.Verdict) backup.RestoreDeps {
 	return backup.RestoreDeps{
