@@ -9,9 +9,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -55,9 +57,10 @@ func TestKeygenBuildSignVerify(t *testing.T) {
 		t.Errorf("private key mode = %o, want 0600", perm)
 	}
 
-	// 2. Build a manifest from the compiled-in table.
+	// 2. Build a manifest from the previous serial.
+	base := writeBase(t, dir, manifest.FromTable(6, futureExpiry()))
 	manifestPath := filepath.Join(dir, "pins.json")
-	built, err := runTool(t, "build", "--serial", "7", "--valid-until", "180d")
+	built, err := runTool(t, "build", "--from", base, "--serial", "7", "--valid-until", "180d")
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -192,19 +195,268 @@ func TestCheckNeedsNoKey(t *testing.T) {
 	}
 }
 
-// TestBuildRefusesAZeroSerialAndAMissingExpiry: both defaults are the unsafe
-// direction, so neither may be reached by omission. A zero serial means "no floor";
-// a missing expiry means a manifest that can be frozen and served forever.
-func TestBuildRefusesAZeroSerialAndAMissingExpiry(t *testing.T) {
-	if _, err := runTool(t, "build", "--valid-until", "180d"); err == nil {
+// TestBuildRefusesAMissingSerialBaseOrExpiry: every default is the unsafe
+// direction, so none may be reached by omission. A zero serial means "no floor"; no
+// base means the whole compiled-in table, which names components an older villa
+// refuses (ADR-0053); a missing expiry means a manifest that can be frozen and
+// served forever.
+func TestBuildRefusesAMissingSerialBaseOrExpiry(t *testing.T) {
+	base := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+	if _, err := runTool(t, "build", "--from", base, "--valid-until", "180d"); err == nil {
 		t.Error("build accepted a zero serial")
 	}
-	if _, err := runTool(t, "build", "--serial", "1"); err == nil {
+	if _, err := runTool(t, "build", "--serial", "4", "--valid-until", "180d"); err == nil {
+		t.Error("build accepted no base manifest")
+	}
+	if _, err := runTool(t, "build", "--from", base, "--serial", "4"); err == nil {
 		t.Error("build accepted a missing expiry")
 	}
-	if _, err := runTool(t, "build", "--serial", "1", "--valid-until", "next tuesday"); err == nil {
+	if _, err := runTool(t, "build", "--from", base, "--serial", "4", "--valid-until", "next tuesday"); err == nil {
 		t.Error("build accepted an unparseable expiry")
 	}
+}
+
+// TestBuildFromRefusesASerialNotAboveTheBase: a host refuses a serial below the last
+// one it accepted, and two manifests sharing a serial leave the newer unusable on
+// every host that saw the older. The base is the last published serial, so the new
+// one must be strictly above it.
+func TestBuildFromRefusesASerialNotAboveTheBase(t *testing.T) {
+	base := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+	for _, serial := range []string{"2", "3"} {
+		if _, err := runTool(t, "build", "--from", base, "--serial", serial, "--valid-until", "180d"); err == nil {
+			t.Errorf("build accepted serial %s over a base at serial 3", serial)
+		}
+	}
+	if _, err := runTool(t, "build", "--from", base, "--serial", "4", "--valid-until", "180d"); err != nil {
+		t.Errorf("build refused serial 4 over a base at serial 3: %v", err)
+	}
+}
+
+// TestBuildFromNeverAddsAComponentTheBaseDoesNotName is the common-subset rule
+// (ADR-0053, #445). The published manifest is read by every villa from v1.11 on, and
+// an older binary refuses the whole document over one component it does not know.
+// The previous serial is the set every supported binary accepts, so a new serial
+// names exactly that set, and a component outside it reaches hosts only through a
+// villa release.
+func TestBuildFromNeverAddsAComponentTheBaseDoesNotName(t *testing.T) {
+	table := manifest.FromTable(3, futureExpiry())
+	baseIDs := []string{"open-webui", "qdrant", "crush"}
+	base := manifest.FromTable(3, futureExpiry())
+	base.Components = nil
+	for _, id := range baseIDs {
+		base.Components = append(base.Components, component(t, table, id))
+	}
+	// The test means something only while the table names more than the base.
+	if len(table.Components) <= len(baseIDs) {
+		t.Fatalf("the compiled-in table names %d components; the test needs more than the base's %d",
+			len(table.Components), len(baseIDs))
+	}
+	path := writeBase(t, t.TempDir(), base)
+
+	out, err := runTool(t, "build", "--from", path, "--serial", "4", "--valid-until", "180d")
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if got := ids(t, out); strings.Join(got, ",") != strings.Join(baseIDs, ",") {
+		t.Errorf("build --from emitted components %v, want the base's %v", got, baseIDs)
+	}
+
+	// Asking to move a component the base does not name is refused, not honoured.
+	if _, err := runTool(t, "build", "--from", path, "--serial", "4", "--valid-until", "180d",
+		"--move", "searxng"); err == nil {
+		t.Error("build --move added a component the previous serial does not name")
+	}
+}
+
+// TestBuildFromCarriesTheBaseUnlessMoved: a pin moves only when the releaser names
+// it. A value that differs in the compiled-in table may need this build's render
+// (Crush v0.101.0 needed #436's sandbox change), so carrying it by default would
+// offer it to the older binaries the rule protects.
+func TestBuildFromCarriesTheBaseUnlessMoved(t *testing.T) {
+	table := manifest.FromTable(3, futureExpiry())
+	vetted := component(t, table, "crush")
+	old := vetted
+	old.Version, old.Ref, old.Checksum = "v0.0.1", "v0.0.1", strings.Repeat("0", 64)
+	base := manifest.FromTable(3, futureExpiry())
+	base.Components = []manifest.Component{old, component(t, table, "qdrant")}
+	path := writeBase(t, t.TempDir(), base)
+
+	out, err := runTool(t, "build", "--from", path, "--serial", "4", "--valid-until", "180d")
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if got := component(t, parse(t, out), "crush"); !reflect.DeepEqual(got, old) {
+		t.Errorf("an unmoved pin changed: got %+v, want the base's %+v", got, old)
+	}
+
+	out, err = runTool(t, "build", "--from", path, "--serial", "4", "--valid-until", "180d", "--move", "crush")
+	if err != nil {
+		t.Fatalf("build --move crush: %v", err)
+	}
+	if got := component(t, parse(t, out), "crush"); !reflect.DeepEqual(got, vetted) {
+		t.Errorf("a moved pin is %+v, want this build's vetted %+v", got, vetted)
+	}
+}
+
+// TestBuildFromDropsAComponentThisBuildNoLongerNames: a host running this build
+// refuses a manifest naming a component its table lacks, so the common subset
+// excludes it. An older binary that knows it falls back to its compiled-in pin.
+func TestBuildFromDropsAComponentThisBuildNoLongerNames(t *testing.T) {
+	table := manifest.FromTable(3, futureExpiry())
+	base := manifest.FromTable(3, futureExpiry())
+	base.Components = []manifest.Component{
+		component(t, table, "qdrant"),
+		{ID: "backend-retired", Registry: "docker.io", Shape: "rolling_digest", Ref: "docker.io/x/y@sha256:00"},
+	}
+	path := writeBase(t, t.TempDir(), base)
+
+	out, err := runTool(t, "build", "--from", path, "--serial", "4", "--valid-until", "180d")
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if got := ids(t, out); strings.Join(got, ",") != "qdrant" {
+		t.Errorf("build --from emitted %v, want only qdrant", got)
+	}
+}
+
+// writeBase writes doc as a previous serial's pins.json, signed by a throwaway key
+// the tool's verification key is pointed at, and returns its path. The signature
+// sits beside it as base-pins.json.sig, where build looks by default.
+func writeBase(t *testing.T, dir string, doc manifest.Document) string {
+	t.Helper()
+	data, err := manifest.Marshal(doc)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	path := filepath.Join(dir, "base-pins.json")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("write base: %v", err)
+	}
+	trustNewKeySigning(t, path, data)
+	return path
+}
+
+// trustNewKeySigning signs data with a throwaway key, points verifyKey at it for the
+// test, and writes path+".sig" the way `sign` does.
+func trustNewKeySigning(t *testing.T, path string, data []byte) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	sig, err := manifest.Sign(priv, data)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	old := verifyKey
+	verifyKey = func() ed25519.PublicKey { return pub }
+	t.Cleanup(func() { verifyKey = old })
+	if err := os.WriteFile(path+".sig", []byte(hex.EncodeToString(sig)+"\n"), 0o644); err != nil {
+		t.Fatalf("write sig: %v", err)
+	}
+}
+
+// TestBuildFromRefusesABaseWhoseSignatureDoesNotVerify: the operator signs build's
+// output offline, so an unverified base would launder a tampered pin (a wrong digest,
+// checksum or floor) into a genuinely signed manifest. A base changed after signing,
+// one signed by a key the tool does not trust and one with no signature are each
+// refused, and the explicit --from-sig path is honoured.
+func TestBuildFromRefusesABaseWhoseSignatureDoesNotVerify(t *testing.T) {
+	args := func(path string, extra ...string) []string {
+		return append([]string{"build", "--from", path, "--serial", "4", "--valid-until", "180d"}, extra...)
+	}
+
+	t.Run("tampered base", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		data, _ := os.ReadFile(path)
+		data = bytes.Replace(data, []byte(`"qdrant"`), []byte(`"qdrent"`), 1)
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runTool(t, args(path)...)
+		if err == nil || !strings.Contains(err.Error(), "signature") {
+			t.Errorf("build accepted a base that changed after signing: err=%v\n%s", err, out)
+		}
+	})
+	t.Run("signed by an untrusted key", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		data, _ := os.ReadFile(path)
+		trustNewKeySigning(t, filepath.Join(t.TempDir(), "unused.json"), data) // verifyKey moves to a key that did not sign path
+		if _, err := runTool(t, args(path)...); err == nil {
+			t.Error("build accepted a base whose signature the compiled-in key does not verify")
+		}
+	})
+	t.Run("no signature", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		if err := os.Remove(path + ".sig"); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runTool(t, args(path)...)
+		if err == nil || !strings.Contains(err.Error(), "signature") {
+			t.Errorf("build accepted a base with no signature: err=%v\n%s", err, out)
+		}
+	})
+	t.Run("explicit --from-sig", func(t *testing.T) {
+		path := writeBase(t, t.TempDir(), manifest.FromTable(3, futureExpiry()))
+		moved := filepath.Join(t.TempDir(), "elsewhere.sig")
+		if err := os.Rename(path+".sig", moved); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runTool(t, args(path)...); err == nil {
+			t.Error("build found a signature that is not beside the base")
+		}
+		if _, err := runTool(t, args(path, "--from-sig", moved)...); err != nil {
+			t.Errorf("build refused a base with a valid --from-sig: %v", err)
+		}
+	})
+}
+
+// TestBuildFromSetsTheBuildFieldsFresh: villa_version and villa_checksum name the
+// build that produced a manifest. Carrying the base's would claim the pins were
+// vetted with a release they were not, so build never copies them.
+func TestBuildFromSetsTheBuildFieldsFresh(t *testing.T) {
+	base := manifest.FromTable(3, futureExpiry())
+	base.VillaVersion, base.VillaChecksum = "v1.0.0", strings.Repeat("a", 64)
+	path := writeBase(t, t.TempDir(), base)
+	out, err := runTool(t, "build", "--from", path, "--serial", "4", "--valid-until", "180d")
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if doc := parse(t, out); doc.VillaVersion != "" || doc.VillaChecksum != "" {
+		t.Errorf("build copied the base's build fields: %q %q", doc.VillaVersion, doc.VillaChecksum)
+	}
+}
+
+// parse decodes a built manifest from the tool's stdout.
+func parse(t *testing.T, out string) manifest.Document {
+	t.Helper()
+	doc, err := manifest.Parse([]byte(out))
+	if err != nil {
+		t.Fatalf("parse built manifest: %v\n%s", err, out)
+	}
+	return doc
+}
+
+// ids lists a built manifest's component ids in order.
+func ids(t *testing.T, out string) []string {
+	t.Helper()
+	var got []string
+	for _, c := range parse(t, out).Components {
+		got = append(got, c.ID)
+	}
+	return got
+}
+
+// component returns one row of doc, failing the test when doc does not name id.
+func component(t *testing.T, doc manifest.Document, id string) manifest.Component {
+	t.Helper()
+	for _, c := range doc.Components {
+		if c.ID == id {
+			return c
+		}
+	}
+	t.Fatalf("no component %q", id)
+	return manifest.Component{}
 }
 
 // TestValidUntilAcceptsDays exists because the window is measured in MONTHS and
@@ -212,15 +464,12 @@ func TestBuildRefusesAZeroSerialAndAMissingExpiry(t *testing.T) {
 // calendar arithmetic to pick a date, which is the chore that ends in a six-DAY
 // window when six months was meant.
 func TestValidUntilAcceptsDays(t *testing.T) {
-	out, err := runTool(t, "build", "--serial", "1", "--valid-until", "180d")
+	base := writeBase(t, t.TempDir(), manifest.FromTable(1, futureExpiry()))
+	out, err := runTool(t, "build", "--from", base, "--serial", "2", "--valid-until", "180d")
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	doc, err := manifest.Parse([]byte(out))
-	if err != nil {
-		t.Fatalf("parse built manifest: %v", err)
-	}
-	if doc.ValidUntil == "" {
+	if doc := parse(t, out); doc.ValidUntil == "" {
 		t.Error("the built manifest carries no expiry")
 	}
 }
