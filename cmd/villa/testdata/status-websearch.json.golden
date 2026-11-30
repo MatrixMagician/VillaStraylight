@@ -129,7 +129,7 @@
   "no_telemetry": "no telemetry; outbound = image/model pulls only",
   "overall": "PASS",
   "backend": "rocm",
-  "image": "docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5474b7aaf0c4fab5632527f5fb4eef5c4a9f7e8eed8045fd20fc79bb1",
+  "image": "docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:5fcbd4a8fce38151731170a8f90dcb9bc2ae48b1d439ba621fd3d8896e31f3ce",
   "rocm_readiness": "unknown",
   "model": "qwen3",
   "web_search": {
