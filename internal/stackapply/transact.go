@@ -185,7 +185,7 @@ func Transact(d TxDeps, change Change) Outcome {
 	}
 	// A removal alone changes nothing the proof drives: it is housekeeping the
 	// config already demanded. A migration is proven even with no unit changed.
-	if len(applied.Changed) == 0 && prior.RemovedBackend == "" {
+	if len(applied.Changed) == 0 && !applied.SettingsChanged && prior.RemovedBackend == "" {
 		return Outcome{NoOp: true}
 	}
 	// The proven service is restarted whether or not its own unit changed or it was
@@ -235,6 +235,13 @@ func RestartChanged(applied Applied, always []string, isActive func(string) (str
 			continue
 		}
 		if err := try(svc); err != nil {
+			return restarted, err
+		}
+	}
+	// A rewritten settings.yml follows the changed-unit rule for villa-searxng (#456).
+	if applied.SettingsChanged && !slices.Contains(restarted, searxngService) &&
+		(slices.Contains(always, searxngService) || running(isActive, searxngService)) {
+		if err := try(searxngService); err != nil {
 			return restarted, err
 		}
 	}

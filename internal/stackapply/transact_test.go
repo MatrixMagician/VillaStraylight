@@ -23,16 +23,17 @@ const provenService = "villa-llama.service"
 // txFake records every host call in order. Its zero knobs are a clean cutover of
 // villa-llama plus one running resident.
 type txFake struct {
-	calls    []string
-	saved    []config.VillaConfig
-	proved   []string
-	prior    config.VillaConfig
-	units    map[string]string // what Capture returns
-	changed  []string          // what Apply reports as written
-	removed  []string          // what Apply reports as removed
-	stopped  []string          // what Apply reports as stopped, even when it fails
-	states   map[string]string // IsActive answers; absent = "active"
-	stateErr map[string]error  // IsActive cannot read the state of these services
+	calls           []string
+	saved           []config.VillaConfig
+	proved          []string
+	prior           config.VillaConfig
+	units           map[string]string // what Capture returns
+	changed         []string          // what Apply reports as written
+	removed         []string          // what Apply reports as removed
+	settingsChanged bool              // whether Apply reports a rewritten settings.yml
+	stopped         []string          // what Apply reports as stopped, even when it fails
+	states          map[string]string // IsActive answers; absent = "active"
+	stateErr        map[string]error  // IsActive cannot read the state of these services
 
 	lockErr, loadErr, captureErr, saveErr, applyErr error
 	restoreErr, reloadErr                           error
@@ -79,7 +80,7 @@ func (f *txFake) deps() TxDeps {
 			if f.applyErr != nil {
 				return Applied{Stopped: f.stopped}, f.applyErr
 			}
-			out := Applied{Stopped: f.stopped}
+			out := Applied{Stopped: f.stopped, SettingsChanged: f.settingsChanged}
 			for _, n := range f.changed {
 				out.Changed = append(out.Changed, orchestrate.Unit{Name: n})
 			}
@@ -477,4 +478,17 @@ func TestMigrateRemovedBackendIsANoOpWithoutOne(t *testing.T) {
 		t.Fatalf("Outcome = %+v, want NoOp", o)
 	}
 	wantCalls(t, f, "lock", "load")
+}
+
+// TestTransactRestartsSearxngWhenOnlyItsSettingsChanged: a settings.yml change with no
+// unit change is not a no-op; the running villa-searxng restarts through the frame's
+// own restart rule (#456).
+func TestTransactRestartsSearxngWhenOnlyItsSettingsChanged(t *testing.T) {
+	f := newTxFake()
+	f.changed = nil
+	f.settingsChanged = true
+	o := Transact(f.deps(), toRocm)
+	if !o.Switched || f.restarts["villa-searxng.service"] != 1 {
+		t.Errorf("outcome %+v restarts %v, want Switched with villa-searxng restarted once", o, f.restarts)
+	}
 }
