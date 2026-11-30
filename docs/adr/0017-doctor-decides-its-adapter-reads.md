@@ -77,6 +77,14 @@ found three faults, recorded below.
   within `scrapeClientTTL` (1 s), under the 2.5 s poll, so the key written by
   `villa up` still reaches the next scrape (#253).
 
+**Amendment, 2026-11-30 (#458): a fifth preflight binding, `RunLingerChecks`.**
+`liveDoctorDeps` also binds `preflight.RunLinger`, the PRE-03 check `villa
+preflight` runs, so doctor reports user lingering with the same WARN and the same
+remediation text. It is unconditional, like the networks finding, because every stack
+stops at logout without lingering. It is a seam because the check reads `loginctl`.
+Doctor only reads: it never runs `loginctl enable-linger`. The report's schema
+version is 18.
+
 ## Rejected
 
 **A `Host` interface with `ReadUnit`, `Hash` and the rest as methods.** It is the

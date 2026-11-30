@@ -31,6 +31,13 @@ func liveLingerDeps() lingerDeps {
 	}
 }
 
+// RunLinger runs PRE-03 against the real host. It is the one entry `villa doctor`
+// binds (ADR-0017), so doctor and `villa preflight` read lingering through the same
+// check and cannot disagree. Read-only: neither ever runs `loginctl enable-linger`.
+func RunLinger() []CheckResult {
+	return []CheckResult{checkLinger(liveLingerDeps())}
+}
+
 // checkLinger is PRE-03 (always WARN): user lingering keeps the rootless
 // user manager (and thus the Quadlet-managed services) running across logout /
 // reboot. Without it the stack stops when the user logs out — a boot-survival
