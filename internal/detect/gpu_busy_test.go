@@ -3,8 +3,61 @@ package detect
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// kfdProcFixture makes a kfd proc dir with one directory per fake PID, beside a
+// drm root whose gpu_busy_percent reads 100.
+func kfdProcFixture(t *testing.T, pids ...string) (drm, kfd string) {
+	t.Helper()
+	drm = t.TempDir()
+	if err := os.WriteFile(filepath.Join(drm, "gpu_busy_percent"), []byte("100\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kfd = t.TempDir()
+	for _, p := range pids {
+		if err := os.Mkdir(filepath.Join(kfd, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return drm, kfd
+}
+
+// TestGPUBusyPercentUnknownBesideSecondKFDProcess guards #491: with two KFD
+// processes listed the 100% reading is a sensor artifact, so the answer is a typed
+// Unknown whose reason names the count and why, never the number.
+func TestGPUBusyPercentUnknownBesideSecondKFDProcess(t *testing.T) {
+	drm, kfd := kfdProcFixture(t, "101", "202")
+	got := gpuBusyPercentWithKFD(drm, kfd)
+	if got.Known {
+		t.Fatalf("Known=true (%d), want Unknown beside a second KFD process", got.Value)
+	}
+	for _, want := range []string{"2 ROCm processes share the GPU", "#491"} {
+		if !strings.Contains(got.Source, want) {
+			t.Errorf("reason %q lacks %q", got.Source, want)
+		}
+	}
+}
+
+// TestGPUBusyPercentSingleKFDProcessReadsSysfs guards that one KFD process keeps
+// today's reading.
+func TestGPUBusyPercentSingleKFDProcessReadsSysfs(t *testing.T) {
+	drm, kfd := kfdProcFixture(t, "101")
+	if got := gpuBusyPercentWithKFD(drm, kfd); !got.Known || got.Value != 100 {
+		t.Errorf("got %+v, want Known 100 from sysfs", got)
+	}
+}
+
+// TestGPUBusyPercentMissingKFDDirReadsSysfs guards that an absent or unreadable
+// kfd proc dir leaves the reading unchanged.
+func TestGPUBusyPercentMissingKFDDirReadsSysfs(t *testing.T) {
+	drm, _ := kfdProcFixture(t)
+	missing := filepath.Join(t.TempDir(), "nope")
+	if got := gpuBusyPercentWithKFD(drm, missing); !got.Known || got.Value != 100 {
+		t.Errorf("got %+v, want Known 100 from sysfs", got)
+	}
+}
 
 // TestGPUBusyPercentFromFixture reads the flat-fixture gpu_busy_percent ("37") via
 // the same flat-root fallback the memory readers use, asserting KnownInt(37) (

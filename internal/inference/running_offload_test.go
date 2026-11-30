@@ -110,6 +110,29 @@ func TestRunningServerBusyFoldPreservesContract(t *testing.T) {
 	}
 }
 
+// TestRunningServerROCmUnknownBusyBesideSecondProcess guards #491: a busy reading
+// that detect reports Unknown (several KFD processes share the GPU) is skipped by the
+// fold, so the verdict is exactly the one without any busy reading.
+func TestRunningServerROCmUnknownBusyBesideSecondProcess(t *testing.T) {
+	drm := t.TempDir()
+	if err := os.WriteFile(filepath.Join(drm, "mem_info_gtt_used"), []byte("23068672000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	base := RunningOffloadInput{
+		JournalText:  readFixture(t, "load_tensors_rocm.txt"),
+		GTTUsedBytes: detect.GTTUsedBytesForTest(drm),
+		WeightBytes:  testWeightBytes,
+		Markers:      rocmMarkersForTest(t),
+	}
+	want := RunningOffloadVerdict(base)
+	withUnknown := base
+	withUnknown.GPUBusyPercent = detect.UnknownInt("2 ROCm processes share the GPU (#491)", "")
+	got := RunningOffloadVerdict(withUnknown)
+	if got.Status != want.Status || got.Detail != want.Detail {
+		t.Errorf("Unknown busy changed the verdict: got %s %q, want %s %q", got.Status, got.Detail, want.Status, want.Detail)
+	}
+}
+
 // rocmMarkersForTest resolves the ROCm residency descriptor through BackendFor so the
 // running-path ROCm cases key on the real backend-owned markers (ROCm0 / fault string).
 func rocmMarkersForTest(t *testing.T) ResidencyMarkers {

@@ -1651,7 +1651,7 @@
       badge.textContent = "Unavailable";
       busyRow.appendChild(badge);
       gpuBody.appendChild(busyRow);
-      gpuBody.appendChild(mutedP("GPU utilization isn't reliably reported on this hardware."));
+      gpuBody.appendChild(mutedP(g.busy_reason || "GPU utilization isn't reliably reported on this hardware."));
     }
 
     // amdgpu hwmon sensors: each row appears only when its own reading is available.
