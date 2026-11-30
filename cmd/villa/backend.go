@@ -146,7 +146,10 @@ func liveResidencyDeps(c inference.Client) residency.Deps {
 		// The INVOCATION-scoped journal (ResidencyJournal), never the whole-unit
 		// journal, whose oldest bytes are stale prior-start output.
 		Journal: orchestrate.NewSystemd().ResidencyJournal,
-		Fold:    inference.RunningOffloadVerdict,
+		// A crashed or crash-looping unit ends the ready wait as a FAIL naming its
+		// last journal line, rather than a full-window timeout (#446).
+		UnitState: orchestrate.NewSystemd().UnitState,
+		Fold:      inference.RunningOffloadVerdict,
 	}
 }
 

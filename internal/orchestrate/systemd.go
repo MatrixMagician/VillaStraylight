@@ -161,6 +161,35 @@ func (s Systemd) IsActive(service string) (string, error) {
 	return state, nil
 }
 
+// UnitState reads a user service's ActiveState and its auto-restart count in one
+// exec: `systemctl --user show -p ActiveState -p NRestarts <service>`. It is the
+// residency ready wait's crash detector (#446): `failed` is a unit that gave up, and
+// a rising NRestarts is a unit systemd keeps restarting, which reads `activating`
+// between restarts and never `failed`. NRestarts counts only the manager's own
+// restarts, so a `systemctl restart` the swap itself ran does not move it. A missing
+// tool, a failed show or an output with no ActiveState is not ok: the caller treats
+// that as an absent signal, never as a state. A missing NRestarts (an old manager)
+// reads as zero.
+func (s Systemd) UnitState(service string) (state string, restarts int, ok bool) {
+	out, found, clean := s.runCmd("systemctl", "--user", "show", "-p", "ActiveState", "-p", "NRestarts", service)
+	if !found || !clean {
+		return "", 0, false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		key, val, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch key {
+		case "ActiveState":
+			state = val
+		case "NRestarts":
+			restarts, _ = strconv.Atoi(val)
+		}
+	}
+	if state == "" {
+		return "", 0, false
+	}
+	return state, restarts, true
+}
+
 // EnableLinger enables user lingering so the rootless user manager (and the
 // Quadlet services) survive logout/reboot: `loginctl enable-linger <user>` (
 // consent step).

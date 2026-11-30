@@ -94,6 +94,7 @@ func liveImageProof(ctx context.Context, cfg config.VillaConfig) inference.Verdi
 		GPUBusy:    detect.GPUBusyPercent,
 		GTTUsed:    detect.GTTUsedBytes,
 		Journal:    orchestrate.NewSystemd().ResidencyJournal,
+		UnitState:  orchestrate.NewSystemd().UnitState,
 		Fold:       inference.ImageOffloadVerdict,
 	}, imageProofTarget(img))
 }
