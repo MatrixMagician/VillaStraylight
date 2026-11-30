@@ -196,30 +196,54 @@ new pin's floors before mutating anything.
 
 ### 5. Build the manifest
 
-Generate it from the compiled-in table rather than writing one by hand: every id,
-registry and shape is then correct by construction, and the allowlist check has
-nothing to catch except the values you deliberately changed:
+Build it from the previous serial, never from the whole compiled-in table. Every
+villa from v1.11 on fetches the same `releases/latest` manifest, and
+`manifest.CheckAllowlist` refuses the whole document over one component the
+binary's table lacks, so a manifest naming a component newer than some supported
+villa reports REJECT on every such host. The previous serial is the set every
+supported binary already accepts (ADR-0053).
+
+Build the tool from the commit whose table carries the pins you vetted in step 4,
+fetch the published manifest, and name each pin that moves:
 
 ```bash
 go build -o villa-manifest-sign ./cmd/villa-manifest-sign
-./villa-manifest-sign build --serial 3 --valid-until 180d > pins.json
+gh release download --repo MatrixMagician/VillaStraylight --pattern pins.json --dir prev
+./villa-manifest-sign build --from prev/pins.json --serial 4 --valid-until 180d \
+    --move open-webui --move qdrant > pins.json
 ```
+
+`build --from`:
+
+- emits exactly the base's components, in the base's order. It never adds one.
+- carries each base row verbatim, except a component named with `--move`, which
+  takes this build's vetted row (pin, version, checksum, floors). `--move` of a
+  component the base does not name is refused.
+- drops a base component this build's table no longer names, and says so: a host
+  on this build would refuse it, and an older host falls back to its compiled-in
+  pin.
+- prints a `kept` line for each carried pin this build vets differently. That is
+  a prompt to decide, not an error. Read the next section before you `--move` it.
+- refuses a serial that is not above the base's, and runs the allowlist check on
+  its output.
+
+Do not edit the output by hand. A value that should move belongs in the table of
+the build you run, where step 4 put it.
 
 `--valid-until` takes an RFC3339 timestamp or a bare day count (`180d`). The day
 form exists because the window is measured in months and Go durations top out at
 hours; doing calendar arithmetic by hand is how a six-**day** window ships when six
 months was meant.
 
-The manifest is the serialised form of the compiled-in pin table. Per component it
-carries the component id, the pin shape (`version_tag` / `rolling_digest` /
-`checksummed_asset`), the pin value, the registry host, and floors where the
-component has them. Plus, at document level:
+Per component the manifest carries the component id, the pin shape (`version_tag`
+/ `rolling_digest` / `checksummed_asset`), the pin value, the registry host, and
+floors where the component has them. Plus, at document level:
 
 - **`serial`**, a monotonically increasing integer. Villa refuses a manifest whose
   serial is below the last one it saw, so this is the anti-downgrade floor.
   **Allocate it as a simple counter and never reuse or regress it**; if two
   manifests ever share a serial, the newer one is unusable on any host that saw
-  the older. `build` refuses a zero serial: zero means "no floor".
+  the older. `build` refuses a serial at or below the base's.
 - **`valid_until`**, after which villa treats the manifest as **absent** and falls
   back to compiled-in pins. `build` refuses to omit it: a manifest with no expiry
   can be frozen and served forever.
@@ -232,8 +256,7 @@ strictly on-command, a user with a lapsed manifest gets no signal at all and has
 to think to run `--check` to discover why. The window length is a user-visible
 safety parameter, not hygiene.
 
-Edit the generated `pins.json` to carry the pins you re-vetted in step 4, then
-check it before signing:
+Check it before signing:
 
 ```bash
 ./villa-manifest-sign check pins.json
@@ -246,6 +269,22 @@ URL template. A manifest that violates this is refused on **every** host, so
 not the first, fixing one refusal per round trip is how the sixth one ships.
 
 `check` needs no key, so you can iterate on a draft without one.
+
+#### A pin that needs a newer render
+
+A manifest carries only pins every supported villa can run with the render it
+already has. A pin whose value changed together with villa's render never goes in
+a manifest. Crush v0.101.0 is the example: it added four subagent tools, and only
+the release carrying #436 lists them in the sandbox's `disabled_tools`. A manifest
+naming it would be accepted by v1.11 to v1.19, and `villa update agent` would
+install it there with those tools enabled.
+
+Such a pin reaches hosts only through a villa release: commit it to the
+compiled-in table and ship the release. Leave it out of `--move`; `build` keeps
+printing its `kept` line, which is expected. A host on the new release runs the
+new pin from its table, and `villa update --check` reports the older manifest
+value as `manifest_behind` rather than offering it. A new component follows the
+same path, and `build --from` cannot add one.
 
 ### 6. Sign it, offline
 
