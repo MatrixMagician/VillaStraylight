@@ -7,7 +7,11 @@ to a strictly-local vector stack: `villa-qdrant` (the vector store), `villa-embe
 its candidate chunks with `bge-reranker-v2-m3`; see
 [Hybrid search and the reranker](#hybrid-search-and-the-reranker)) and
 `villa-extract` (Apache Tika with OCR, turning an uploaded document into the text
-that gets embedded; see [Document extraction](#document-extraction)). Memory
+that gets embedded; see [Document extraction](#document-extraction)).
+`villa-embed` and `villa-rerank` run on the CPU: their units get no GPU device.
+Their pinned image is the `vulkan-radv` tag of the kyuz0 Strix Halo toolbox, used
+for its `llama-server` binary. The tag is the image's name, not a GPU runtime
+(ADR-0048). Memory
 is **off by default** and opt-in per install. When you enable it, `villa` regenerates
 the Open WebUI container unit with the memory/RAG environment block (see
 [Offline-lockdown environment](#offline-lockdown-environment)) and reconciles the stack.

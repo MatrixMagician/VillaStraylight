@@ -40,10 +40,10 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). The trust boundary, e
 ## Requirements
 
 - **Go 1.26+** to build the `villa` binary (see `go.mod`).
-- **Fedora Workstation 44 or 45** on **AMD Strix Halo (gfx1151)**, the only supported host platform for v1. Tested set: Fedora 44 and 45 (45 on kernel 7.3.3, Podman 6.1.3, crun 1.31; on 45 the preflight and doctor checks, `verify search/memory/agent`, the Vulkan backend flip, backup/restore and the krun task VM were run, while voice, image generation, the reranker and the extractor were not re-proven there). The architecture leaves room for a future macOS/Apple-Silicon backend, but it is not yet implemented.
+- **Fedora Workstation 44 or 45** on **AMD Strix Halo (gfx1151)**, the only supported host platform for v1. Tested set: Fedora 44 and 45 (45 on kernel 7.3.3, Podman 6.1.3, crun 1.31; on 45 the preflight and doctor checks, `verify search/memory/agent`, backup/restore and the krun task VM were run, while voice, image generation, the reranker and the extractor were not re-proven there). The architecture leaves room for a future macOS/Apple-Silicon backend, but it is not yet implemented.
 - **Podman v5 or v6 (rootless)** with the user socket enabled (`systemctl --user enable --now podman.socket`): `villa` drives the AI stack through rootless Podman Quadlet/systemd units, not Docker. `villa preflight` warns on a Podman major newer than 6.
 - A **ROCm/HIP** capable GPU stack for the inference backend (ROCm 10.0, the only one, ADR-0048), with `HSA_OVERRIDE_GFX_VERSION=11.5.1` in the runtime environment: the ROCm preflight gate refuses bring-up if it is absent. ROCm also expects a kernel and `linux-firmware` at or above the pinned floors (`villa preflight --backend rocm` reports both).
-- A **Vulkan RADV** capable GPU stack (Mesa). `villa preflight` checks for it (`PRE-01`), and the optional speech-to-text and image services run on it. It is not an inference backend.
+- A **Vulkan RADV** ICD (Mesa). `villa preflight` still checks for it (`PRE-01`). No service runs on Vulkan: speech-to-text and image generation run on ROCm 10.0 too (ADR-0052).
 
 `villa preflight` checks these host requirements (Vulkan ICD + iGPU enumeration, Podman rootless readiness, SELinux/linger state, and disk/memory floors) and tells you what is missing before you install anything.
 
@@ -245,8 +245,12 @@ villa verify search                    # negative-control-first, inverse-framed 
 
 ```bash
 villa install --voice                  # opt into voice: pre-stage the whisper model, render villa-stt (whisper.cpp
-                                       # on Vulkan) and villa-tts (Kokoro on the CPU), wire Open WebUI's voice
+                                       # on ROCm 10.0) and villa-tts (Kokoro on the CPU), wire Open WebUI's voice
                                        # input and read-aloud, and prove a spoken round trip. Persists voice_enabled.
+                                       # The villa-stt image is built on this host when it is absent (ADR-0052):
+                                       # a podman build that reaches AMD's ROCm repository, the Fedora mirrors
+                                       # and github.com.
+villa build voice                      # rebuild the villa-stt image and move the running unit onto it, proven
 villa verify voice                     # speak a fixed sentence on villa-tts, transcribe it on villa-stt, compare
 ```
 

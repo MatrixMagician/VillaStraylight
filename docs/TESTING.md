@@ -334,7 +334,9 @@ above so a scripted caller can tell an interrupt from a BLOCK. See
 model actually loaded onto the iGPU rather than silently falling back to CPU.
 These tests drive frozen fixtures rather than a live server:
 
-- `offload_test.go` runs `scrapeOffloadLog` against captured `*.stderr` fixtures:
+- `offload_test.go` runs `scrapeOffloadLog` against captured `*.stderr` fixtures.
+  The RADV and `llvmpipe` fixtures are left from the removed Vulkan backend
+  (ADR-0048) and still exercise the scrape:
   a RADV `offloaded N/N` line → **PASS**; an `llvmpipe` (software renderer) line
   → **FAIL**; `offloaded 0` → **FAIL**; an empty/truncated log → **Unknown**
   (degrades to WARN, never a false FAIL). A sysfs-delta variant reads
