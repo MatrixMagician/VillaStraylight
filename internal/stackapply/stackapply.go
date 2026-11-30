@@ -110,14 +110,27 @@ func Render(d Deps, cfg config.VillaConfig) ([]orchestrate.Unit, error) {
 	return units, nil
 }
 
-// Plan renders cfg and reconciles it against the unit dir, writing nothing: the
+// Plan renders cfg, refuses what Apply would refuse on an image the host lacks
+// (checkImages, #498), and reconciles against the unit dir, writing nothing: the
 // --dry-run preview, and the unit set a transaction captures before it mutates.
 func Plan(d Deps, cfg config.VillaConfig) (orchestrate.Plan, error) {
 	units, err := Render(d, cfg)
 	if err != nil {
 		return orchestrate.Plan{}, err
 	}
+	if err := checkImages(d, units); err != nil {
+		return orchestrate.Plan{}, err
+	}
 	return reconcile(d, units)
+}
+
+// checkImages runs the CheckImages seam when it is wired. Plan and Apply share it, so
+// a preview and the real apply refuse in the same words.
+func checkImages(d Deps, units []orchestrate.Unit) error {
+	if d.CheckImages == nil {
+		return nil
+	}
+	return d.CheckImages(units)
 }
 
 // reconcile diffs rendered units against the unit dir.
@@ -174,10 +187,8 @@ func Apply(d Deps, cfg config.VillaConfig) (Applied, error) {
 	// Refused before anything is stopped or written: a unit naming an image the host
 	// lacks would fail at its next start, and on a running service that start is
 	// this apply's restart.
-	if d.CheckImages != nil {
-		if err := d.CheckImages(units); err != nil {
-			return Applied{}, err
-		}
+	if err := checkImages(d, units); err != nil {
+		return Applied{}, err
 	}
 	plan, err := reconcile(d, units)
 	if err != nil {

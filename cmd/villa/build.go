@@ -192,16 +192,30 @@ func liveServiceBuildDeps() serviceBuildDeps {
 	}
 }
 
-// livePodmanImageExists asks podman whether the store holds ref. Exit 1 is
-// "absent"; any other failure is an error, never a guess either way.
+// livePodmanImageExists asks podman whether the store holds ref; the verdict is
+// classifyImageExists'.
 func livePodmanImageExists(ref string) (bool, error) {
-	err := exec.Command("podman", "image", "exists", ref).Run() // fixed args, no shell
+	var stderr bytes.Buffer
+	cmd := exec.Command("podman", "image", "exists", ref) // fixed args, no shell
+	cmd.Stderr = &stderr
+	return classifyImageExists(ref, cmd.Run(), stderr.String())
+}
+
+// classifyImageExists reads one `podman image exists` result. A held image exits 0. An
+// absent one exits 1 with nothing on stderr. Podman also exits 1 when it cannot load
+// its configuration, but then it prints the reason on stderr, so an exit 1 that said
+// anything is a podman error and never "absent" (#498). Any other failure is an error
+// too: never a guess either way.
+func classifyImageExists(ref string, err error, stderr string) (bool, error) {
 	var exit *exec.ExitError
+	text := strings.TrimSpace(stderr)
 	switch {
 	case err == nil:
 		return true, nil
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
+	case errors.As(err, &exit) && exit.ExitCode() == 1 && text == "":
 		return false, nil
+	case text != "":
+		return false, fmt.Errorf("podman image exists %s: %s", ref, text)
 	}
 	return false, fmt.Errorf("podman image exists %s: %w", ref, err)
 }
@@ -316,7 +330,7 @@ func checkBuiltImages(units []orchestrate.Unit, exists func(ref string) (bool, e
 	for _, b := range builtImagesIn(units) {
 		held, err := exists(b.ref)
 		if err != nil {
-			return fmt.Errorf("refusing to write units: cannot read whether %s, which %s names, is in this host's image store: %w", b.ref, b.unit, err)
+			return fmt.Errorf("refusing to write units: podman could not say whether %s, which %s names, is in this host's image store (a podman problem, not a missing build; check `podman info`): %w", b.ref, b.unit, err)
 		}
 		if !held {
 			missing = append(missing, b)
