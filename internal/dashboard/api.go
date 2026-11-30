@@ -203,6 +203,9 @@ type gpuView struct {
 	// shows the gray "Unavailable" badge + "GPU utilization isn't reliably reported on
 	// this hardware." rather than a confident wrong number.
 	BusyAvailable bool `json:"busy_available"`
+	// BusyReason is why the reading is unavailable (append-only, omitted when
+	// available), e.g. a second ROCm process pinning the sensor at 100% (#491).
+	BusyReason string `json:"busy_reason,omitempty"`
 	// TempC is the amdgpu edge temperature in degrees Celsius (one decimal); only
 	// meaningful when TempAvailable. PowerW is the average socket power in watts and
 	// ClockMHz the shader clock; each has its own availability flag so an unreadable
@@ -232,6 +235,9 @@ func (s *Server) handleGPU(w http.ResponseWriter, _ *http.Request) {
 		MemEnvelopeKnown: env.Known,
 		BusyPercent:      busy.Value,
 		BusyAvailable:    busy.Known,
+	}
+	if !busy.Known {
+		view.BusyReason = busy.Source
 	}
 	if hw.TempMilliC.Known {
 		view.TempC, view.TempAvailable = math.Round(float64(hw.TempMilliC.Value)/100)/10, true

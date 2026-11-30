@@ -213,6 +213,9 @@ func TestHandleGPUMemoryFirst(t *testing.T) {
 	if v.BusyAvailable {
 		t.Errorf("BusyAvailable=true on an Unknown busy reader, want false (typed-Unknown)")
 	}
+	if v.BusyReason != "gpu_busy_percent not found" {
+		t.Errorf("BusyReason = %q, want the reader's reason carried to the API (#491)", v.BusyReason)
+	}
 }
 
 // TestHandleGPUBusyKnown asserts a Known busy% surfaces as BusyAvailable=true + the value.

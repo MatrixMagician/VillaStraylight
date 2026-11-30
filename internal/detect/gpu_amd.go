@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -421,7 +422,29 @@ func parseROCmGPUAgent(rocminfoOutput string) (name, gfxID Str) {
 // it degrades to typed-Unknown ("Unavailable" in the panel) on a missing/garbage file
 // rather than ever fabricating a number. It inherits the vendor-0x1002 discovery
 // (never card0) + typed-Unknown shape from the memory readers' seam.
-func GPUBusyPercent() Int { return gpuBusyPercent(liveDRMRoot) }
+func GPUBusyPercent() Int { return gpuBusyPercentWithKFD(liveDRMRoot, liveKFDProcRoot) }
+
+// liveKFDProcRoot lists one directory per live KFD (ROCm) process.
+const liveKFDProcRoot = "/sys/class/kfd/kfd/proc"
+
+// gpuBusyPercentWithKFD is gpuBusyPercent with the #491 guard: on gfx1151 a second
+// KFD process that has done GPU work pins gpu_busy_percent at 100% until it exits,
+// so beside more than one the reading is a typed Unknown naming the count. An absent
+// or unreadable kfdProcRoot leaves the sysfs reading unchanged.
+func gpuBusyPercentWithKFD(drmRoot, kfdProcRoot string) Int {
+	if entries, err := os.ReadDir(kfdProcRoot); err == nil {
+		n := 0
+		for _, e := range entries {
+			if e.IsDir() {
+				n++
+			}
+		}
+		if n > 1 {
+			return UnknownInt(fmt.Sprintf("%d ROCm processes share the GPU; gpu_busy_percent reads 100%% at rest beside a second one (#491)", n), "")
+		}
+	}
+	return gpuBusyPercent(drmRoot)
+}
 
 // GPUBusyPercentForTest exposes gpuBusyPercent against an INJECTED drmRoot so a
 // sibling/dashboard test can read a busy% fixture through the real seam, mirroring
