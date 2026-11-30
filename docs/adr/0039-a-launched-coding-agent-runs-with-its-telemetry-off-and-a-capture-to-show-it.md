@@ -83,6 +83,11 @@ Qdrant reported telemetry on every memory install from v1.3 to v1.17.1 because n
   rejected: it needs its own design interview (#377), and the per-bump capture stays
   valuable either way.
 
+  > **Decided by [ADR-0054](0054-a-launched-coding-agent-keeps-its-route-off-box.md).**
+  > The interview compared a network-less user namespace, the task sandbox and this
+  > ADR's contract plus capture, and chose the last. No no-route launch is built, so
+  > the per-bump capture named under Consequences stays necessary.
+
 ## Evidence
 
 `docs/prototype/qwen-code/RESULTS.md`, sections "Egress" and "Interactive mode (#373)";
