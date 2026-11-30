@@ -543,3 +543,22 @@ func TestAnApplyNamingAnAbsentImageWritesNothing(t *testing.T) {
 		t.Errorf("CheckImages saw %v, want every rendered unit", checked)
 	}
 }
+
+// TestPlanRunsTheImageCheckApplyRuns: the --dry-run preview refuses exactly what Apply
+// refuses (#498), so `villa up --dry-run` cannot exit 0 on a stack the real `villa up`
+// would refuse. The check is handed every rendered unit and nothing is written.
+func TestPlanRunsTheImageCheckApplyRuns(t *testing.T) {
+	h := &host{changed: true}
+	d := h.deps()
+	d.CheckImages = func([]orchestrate.Unit) error { return errors.New("absent image; run `villa build voice`") }
+
+	_, err := Plan(d, config.VillaConfig{Model: "chat", Backend: "rocm", InferenceSecret: "s"})
+	if err == nil || !strings.Contains(err.Error(), "villa build voice") {
+		t.Fatalf("Plan err = %v, want the check's refusal", err)
+	}
+	for _, c := range h.calls {
+		if c == "write" || c == "remove" || c == "reload" {
+			t.Errorf("seam %q ran during a preview (calls %v)", c, h.calls)
+		}
+	}
+}
