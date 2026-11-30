@@ -298,6 +298,10 @@ func approvalAnswerCell(a taskstore.Approval) string {
 	return a.Answer + " by " + a.By
 }
 
+// answeredAs is the past tense each answer verb prints; English does not form
+// "deny" or "cancel" by appending "d".
+var answeredAs = map[string]string{"approve": "approved", "deny": "denied", "cancel": "cancelled"}
+
 // runTaskAnswer applies approve, deny or cancel and prints the resulting state,
 // RETURNING the exit code.
 func runTaskAnswer(cmd *cobra.Command, verb, id string, all bool, d *taskDeps) int {
@@ -315,7 +319,7 @@ func runTaskAnswer(cmd *cobra.Command, verb, id string, all bool, d *taskDeps) i
 	if err := api.answer(cmdContext(cmd), verb, id, body); err != nil {
 		return reportAPIError(errOut, "task "+verb, api, err)
 	}
-	fmt.Fprintf(out, "%s %s\n", verb+"d", id)
+	fmt.Fprintf(out, "%s %s\n", answeredAs[verb], id)
 	return exitPass
 }
 
