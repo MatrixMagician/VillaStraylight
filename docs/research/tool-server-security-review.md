@@ -13,7 +13,7 @@ How to read the control tables:
   `backend/open_webui/`. It was not observed on a running container.
 - **Measured** names what was run and on what.
 
-## What is reviewed
+## Scope of the review
 
 Two units run the villa binary in the distroless base image.
 
@@ -27,7 +27,7 @@ Two units run the villa binary in the distroless base image.
 3. The host writes a recall scope file from `recall-state.json`. The recall unit mounts
    its directory read-only.
 
-What is at stake: each user's chat transcripts in the recall index, the two bearers, the
+At stake are each user's chat transcripts in the recall index, the two bearers, the
 text in a chat that a model can copy into a tool argument, the closed network's property
 that its services have no route off-box, and the host's compute and bandwidth.
 
@@ -154,50 +154,50 @@ shared-recall refusal still guards the index run (`recall.PrepareIndexRun`,
 
 ## Accepted residuals
 
-Stated plainly, for the maintainer to accept or refuse.
+These are for the maintainer to accept or refuse.
 
-1. **There is no approval.** A prompt-injected model can call either tool as often as
+1. There is no approval. A prompt-injected model can call either tool as often as
    the caps allow: four at once, a burst of thirty, then one every two seconds. The pin
    has a per-call approval mode that a user may choose in a chat. Villa does not render
    it and cannot force it.
-2. **The search query leaves the box, and the model writes it.** SearXNG sends `q` to
+2. The search query leaves the box, and the model writes it. SearXNG sends `q` to
    the engines in `searxngEngines` (`internal/orchestrate/searxng.go`). An injected model
    can put up to 512 runes of chat or recall text into each query. Nothing flags it. The
    text reaches the search engines, not a host the attacker picks. The pages the unit
    then fetches see villa's request and not the chat.
-3. **A tool result can carry an injection that the classifier does not flag.** The rule
+3. A tool result can carry an injection that the classifier does not flag. The rule
    set has finite recall (ADR-0002). The fence reduces the risk and does not remove it.
-4. **Markdown-image exfiltration is not closed** (`docs/THREAT_MODEL.md`, gap 5). The
+4. Markdown-image exfiltration is not closed (`docs/THREAT_MODEL.md`, gap 5). The
    recall tool gives an injected model a new way to fetch private text before it writes
    the image.
-5. **Web and recall tools can be on in the same chat.** Villa cannot stop it. The
+5. Web and recall tools can be on in the same chat. Villa cannot stop it. The
    pairing already exists without the tool server. The recall collection is attached to
    the served model, and native web search can be on in the same chat.
-6. **An Open WebUI admin can read both bearers** through the admin API, and the operator
+6. An Open WebUI admin can read both bearers through the admin API, and the operator
    can read them with `podman inspect`. A bearer is usable only from inside
    `villa.network` or `villa-closed.network`.
-7. **The recall unit can read every vector in Qdrant, and Qdrant would let it write.**
+7. The recall unit can read every vector in Qdrant, and Qdrant would let it write.
    Qdrant has no API key (`internal/orchestrate/openwebui.go` omits `QDRANT_API_KEY`).
    The per-user scope is the unit's code. Every closed-network peer already has the same
    reach.
-8. **Identity and layout depend on Open WebUI.** A changed Open WebUI could assert any
+8. Identity and layout depend on Open WebUI. A changed Open WebUI could assert any
    user id, and a pin bump can change the header path or the Qdrant layout.
    `villa update chat` does not prove the tool server. Each failure the review could
    construct is closed: a 403, an empty result or a 502.
-9. **The web unit is one more routed container that parses untrusted input.** A
+9. The web unit is one more routed container that parses untrusted input. A
    compromise there reaches what `villa-websafe` already reaches on `villa.network`,
    including `villa-inferproxy`, which authenticates no inbound caller (ADR-0011).
-10. **The tools use shared compute.** A web call makes up to five fetches. A recall call
+10. The tools use shared compute. A web call makes up to five fetches. A recall call
     runs one embedding on the embedder that Open WebUI uses. The caps bound both, and
     there is no reservation row.
-11. **The recall index can be stale.** A chat deleted in Open WebUI is still returned to
+11. The recall index can be stale. A chat deleted in Open WebUI is still returned to
     its owner until the next `villa recall index`. This is the existing staleness.
-12. **Native recall stays shared.** On a box with two users that acknowledged shared
+12. Native recall stays shared. On a box with two users that acknowledged shared
     recall, the tool is per user and the attached collection is not.
-13. **The units log no query.** The record of what a model searched for is the chat
+13. The units log no query. The record of what a model searched for is the chat
     itself, in Open WebUI.
 
-## What the sign-off covers
+## Scope of the sign-off
 
 - The seven boundaries and their controls, with the "to add" tests as the acceptance
   list for #361 and #362.
@@ -205,10 +205,10 @@ Stated plainly, for the maintainer to accept or refuse.
 - The ADR's contestable decisions, which change this review if they change: no URL
   parameter, recall through Qdrant with a scope file, the header template, and
   admin-only connections.
-- One blocking check before recall ships: the identity capture that the ADR names as the
+- A blocking check before recall ships: the identity capture that the ADR names as the
   first step of #361.
 
-## What `docs/THREAT_MODEL.md` owes when #362 lands
+## Changes owed to `docs/THREAT_MODEL.md` when #362 lands
 
 No statement on that page is wrong while nothing is built, so this change leaves it
 alone. The PR that renders the units changes these lines.

@@ -107,7 +107,7 @@ rendering, and Gemma runs where a 31B dense model should on this hardware.
 | `villa speculation set ngram` | cutover proven; cold 14.0 tok/s; warm 23.3 and 32.5 tok/s with 95 and 123 of 192 drafts accepted (the list prompt varies slightly between runs, so acceptance is partial rather than total) |
 | `villa eval` under ngram | PASS, 14/20 against the baseline |
 | speculation off reference | 13.7 tok/s on the same prompt |
-| `villa doctor` under Devstral | **overall FAIL**: `agent-tool-call BLOCK FAIL crush run: exit status 1` (doctor 112 s, so not the budget). The server log has the cause: `Jinja Exception: After the optional system message, conversation roles must alternate user and assistant roles except for tool calls and results`, HTTP 500 on Crush's requests. Devstral's embedded template refuses Crush's message shape, so every `villa code` turn would fail the same way. **Dropped**: a coder that cannot complete the agent round trip is not a coder, and the agent check runs against whatever is served, so it cannot ship as a chat entry either. Its files were moved back out of the models volume and its baseline removed. |
+| `villa doctor` under Devstral | **overall FAIL**: `agent-tool-call BLOCK FAIL crush run: exit status 1` (doctor 112 s, so not the budget). The server log has the cause: `Jinja Exception: After the optional system message, conversation roles must alternate user and assistant roles except for tool calls and results`, HTTP 500 on Crush's requests. Devstral's embedded template refuses Crush's message shape, so every `villa code` turn would fail the same way. **Dropped**: it cannot complete the agent round trip a coder exists for, and the agent check runs against whatever is served, so it cannot ship as a chat entry either. Its files were moved back out of the models volume and its baseline removed. |
 
 ### glm-4.7-flash
 
@@ -169,7 +169,7 @@ rather than folded into this fit.
 
 ### Context checkpoints, capped and counted (#323, 2026-10-09)
 
-Both. A `gemma-4-31b` unit renders `--ctx-checkpoints 1`, and the fit counts
+A `gemma-4-31b` unit renders `--ctx-checkpoints 1`, and the fit counts
 4 slots x 1 x 1024 cells x 819,200 bytes = 3,355,443,200 bytes on top of the two
 caches above (ADR-0034). A checkpoint past the window logs `size = 800.013 MiB` at
 every length measured up to 8495 tokens, so one window of cells is the per-checkpoint
