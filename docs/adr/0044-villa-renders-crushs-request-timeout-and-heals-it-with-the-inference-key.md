@@ -16,18 +16,18 @@ it changes crush.json, the reference AGENT-04 compares against.
 
 ## Decision
 
-- **villa renders `options.request_timeout`, never omitted.** `agent.Render` and
+- villa always renders `options.request_timeout`. `agent.Render` and
   `agent.RenderSandbox` write it from the context window they already render
   (`CoderAgentCtx`, else 32768, and `Ctx`, else 32768). An omitted key is Crush's
   default, which is the bug.
 
-- **One pure formula.** `agent.RequestTimeoutSeconds(ctx) = clamp(ceil(ctx / 200),
+- The bound is a pure formula, `agent.RequestTimeoutSeconds(ctx) = clamp(ceil(ctx / 200),
   120, 600)`, in `internal/agent/timeout.go`. 200 tok/s is a floor under the slowest
   prefill villa has vetted, so a whole-window prefill at that rate fits the bound.
   16384 gives 120 s, 32768 gives 164 s, 65536 gives 328 s, and 131072 or more gives
   600 s. The result is never zero or negative: an unset window reads as 32768.
 
-- **The timeout joins the villa-owned set.** `agent.VillaOwnedDrift` replaces
+- The timeout joins the villa-owned set. `agent.VillaOwnedDrift` replaces
   `KeyOnlyDrift`. It is true when the documents differ and substituting the rendered
   `providers.villa.api_key` and `options.request_timeout` into the on-disk document
   makes them semantically equal. Only then does a stack apply or `villa code`
@@ -35,7 +35,7 @@ it changes crush.json, the reference AGENT-04 compares against.
   Any other difference, alone or beside these two, is reported and never written.
   `DriftReport.ConfigKeyOnly` is renamed `ConfigVillaOwned`.
 
-- **Doctor stays read-only and stays truthful.** The drift finding names both
+- Doctor stays read-only and truthful. The drift finding names both
   values. The prefill remediation of `agent-tool-call` names the bound villa
   renders for the agent's window, and says a crush.json that predates it keeps
   Crush's 60 s default and is fixed by `villa up` or `villa code`.

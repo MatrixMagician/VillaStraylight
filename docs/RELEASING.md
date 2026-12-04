@@ -16,23 +16,24 @@ depends on is published.
 > forward to each new tag (step 2).
 > The key custody steps below are deliberately not automated.
 
-## Why any of this is unusual
+## Departures from a normal release pipeline
 
-Two decisions from [the v1.8 map](https://github.com/MatrixMagician/VillaStraylight/issues/83)
-shape this procedure, and both cut against what a release pipeline normally does.
+This procedure follows decisions from
+[the v1.8 map](https://github.com/MatrixMagician/VillaStraylight/issues/83) that
+cut against what a release pipeline normally does.
 
 **The signing key never touches CI.** The pin manifest is signed with ed25519 and
 the public key is compiled into the villa binary, which means manifest trust is
 anchored in the artifact you already chose to run. That ceiling is deliberate: the
-manifest is no more trustworthy than the binary, and a compromised binary is
-already game over. Putting the private key in GitHub Actions secrets would lower
-the ceiling to "anyone with workflow-write access", which is the exact property
-the anchor exists to avoid.
+manifest is no more trustworthy than the binary, and a compromised binary already
+controls everything the manifest could. Putting the private key in GitHub Actions
+secrets would lower the ceiling to "anyone with workflow-write access", which is
+the exact property the anchor exists to avoid.
 
-**A vetted pin is a claim about hardware, not a claim about a registry.** When
-villa says a pin is vetted it means *someone ran it on a gfx1151 box and proved
-it*. A digest that merely resolves is not vetted. This is why steps 3 and 4 below
-cannot be automated away: no CI runner has the GPU.
+**A vetted pin is a claim about hardware.** When villa says a pin is vetted it
+means *someone ran it on a gfx1151 box and proved it*. A digest that only resolves
+is not vetted. Steps 3 and 4 below cannot be automated for that reason: no CI
+runner has the GPU.
 
 ## Cutting a release
 
@@ -64,10 +65,10 @@ The tag triggers `.github/workflows/release.yml`, which builds the static binary
 **refuses to publish an unstamped or dirty build**, creates the release from the tag
 if it does not exist yet, and attaches `villa_v1.8_linux_amd64` plus `checksums.txt`.
 
-The refusal matters: `VERSION` comes from `git describe`, so a shallow clone or a
-dirty tree yields something like `v1.7-21-g4f9b4f6-dirty`. An asset reporting that
-would break the version comparison `villa update --check` performs, and it is far
-cheaper to fail the workflow than to ship it.
+The workflow refuses because `VERSION` comes from `git describe`, so a shallow
+clone or a dirty tree yields something like `v1.7-21-g4f9b4f6-dirty`. An asset
+reporting that would break the version comparison `villa update --check` performs,
+and it is far cheaper to fail the workflow than to ship it.
 
 Both halves of the attach step are idempotent (create is skipped when the release
 exists, upload uses `--clobber`), so re-running a partially failed workflow
@@ -106,12 +107,11 @@ handles the docker.io / ghcr.io / gcr.io auth flows uniformly. Anonymous access 
 sufficient for every component; Docker Hub allows 100 manifest requests per hour
 per IP, which is far more than a full pass needs.
 
-**Resolving the digest is not vetting it.** Vetting is step 4.
+Resolving the digest does not vet it: vetting is step 4.
 
 ### 4. Prove each candidate pin before it ships
 
-Bring the candidate up on the gfx1151 box and run the proof that component
-actually has:
+Bring the candidate up on the gfx1151 box and run the proof that component has:
 
 | Component | Proof |
 |---|---|
@@ -161,8 +161,8 @@ regression in a rebuilt image:
 2. **After** the candidate is up, run `villa eval` again. Its provenance lines name
    the image digest that changed.
 3. A regression (FAIL, exit 1) lists each case that passed on the old pin and fails
-   now, with an excerpt of the reply. Judge every one before vetting; FAIL is a
-   prompt to read, not an automatic block. A new llama.cpp build or a backend
+   now, with an excerpt of the reply. Judge every one before vetting: a FAIL here
+   asks you to read the case and does not block on its own. A new llama.cpp build or a backend
    change can flip a borderline case even at temperature 0 (numerics, not
    capability), and re-running on the same build will not separate the two,
    because greedy decoding repeats itself. One near-miss flip is noise; several
@@ -173,15 +173,15 @@ regression in a rebuilt image:
    reporting as a regression.
 5. Paste the per-case diff (`villa eval --json`) into the re-vet PR.
 
-**A candidate that cannot be proven must not ship as vetted.** This is not
-bureaucracy: `villa update` treats an unprovable component as a Reject that rolls
-back, so a pin that fails here would make that component **un-updatable for every
-user** until a new villa ships.
+**A candidate that cannot be proven must not ship as vetted.** `villa update`
+treats an unprovable component as a Reject that rolls back, so a pin that fails
+here would make that component **un-updatable for every user** until a new villa
+ships.
 
-The specific hazard is **marker drift**. The residency proof scrapes llama.cpp
-startup logs for markers pinned in `backend_rocm.go`, and
+The specific hazard is drift in the residency markers. The residency proof scrapes
+llama.cpp startup logs for markers pinned in `backend_rocm.go`, and
 ADR-0001 warns the log format drifts as the upstream image is rebuilt on llama.cpp
-master. A rebuilt backend image is exactly when that happens. If a candidate pin
+master. A rebuilt backend image is when that happens. If a candidate pin
 fails the residency proof:
 
 - update the markers in the same release, **or**
@@ -228,8 +228,9 @@ gh release download --repo MatrixMagician/VillaStraylight --pattern pins.json --
 - drops a base component this build's table no longer names, and says so: a host
   on this build would refuse it, and an older host falls back to its compiled-in
   pin.
-- prints a `kept` line for each carried pin this build vets differently. That is
-  a prompt to decide, not an error. Read the next section before you `--move` it.
+- prints a `kept` line for each carried pin this build vets differently. The line
+  is not an error: decide whether the pin moves, and read the next section before
+  you `--move` it.
 - refuses a serial that is not above the base's, and runs the allowlist check on
   its output.
 
@@ -243,7 +244,7 @@ months was meant.
 
 Per component the manifest carries the component id, the pin shape (`version_tag`
 / `rolling_digest` / `checksummed_asset`), the pin value, the registry host, and
-floors where the component has them. Plus, at document level:
+floors where the component has them. At document level it also carries:
 
 - **`serial`**, a monotonically increasing integer. Villa refuses a manifest whose
   serial is below the last one it saw, so this is the anti-downgrade floor.
@@ -259,8 +260,8 @@ nothing breaks, but because `--check` stays silent rather than falling back to
 per-component registry checks, an expired manifest ends update signalling
 entirely for every install until you publish again. Combined with checks being
 strictly on-command, a user with a lapsed manifest gets no signal at all and has
-to think to run `--check` to discover why. The window length is a user-visible
-safety parameter, not hygiene.
+to think to run `--check` to discover why. Treat the window length as a
+user-visible safety parameter.
 
 Check it before signing:
 
@@ -271,8 +272,8 @@ Check it before signing:
 A manifest may supply new *values* only, for components the compiled-in table
 already names; it may never introduce a component, a registry host, a shape, or a
 URL template. A manifest that violates this is refused on **every** host, so
-`check` catches it here rather than in the field. It reports every problem at once,
-not the first, fixing one refusal per round trip is how the sixth one ships.
+`check` catches it here rather than in the field. It reports every problem at
+once, so a draft does not cost one round trip per refusal.
 
 `check` needs no key, so you can iterate on a draft without one.
 
@@ -324,19 +325,19 @@ unrecoverable.
 The ed25519 private key is the one secret in this project whose loss or exposure
 cannot be repaired by a config change.
 
-- **Store it offline**, outside the repo and outside any CI secret store. It is
+- Store it offline, outside the repo and outside any CI secret store. It is
   used a handful of times a year.
-- **Back it up** somewhere you would still have after losing the release machine.
-- **If it is lost**, no further manifests can be published until a villa release
+- Back it up somewhere you would still have after losing the release machine.
+- If it is lost, no further manifests can be published until a villa release
   ships carrying a new embedded public key. Existing installs keep working on
-  compiled-in pins; they simply stop learning about new ones.
-- **If it is exposed**, an attacker can forge pins for every install until a new
-  villa ships with a new key. The blast radius is bounded by the allowlist: a
-  forged manifest can move you to a bad *version of a component you already run*,
-  and cannot introduce a new component, registry, or URL, and the prove step still
-  has to pass. Bounded is not harmless.
+  compiled-in pins; they stop learning about new ones.
+- If it is exposed, an attacker can forge pins for every install until a new
+  villa ships with a new key. The allowlist bounds the damage without removing
+  it: a forged manifest can move you to a bad *version of a component you already
+  run*. It cannot introduce a new component, registry, or URL, and the prove step
+  still has to pass.
 
-**Rotation** rides along with releases: a villa release can carry both the
+Rotation happens through releases: a villa release can carry both the
 outgoing and incoming public key, accepting manifests signed by either, and a
 later release drops the old one. That gives a window where both are valid, so
 rotation never requires every install to upgrade on the same day.
@@ -368,10 +369,10 @@ speculation mode, with vision and tools, in
 The 7.2.4 digest (`llama-server --version` reports build 9536) stays in the table
 as `rocm-7.2.4`.
 
-Two things the re-vet taught, both now encoded in the tree: llama.cpp replaced
+The tree now encodes what the re-vet found. llama.cpp replaced
 `--no-mmap` with `--load-mode` between those builds, so the resident-weights flag
-is spelled per image (`internal/inference`, `TestLoadFlagIsSpelledPerImage`); and
-Open WebUI now refuses a file whose content hash a collection already holds, so
+is spelled per image (`internal/inference`, `TestLoadFlagIsSpelledPerImage`). Open
+WebUI now refuses a file whose content hash a collection already holds, so
 `verify memory` empties its collection before it uploads.
 
 Refreshing them is steps 3 and 4 above, applied to the constants in the tree,
@@ -391,11 +392,11 @@ constant. The vetted versions were captured under the default contract; the opt-
 record. Re-vet when the warning fires for a release you intend to support, and
 before changing either constant.
 
-1. Install the candidate version into a scratch prefix. Never your own `~/.claude`,
+1. Install the candidate version into a scratch prefix, never your own `~/.claude`,
    `~/.qwen` or the live stack.
 2. Start a throwaway model server (any `llama-server` image) on a private podman
-   network, with a dummy key: `--api-key dummy-proto-key`. Never villa's real
-   inference secret, and never the live `villa-llama`.
+   network, with a dummy key: `--api-key dummy-proto-key`. Do not use villa's real
+   inference secret or the live `villa-llama`.
 3. From `docs/prototype/qwen-code/`, run the captures as the README describes
    (network `proto-agent` for the first, `proto-qwen` for the second). Both drive
    an interactive session in a container and run `tcpdump` in the rootless netns

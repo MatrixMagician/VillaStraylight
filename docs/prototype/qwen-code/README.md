@@ -1,6 +1,6 @@
 # Prototype: Qwen Code as a third `villa code` agent (issue #372)
 
-**PROTOTYPE — throwaway.** Nothing here ships. Findings are in `RESULTS.md`.
+**PROTOTYPE, throwaway.** Nothing here ships. Findings are in `RESULTS.md`.
 
 ## Question
 

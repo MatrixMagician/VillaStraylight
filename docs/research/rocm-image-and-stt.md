@@ -17,13 +17,13 @@ Measured 2026-11-28 on the gfx1151 dev box (Ryzen AI Max+ 395, Radeon 8060S, 125
 
 The base of both images is `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3e5…fc79bb1`, the pin in `internal/inference/backend_rocm.go`. This note calls it the pinned inference image.
 
-Three findings change the follow-up tickets:
+These findings change the follow-up tickets:
 
-1. **Do not build sd.cpp at upstream head.** At `3d0df00` (2026-11-28) `sd-server` loads the model on the first request and prints no `total params memory size` line. `--eager-load` no longer holds the footprint from start, and `ImageOffloadVerdict` has nothing to parse. This is true on Vulkan too, so it also blocks moving the current `image-server` pin forward. See [sd.cpp at head](#sdcpp-at-head-breaks-the-image-proof).
-2. **A second ROCm process holds `gpu_busy_percent` at 100% while idle.** A scratch `llama-server` from the pinned inference image does the same, so the cause is not these builds. The busy fold of every residency proof reads 100% whether or not the GPU is working. See [the idle GPU reading](#a-second-rocm-process-holds-gpu_busy_percent-at-100-while-idle).
-3. **The ROCm whisper build needs only the two device nodes.** `/dev/kfd` and `/dev/dri` are enough on this host. `keep-groups` and `seccomp=unconfined` are not needed, so `villa-stt` can keep the least privilege ADR-0030 gave it. Both nodes must be present: with `/dev/kfd` alone the process crashes and leaves a core dump.
+1. Do not build sd.cpp at upstream head. At `3d0df00` (2026-11-28) `sd-server` loads the model on the first request and prints no `total params memory size` line. `--eager-load` no longer holds the footprint from start, and `ImageOffloadVerdict` has nothing to parse. This is true on Vulkan too, so it also blocks moving the current `image-server` pin forward. See [sd.cpp at head](#sdcpp-at-head-breaks-the-image-proof).
+2. A second ROCm process holds `gpu_busy_percent` at 100% while idle. A scratch `llama-server` from the pinned inference image does the same, so the cause is not these builds. The busy fold of every residency proof reads 100% whether or not the GPU is working. See [the idle GPU reading](#a-second-rocm-process-holds-gpu_busy_percent-at-100-while-idle).
+3. The ROCm whisper build needs only the two device nodes. `/dev/kfd` and `/dev/dri` are enough on this host. `keep-groups` and `seccomp=unconfined` are not needed, so `villa-stt` can keep the least privilege ADR-0030 gave it. Both nodes must be present: with `/dev/kfd` alone the process crashes and leaves a core dump.
 
-## What is published
+## Published images
 
 No image qualifies. The registry tag lists and the sd.cpp release assets were read here with `skopeo` and `gh`. The third-party rows were read by a delegate through `gh`, `skopeo` and the Docker Hub API on the same day.
 
@@ -45,14 +45,14 @@ hal0's claims in the issue hold. Its README says "There is no GPU STT engine", a
 
 ## The villa-built image
 
-### Why the pinned inference image is the base
+### The pinned inference image as the base
 
 The pinned inference image is a runtime image: `fedora-minimal:44` plus AMD's `amdrocm10.0-gfx1151` meta-package at `10.0.0-4`. It has `hipcc` and ROCm clang. It has no HIP, hipBLAS or rocBLAS headers, no CMake packages, no `cmake` and no host compiler. AMD's repository (`stable.repo.amd.com/rocm/core/packages/rhel10/x86_64`) is already configured in it, so the build stage is one `dnf` transaction on top: `amdrocm-core-devel10.0-gfx1151` plus `gcc-c++`, `cmake`, `ninja-build` and `git-core`. The transaction installed 58 packages and upgraded 9 Fedora packages, 431 MiB of downloads, and resolved the devel packages at `10.0.0-4`, the runtime's own build.
 
-The runtime stage is the pinned inference image with the binaries copied in. Two properties follow.
+The runtime stage is the pinned inference image with the binaries copied in.
 
-- **The ROCm bytes are the ones `villa-llama` already runs.** Both binaries resolve `libamdhip64.so.7`, `libhipblas.so.3`, `librocblas.so.5` and `libhipblaslt.so.1` from the unmodified base, with no missing library (`linkcheck.sh`). One ROCm runtime is vetted, not three.
-- **The images are thin.** The sd image adds one 223 MB layer to the 6.1 GB base. The whisper image adds 166 MB of binaries and 577 MB for `ffmpeg-free` and its dependencies, which `whisper-server --convert` needs.
+- The ROCm bytes are the ones `villa-llama` already runs. Both binaries resolve `libamdhip64.so.7`, `libhipblas.so.3`, `librocblas.so.5` and `libhipblaslt.so.1` from the unmodified base, with no missing library (`linkcheck.sh`), so one ROCm runtime is vetted instead of three.
+- The images are thin. The sd image adds one 223 MB layer to the 6.1 GB base. The whisper image adds 166 MB of binaries and 577 MB for `ffmpeg-free` and its dependencies, which `whisper-server --convert` needs.
 
 `rocm/dev-ubuntu-24.04:10.0.0-full` would also work as a base. Upstream's `Dockerfile.rocm` builds on the same repository, untagged. It brings a second copy of ROCm that nothing else in the stack runs.
 
@@ -85,7 +85,7 @@ RUN microdnf -y --nodocs --setopt=install_weak_deps=0 install ffmpeg-free
 
 Build time on this host, with the three builds running at once on 32 threads: 33 s for the devel stage, 3 min 10 s for sd.cpp at `e16d26a`, 3 min 31 s for whisper.cpp including the `ffmpeg-free` install. These are single runs on a busy host.
 
-### What the image pins, and what it cannot
+### Pinned and unpinned parts of the image
 
 - Pinned by the Containerfile: the base digest, the source commit or tag, the GPU target.
 - Not pinned in the prototype: the `amdrocm-core-devel10.0-gfx1151` version and the Fedora toolchain versions. The implementation should name the devel NEVR that matches the runtime (`10.0.0-4` today), so a moved AMD repository fails the build instead of mixing ROCm builds.
@@ -94,7 +94,7 @@ Build time on this host, with the three builds running at once on 32 threads: 33
 
 The build needs outbound access that `install --image` and `install --voice` do not need today: AMD's repository, the Fedora mirrors and github.com. The privacy statement ("outbound limited to image/model pulls") needs that sentence added when the first build lands.
 
-One design question is left for #474: when the `backend-rocm-10.0` pin moves, the two images still run, because each carries its base. They stop sharing layers and ROCm bytes with `villa-llama` until they are rebuilt.
+A design question is left for #474: when the `backend-rocm-10.0` pin moves, the two images still run, because each carries its base. They stop sharing layers and ROCm bytes with `villa-llama` until they are rebuilt.
 
 ## sd-server on ROCm
 
@@ -109,13 +109,13 @@ Method: the unit's own argument list from `ImageServerArgs`, with `ROCm0` as the
 
 Figures are the median and range of wall time per request. At the same source commit ROCm takes 22% less time than Vulkan at 512x512 and 23% less at 1024x1024, and each gap is several times the spread.
 
-- **Placement.** The villa-built server at `e16d26a` printed, before `listening on`:
+- Placement: the villa-built server at `e16d26a` printed, before `listening on`:
   `total params memory size = 8808.62MB (VRAM 8808.62MB, RAM 0.00MB): text_encoders 2375.91MB(VRAM), diffusion_model 6272.71MB(VRAM), vae 160.00MB(VRAM)`.
   The line is byte-identical to the Vulkan image's, so `parsePlacementLine` reads it unchanged. `mem_info_gtt_used` rose 9,398,505,472 B at ready, against 9,290,117,120 B for the Vulkan image.
-- **The device line** is `ggml_cuda_init: found 1 ROCm devices (Total VRAM: 126976 MiB):` followed by `Device 0: AMD Radeon 8060S Graphics, gfx1151 (0x1151), VMM: no, Wave Size: 32, VRAM: 126976 MiB`. These are the ROCm backend's existing markers.
-- **Errors and output.** All 42 requests answered 200 with a PNG of the requested size. Four renders were opened and show a red bicycle against a blue wall, three from the villa-built ROCm servers and one from the pinned Vulkan image. No error or fault line appeared in any server log.
-- **No device.** Without `/dev/kfd` and `/dev/dri` the server exits 1 with `[E] backend config failed: backend 'ROCm0' was not found`. The explicit placement pair leaves no CPU fallback, so the unit fails to start instead of serving from RAM.
-- **Limiter.** Not profiled. `gpu_busy_percent` read 100% during every request, but that reading is not evidence on this host (finding 2). One `ps` sample during a generation showed `sd-server` at about half a core.
+- The device line is `ggml_cuda_init: found 1 ROCm devices (Total VRAM: 126976 MiB):` followed by `Device 0: AMD Radeon 8060S Graphics, gfx1151 (0x1151), VMM: no, Wave Size: 32, VRAM: 126976 MiB`. These are the ROCm backend's existing markers.
+- Errors and output: all 42 requests answered 200 with a PNG of the requested size. Four renders were opened and show a red bicycle against a blue wall, three from the villa-built ROCm servers and one from the pinned Vulkan image. No error or fault line appeared in any server log.
+- No device: without `/dev/kfd` and `/dev/dri` the server exits 1 with `[E] backend config failed: backend 'ROCm0' was not found`. The explicit placement pair leaves no CPU fallback, so the unit fails to start instead of serving from RAM.
+- Limiter: not profiled. `gpu_busy_percent` read 100% during every request, but that reading is not evidence on this host (finding 2). One `ps` sample during a generation showed `sd-server` at about half a core.
 
 Not measured: the reservation row. Peak GTT during a 1024x1024 request was 774 MiB above the resting value for ROCm and 777 MiB for Vulkan, but the counter is host-wide and three other servers were resident. #474 must re-measure the peak on a quiet GPU before it writes `compute_bytes`.
 
@@ -145,13 +145,13 @@ Method: the unit's own argument list from `buildSttExec`, `ggml-large-v3-turbo.b
 
 ROCm is 0.10 s slower than the pinned Vulkan image on a 127 s clip, and the two ranges touch. Treat the backends as level. ADR-0030 measured ROCm 7.12 at 19.6x against Vulkan's 28.4x, so the gap that kept speech-to-text on Vulkan is closed on ROCm 10.0.
 
-- **Placement.** `ggml_cuda_init: found 1 ROCm devices`, then `whisper_model_load:        ROCm0 total size =  1623.92 MB` and `whisper_backend_init_gpu: using ROCm0 backend`. This is the grammar `whisperModelLoadLine` already reads, with `ROCm0` as the device token. GTT rose 2,023,882,752 B at ready, against 1,890,127,872 B for the Vulkan image.
-- **Output.** All 18 server transcripts of the real clip have 375 words. The ROCm text is byte-identical to the pinned Vulkan image's. The newer Vulkan build differs at two sentence breaks ("endure, and" against "endure. And"), which is a version difference.
-- **The CPU fallback exists and is silent.** With no device the same image prints `ggml_cuda_init: failed to initialize ROCm: no ROCm-capable device is detected`, then `whisper_model_load:          CPU total size =  1623.92 MB`, and answers ready. ADR-0037's check is still needed. The fixture is `fixtures/whisper-rocm-cpu-fallback.log`.
-- **Device access.** `whisper-cli` loaded on `ROCm0` and transcribed with `/dev/kfd` and `/dev/dri` alone: no `keep-groups`, no `seccomp=unconfined`, and no `HSA_OVERRIDE_GFX_VERSION` or `ROCBLAS_USE_HIPBLASLT`. On this host both nodes are mode 0666 (`runs/stt-access-probe.txt`).
-- **`/dev/kfd` without `/dev/dri` crashes, it does not error.** `whisper-cli` died with SIGSEGV (exit 139) in a `libhsa-runtime64` worker thread on both runs, and each run left a 12 MB core dump on the host. A unit rendered with a partial device set would crash-loop under `Restart=on-failure` and write a core dump per start, so #475 needs a render test that the two devices always appear together. `access-probe.sh` no longer runs this variant.
-- **CPU cost.** During a request the ROCm server used 3.37 CPU-seconds in 3.08 s of wall time, and the Vulkan server 1.34 in 2.94 s. The HIP runtime keeps one core busy while it waits on the GPU.
-- **Limiter.** The GPU, by elimination: the Vulkan server uses under half a core, and its request ran at about 80% `gpu_busy_percent` with no ROCm scratch server resident.
+- Placement: `ggml_cuda_init: found 1 ROCm devices`, then `whisper_model_load:        ROCm0 total size =  1623.92 MB` and `whisper_backend_init_gpu: using ROCm0 backend`. This is the grammar `whisperModelLoadLine` already reads, with `ROCm0` as the device token. GTT rose 2,023,882,752 B at ready, against 1,890,127,872 B for the Vulkan image.
+- Output: all 18 server transcripts of the real clip have 375 words. The ROCm text is byte-identical to the pinned Vulkan image's. The newer Vulkan build differs at two sentence breaks ("endure, and" against "endure. And"), which is a version difference.
+- The CPU fallback exists and is silent. With no device the same image prints `ggml_cuda_init: failed to initialize ROCm: no ROCm-capable device is detected`, then `whisper_model_load:          CPU total size =  1623.92 MB`, and answers ready. ADR-0037's check is still needed. The fixture is `fixtures/whisper-rocm-cpu-fallback.log`.
+- Device access: `whisper-cli` loaded on `ROCm0` and transcribed with `/dev/kfd` and `/dev/dri` alone: no `keep-groups`, no `seccomp=unconfined`, and no `HSA_OVERRIDE_GFX_VERSION` or `ROCBLAS_USE_HIPBLASLT`. On this host both nodes are mode 0666 (`runs/stt-access-probe.txt`).
+- `/dev/kfd` without `/dev/dri` crashes instead of returning an error. `whisper-cli` died with SIGSEGV (exit 139) in a `libhsa-runtime64` worker thread on both runs, and each run left a 12 MB core dump on the host. A unit rendered with a partial device set would crash-loop under `Restart=on-failure` and write a core dump per start, so #475 needs a render test that the two devices always appear together. `access-probe.sh` no longer runs this variant.
+- CPU cost: during a request the ROCm server used 3.37 CPU-seconds in 3.08 s of wall time, and the Vulkan server 1.34 in 2.94 s. The HIP runtime keeps one core busy while it waits on the GPU.
+- Limiter: the GPU, by elimination. The Vulkan server uses under half a core, and its request ran at about 80% `gpu_busy_percent` with no ROCm scratch server resident.
 
 A synthetic clip, the 11 s JFK sample repeated ten times, was dropped as a correctness check. The pinned Vulkan image returned 11 repetitions on all 6 runs, the two newer builds returned 10.
 
@@ -168,11 +168,11 @@ With `villa-llama` resident and idle, `gpu_busy_percent` reads 2 to 7%. Once a s
 | Control: scratch `llama-server` from the pinned inference image, idle after one completion | 100% |
 | The scratch process stopped | back to 3 to 7% within 6 s |
 
-The control rules out the sd.cpp and whisper.cpp builds. What it does not show is whether two ROCm processes are required, because `villa-llama` could not be stopped.
+The control rules out the sd.cpp and whisper.cpp builds. It does not show whether two ROCm processes are required, because `villa-llama` could not be stopped.
 
-- **Other work is not slowed.** The Vulkan whisper server transcribed the 127 s clip in 2.93 s alone and 2.88 s beside an idle ROCm whisper server reading 98%.
-- **Idle power rises.** Two alternating pairs read 50.9 and 62.3 W with the idle ROCm whisper server present, and 41.8 and 43.3 W without it. The sensor covers the whole APU and the host was not quiet, so read this as "about 10 to 20 W", not as a figure.
-- **The busy fold stops meaning anything.** ADR-0032 calls `gpu_busy_percent` sampled during the drive one of the image proof's two load-bearing signals. Beside any second ROCm process it reads 100% at rest. A host with a ROCm resident slot may already be in this state.
+- Other work is not slowed. The Vulkan whisper server transcribed the 127 s clip in 2.93 s alone and 2.88 s beside an idle ROCm whisper server reading 98%.
+- Idle power rises. Two alternating pairs read 50.9 and 62.3 W with the idle ROCm whisper server present, and 41.8 and 43.3 W without it. The sensor covers the whole APU and the host was not quiet, so read this as "about 10 to 20 W", not as a figure.
+- The busy fold stops meaning anything. ADR-0032 makes `gpu_busy_percent` sampled during the drive one of the two signals the image proof depends on. Beside any second ROCm process it reads 100% at rest. A host with a ROCm resident slot may already be in this state.
 
 The cause is not found: the kernel's KFD scheduling, the ROCm 10.0 runtime and the sensor are all candidates. The finding needs its own issue before #474 or #475 calls a proof proven on ROCm.
 
@@ -189,12 +189,12 @@ The same CLI run rendered 512x512 in 10.5 s on the villa-built sd image and 13.4
 
 The sd image is ruled out: it crashes, its sd.cpp predates the `--backend`, `--params-backend` and `--eager-load` flags villa renders, and nothing rebuilds it. The whisper image works and is the nearest thing to a published option. It is ruled out by ADR-0048 itself, because it runs ROCm 6.4 from Fedora's packages, a second GPU runtime beside the ROCm 10.0 one villa vets.
 
-## What #474, #475 and #476 can take from this
+## Inputs for #474, #475 and #476
 
-- **#474.** Build `Containerfile.sd-rocm` at `e16d26a`. `ImageServerArgs` changes only its device token, read from the ROCm backend's `ResidencyProof()`. `ImageOffloadVerdict` keeps its placement parse and takes the ROCm markers, which have no software-renderer reject. Fixtures: `fixtures/sd-rocm-pass.log` and `fixtures/sd-rocm-no-device.log`. The entrypoint is `/usr/local/bin/sd-server`.
-- **#475.** Build `Containerfile.whisper-rocm` at `v1.9.6`. `WhisperOffloadVerdict` keeps `scrapeBufferResidency` and takes `ROCm0`. Fixtures: `fixtures/whisper-rocm-pass.log` and `fixtures/whisper-rocm-cpu-fallback.log`. Render `/dev/kfd` and `/dev/dri` only, and prove that set on the installed unit.
-- **#476.** Nothing found here blocks it once both moves land.
-- **Both.** Follow the `villa sandbox build` shape: an embedded build context, `podman build`, the digest recorded as the effective pin. Decide how the busy fold is replaced before either proof is called proven on ROCm.
+- #474: build `Containerfile.sd-rocm` at `e16d26a`. `ImageServerArgs` changes only its device token, read from the ROCm backend's `ResidencyProof()`. `ImageOffloadVerdict` keeps its placement parse and takes the ROCm markers, which have no software-renderer reject. Fixtures: `fixtures/sd-rocm-pass.log` and `fixtures/sd-rocm-no-device.log`. The entrypoint is `/usr/local/bin/sd-server`.
+- #475: build `Containerfile.whisper-rocm` at `v1.9.6`. `WhisperOffloadVerdict` keeps `scrapeBufferResidency` and takes `ROCm0`. Fixtures: `fixtures/whisper-rocm-pass.log` and `fixtures/whisper-rocm-cpu-fallback.log`. Render `/dev/kfd` and `/dev/dri` only, and prove that set on the installed unit.
+- #476: nothing found here blocks it once both moves land.
+- Both: follow the `villa sandbox build` shape: an embedded build context, `podman build`, the digest recorded as the effective pin. Decide how the busy fold is replaced before either proof is called proven on ROCm.
 
 ## Not proven
 

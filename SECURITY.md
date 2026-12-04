@@ -20,7 +20,7 @@ Do not put the details in a public issue or pull request. If the advisory form
 is not available to you, open an issue that says only that you have a security
 report, and wait for a private channel.
 
-## What to include
+## Details to include
 
 - The villa version (`villa --version`) and the host: Fedora release, kernel
   (`villa detect`), Podman version and inference backend (`villa status`).
@@ -35,7 +35,7 @@ report, and wait for a private channel.
 Remove secrets first. `config.toml` holds `inference_secret`,
 `web_loader_secret` and `searxng_secret`.
 
-## What to expect
+## Response
 
 - The maintainer answers in the advisory thread. There is no response-time
   commitment.

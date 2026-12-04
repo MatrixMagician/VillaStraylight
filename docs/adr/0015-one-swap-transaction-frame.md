@@ -4,7 +4,7 @@ status: accepted
 
 # One swap transaction frame owns the lock, restart set, proof and rollback
 
-A read-only spike at `2fd9314` found the capture → save → write → restart → prove →
+A read-only spike at `2fd9314` found the capture -> save -> write -> restart -> prove ->
 rollback frame copied three times: `backendswap.transact` (backend, speculation,
 tools mode), `codingmode.Run` and `modelswap.Run`. The ADR-0010 stack lock was taken
 by the cobra caller, and only five callers took it, so `villa bench --ab` flipped the
@@ -17,7 +17,7 @@ villa-llama served the coder (#261). This ADR records the seam #256 chose.
 
 ## Decision
 
-- **`stackapply.Transact(TxDeps, Change) Outcome` is the frame.** It lives beside
+- `stackapply.Transact(TxDeps, Change) Outcome` is the frame. It lives beside
   `Apply` and `Restore` in the stack-apply module (ADR-0013), in
   `internal/stackapply/transact.go`. In order it:
   1. takes the stack lock (`TxDeps.Lock`), then loads the config;
@@ -37,47 +37,47 @@ villa-llama served the coder (#261). This ADR records the seam #256 chose.
   re-saves the prior config, reloads, and restarts exactly the services the cutover
   restarted or tried to. Every rollback step that fails is named, and the `Outcome`
   still says `RolledBack`.
-- **`TxDeps` is a struct of funcs** with one live binding, `liveTxDeps` in
+- `TxDeps` is a struct of funcs with one live binding, `liveTxDeps` in
   `cmd/villa/backend.go`: `Lock`, `LoadConfig`, `SaveConfig`, `Capture`, `Apply` and
   `Restore` (this module's own, over `liveStackDeps`), `DaemonReload`, `IsActive`,
   `Restart`, `Prove` (`liveProve`) and `Service`. The swap cores' tests fake it without
   faking a stack.
-- **The lock binding is the caller's.** The CLI binds `acquireStackLock`
+- The lock binding is the caller's. The CLI binds `acquireStackLock`
   (`stacklock.Acquire`, blocking). The dashboard's switch handler binds `tryStackLock`
   (`stacklock.TryAcquire`) on its copy of the deps, keeps `swapMu`, and answers
   `stacklock.ErrBusy` with the same 409 body as before.
-- **The swap cores shrink to a Change.** `backendswap` (`Run`, `RunSpeculation`,
+- The swap cores shrink to a Change. `backendswap` (`Run`, `RunSpeculation`,
   `RunTools`), `codingmode.Run` and `modelswap.Run` keep the no-op test, the guards
   (fit, ROCm preflight, the coding-mode refusal, catalog resolution, pull) and the
   config fields they write. Each `Result` embeds `stackapply.Outcome`. The proof choice
   is the `TxDeps.Prove` binding: `liveProve` everywhere, `liveToolsProve` for tools mode.
-- **One proof target.** `proveTarget` resolves the model, file, ctx and weight
+- There is one proof target. `proveTarget` resolves the model, file, ctx and weight
   footprint from `stackapply.ServedTarget`, the same served target the render used,
   and counts a draft's weight exactly when the render serves one. `liveCodingProve`
   was the only copy that did this; it is deleted.
-- **The flows that are not swaps keep their own shape and take the same lock** in
+- The flows that are not swaps keep their own shape and take the same lock in
   their cobra caller, before their first config read: `up` and `restart` (not on
   `--dry-run`), `model resident add|rm`, `restore` (after the skew prompt), `update`'s
   apply half (after `--dry-run`), and `install` (not on `--dry-run`). Their stopped
   windows, data volumes and restart choices differ from a swap's; forcing them
   through a `Change` would move their decisions, not remove a copy.
-- **A structural guard.** `TestEveryStackMutationHoldsTheLock` (`cmd/villa`) fails
+- A structural guard, `TestEveryStackMutationHoldsTheLock` (`cmd/villa`), fails
   the build when a caller of `stackapply.Apply`/`Restore` outside the module is not a
   registered writer run by a verb that calls `acquireStackLock`, when code reaches a
   frame's host directly (`x.Tx.Apply(...)`), or when `runInstall` stops taking the lock.
 
 ## Rejected
 
-**Take the lock in `runBackendSwap` and in each unlocked verb.** The smallest fix for
+**Take the lock in `runBackendSwap` and in each unlocked verb.** This is the smallest fix for
 #250, and the one the issue named first. It leaves three copies of the frame and a
 lock every new caller must remember, which is how bench forgot it.
 
-**Export `backendswap.Transact` for `codingmode` and `modelswap` to call.** No new
+**Export `backendswap.Transact` for `codingmode` and `modelswap` to call.** It needs no new
 file, but a model swap and a coding-mode cutover would import the backend-switch
 package for its frame, and the frame would still not know which units changed.
 
-**A new `internal/swaptx` package.** The cleanest name, but a second module beside
-stack-apply that both own "a config reaches the stack". Keeping the frame next to
+**A new `internal/swaptx` package.** It has the cleanest name, but it would be a second
+module beside stack-apply, and both would own "a config reaches the stack". Keeping the frame next to
 `Apply` means the guard reads one module's callers.
 
 **Give the frame `stackapply.Deps` and call `Apply`/`Restore` directly.** Every swap
@@ -135,7 +135,7 @@ stopped.
   roll back for a reason it did not cause. `verify search` stops no service; its
   mutation is the nft bound, so the guard also lists `applySearchBound` as a local
   sink (`localSinks`).
-- The lock guard is two checks over the sources, each self-tested
+- The lock guard's checks over the sources are each self-tested
   (`TestLockGuardCatchesEveryShape`, `TestLockGuardCatchesNestedAcquires`). Every
   reference to `stackapply.Apply/Restore`, `orchestrate.WriteUnits`,
   `config.SaveVilla` or `orchestrate.NewSystemd`, as a call or as a function value,

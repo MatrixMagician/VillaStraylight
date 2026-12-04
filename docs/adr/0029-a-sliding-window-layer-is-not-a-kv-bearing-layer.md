@@ -30,11 +30,11 @@ and `doctor` into a permanent CAT-01 WARN, and Muse would have been witnessed at
 
 ## Decision
 
-- **A sliding-window layer is not KV-bearing.** When the header carries
+- A sliding-window layer is not KV-bearing. When the header carries
   `sliding_window_pattern`, `KVLayers` is the count of its `false` entries, and the
   catalog's `n_layers` for such an entry is that count: 10 for Gemma 4 31B, 13 for
   Muse Glimmer.
-- **The sliding-window cache is bounded, not free, and the fit counts it.** llama.cpp
+- The sliding-window cache is bounded, not free, and the fit counts it. llama.cpp
   allocates a second cache for the sliding layers of
   `GGML_PAD(min(n_ctx, n_swa x n_seq_max + n_ubatch), 256)` cells when the KV is
   unified (`src/llama-kv-cache-iswa.cpp`). villa renders none of `-np`, `-kvu`, `-ub`
@@ -52,12 +52,12 @@ and `doctor` into a permanent CAT-01 WARN, and Muse would have been witnessed at
   `cells = pad256(min(ctx, window x 4 + 512))` to the KV term. The two constants are
   llama-server's defaults, and an inference test keeps villa from rendering the flags
   that would change them.
-- **A per-layer `head_count_kv` is read at the KV-bearing layers and must agree
-  there.** Gemma 4's global blocks all carry 4, so its `n_kv_heads` is 4 and its
+- A per-layer `head_count_kv` is read at the KV-bearing layers and must agree
+  there. Gemma 4's global blocks all carry 4, so its `n_kv_heads` is 4 and its
   `head_dim` is the scalar `key_length` of 512, which is the global blocks' value.
   A header whose KV-bearing layers disagree is an error naming the distinct
   values, and the operator sees the same unevaluable WARN as before.
-- **Small integer and bool arrays are retained; nothing else changes.** The reader
+- Small integer and bool arrays are retained; nothing else changes. The reader
   keeps integer and bool arrays of at most 4096 elements and still discards every
   larger, string, float or negative-element array behind a marker, so a vocabulary
   never lands in memory. Every other geometry key still refuses an array.

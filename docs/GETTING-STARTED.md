@@ -2,7 +2,7 @@
 
 This guide takes you from a clean Fedora host to a running local AI workspace
 (chat in your browser, inference on your iGPU, a control dashboard) using the
-`villa` CLI. The happy path is four commands: `make build`, `villa preflight`,
+`villa` CLI. The happy path is `make build`, `villa preflight`,
 `villa recommend`, `villa install`.
 
 `villa` is the **control plane only**. The AI services it brings up (llama.cpp
@@ -10,7 +10,7 @@ This guide takes you from a clean Fedora host to a running local AI workspace
 orchestrated through rootless Podman Quadlet units. Nothing leaves your machine.
 
 Inference runs on **ROCm/HIP 10.0**, the only inference backend (ADR-0048).
-`villa preflight --backend rocm` gates it. If your host is confidently not
+`villa preflight --backend rocm` checks the host for it. If your host is confidently not
 ROCm-ready, `villa recommend` keeps `rocm` and names the blocker, so fix that
 blocker before you install. See [The inference backend](#the-inference-backend).
 
@@ -18,17 +18,17 @@ blocker before you install. See [The inference backend](#the-inference-backend).
 
 You need the build toolchain to compile `villa`, and a supported host for it to
 manage. `villa preflight` (step 1 below) checks the *host* requirements for you and
-tells you exactly what is missing, so you do not have to verify them all by hand.
+tells you what is missing, so you do not have to verify them all by hand.
 
 **To build the binary:**
 
-- **Go 1.26+** to compile `villa` from source (`go.mod` pins `go 1.26.11`).
-- **`make`**, which drives the build through the `Makefile`. You can also invoke
+- Go 1.26+ to compile `villa` from source (`go.mod` pins `go 1.26.11`).
+- `make`, which drives the build through the `Makefile`. You can also invoke
   `go` directly (see [Build without make](#build-without-make)).
 
 **To run the stack (the host `villa` manages):**
 
-- **Fedora Workstation 44 or 45** on **AMD Strix Halo (gfx1151)**, the only supported
+- Fedora Workstation 44 or 45 on AMD Strix Halo (gfx1151), the only supported
   host platform for v1. Tested set: Fedora 44 and 45. On 45 (kernel 7.3.3, Podman
   6.1.3, crun 1.31) the preflight and doctor checks, `verify search/memory/agent`,
   backup/restore and the krun task VM were run, and voice and image generation
@@ -36,19 +36,19 @@ tells you exactly what is missing, so you do not have to verify them all by hand
   the extractor were not re-proven there. The
   architecture leaves room for a future macOS/Apple-Silicon backend, but it is not
   yet implemented.
-- **Podman v5 or v6 (rootless)** with the user socket enabled. `villa preflight`
+- Podman v5 or v6 (rootless) with the user socket enabled. `villa preflight`
   warns on a Podman major newer than 6. Enable the socket once with:
   ```bash
   systemctl --user enable --now podman.socket
   ```
   `villa` drives the AI stack through rootless Podman Quadlet/systemd units; there
   is no Docker dependency.
-- **A ROCm/HIP GPU stack** for the inference backend, which also needs
+- A ROCm/HIP GPU stack for the inference backend, which also needs
   `HSA_OVERRIDE_GFX_VERSION=11.5.1` in the runtime environment and a kernel and
   `linux-firmware` at or above the pinned floors. Check it with
   `./villa preflight --backend rocm`, which refuses with a concrete remediation on a
   confidently-bad host rather than letting bring-up fail later.
-- **The iGPU visible under `/dev/dri`.** `villa preflight` checks for at least one
+- The iGPU visible under `/dev/dri`. `villa preflight` checks for at least one
   node there (`PRE-01`). No Vulkan driver is needed: no service runs on Vulkan.
 
 You do **not** need to manually verify kernel params, SELinux booleans, or user
@@ -168,7 +168,7 @@ real usable GTT envelope).
 This is the full managed bring-up. In one command, `villa install`:
 
 1. Detects the host and recommends a fitting model.
-2. Gates on a safe host. For any blocking host-prep gap with an automated fix
+2. Checks the host is safe to install on. For any blocking host-prep gap with an automated fix
    (SELinux `container_use_devices`, user lingering), it **offers** the exact
    privileged command and runs it only on your explicit `y`. `villa` never silently
    runs a privileged command: declined or non-interactive gaps are printed and
@@ -276,7 +276,7 @@ picked model: `draft` when the catalog entry ships a draft sidecar and it fits,
 `ngram` when the entry carries a measurement that qualified it, `off` otherwise.
 `--save` and `villa install` persist whatever it resolved, so a fresh install
 already runs the mode the recommendation showed you. On an install that predates
-the setting the key is simply absent, which renders speculation off and leaves
+the setting the key is absent, which renders speculation off and leaves
 the unit unchanged. To turn it on afterwards:
 
 ```bash
@@ -317,7 +317,7 @@ with the model. When it fits the envelope alongside the model and the KV cache,
 `Vision: yes`; `--save` and `villa install` persist that and pull the projector with
 the weights. Run `./villa status` and read the `vision` row: on `yes`, attach a
 screenshot or photo to a message in Open WebUI and ask about it. When the projector
-did not fit, the recommendation says so in a note and `Vision: no` — the model still
+did not fit, the recommendation says so in a note and `Vision: no`: the model still
 runs, text-only, and an attached image will not be looked at. `villa model swap`
 decides vision the same way for the model it swaps to: a text-only target turns it
 off, a target whose projector fits turns it back on and pulls the projector if it is
@@ -343,10 +343,10 @@ On a stack that is already installed you can instead run
 template under a transactional cutover; without it, tool calls fail at the
 server and `villa work` refuses. Coding mode already implies tools mode.
 
-Two things the install does not do. It does not install the sandbox runtime:
+The install does not install the sandbox runtime:
 `PRE-09` names the packages (`libkrun`, `libkrunfw`, `crun-krun`) and the
 `/dev/kvm` access it needs, and refuses with that remediation until they are
-there. And it does not build the sandbox image, which is its own step:
+there. It also does not build the sandbox image, which is its own step:
 
 ```bash
 ./villa sandbox build                 # builds localhost/villa-sandbox:office, records the digest it produced
@@ -361,7 +361,7 @@ The digest your host produces will almost certainly differ from the one villa
 ships as vetted, because `dnf` is not byte-reproducible. Villa records and
 reports that rather than refusing: the built reference becomes this host's
 effective pin, which is what the task runner resolves before it launches, and
-`villa update --check` then reports the sandbox component as a rebuild — a
+`villa update --check` then reports the sandbox component as a rebuild, because a
 rolling digest has no version to compare. Without this step a task is refused
 once podman fails to find the image: `refused: the bridge exited before it was
 ready`.
@@ -430,7 +430,7 @@ the task id, and returns; a detached task that needs an approval parks in
 If you want a task on a schedule, drive `villa work --detach` from your own
 systemd timer.
 
-Before submitting, `villa work` refuses three things and exits `1`:
+Before submitting, `villa work` refuses these and exits `1`:
 
 ```
 work: refused. "/home/you/notes" is not a registered workspace. Grant it with: villa workspace add /home/you/notes
@@ -466,8 +466,8 @@ task. One task runs at a time; the rest queue in submission order.
 
 ### 5. The dashboard
 
-`http://127.0.0.1:8888` gains three panels. **Workspaces** lists the grants.
-**Tasks** lists the records with their state. Clicking a row opens **the task
+`http://127.0.0.1:8888` gains a **Workspaces** panel that lists the grants and a
+**Tasks** panel that lists the records with their state. Clicking a row opens **the task
 detail**: the record, its live narration over the same event stream the terminal
 reads, approve and deny buttons while the task is parked, and a cancel button
 while it has not finished. Submitting a task from the dashboard is deferred; the
@@ -482,27 +482,27 @@ terminal is the only way in.
 | `1` | `failed`, `refused`, `cancelled`, `interrupted` | The harness failed; villa declined before the sandbox started; you cancelled it; or the dashboard service restarted while it ran. |
 | `1` | (no record) | `villa work` refused before submitting: an unregistered folder, tools mode off, or the service not answering. |
 
-### What to know before trusting it
+### Known limits
 
-- **Root inside the VM.** krun ignores `--user`, so the guest runs as uid 0 and
-  the files it writes come out owned by you. The VM is the boundary, not the
-  user.
-- **Deletion is a pattern.** The rule that makes deletion always ask matches
-  command names. It is stated as a pattern, not claimed as a proof.
-- **The audit is the same model.** After the run, one chat completion per
+- The guest is root inside the VM. krun ignores `--user`, so the guest runs as
+  uid 0 and the files it writes come out owned by you. The boundary is the VM,
+  and the uid inside it bounds nothing.
+- The rule that makes deletion always ask matches command names. It is a
+  pattern, and villa does not claim it as a proof.
+- The audit is run by the same model. After the run, one chat completion per
   document asks the model that wrote it to list its claims against the files the
   session read. A clean audit means the auditor found none, and nothing more. On
   the prototype's outputs it flagged 10 of 19 claims in a memo that invented
   facts, 5 of 23 in a reconciliation with a wrong totals row, and 1 of 17 in an
   action-items list that was correct.
-- **`--verbose` is host-local.** `villa work -v` replays the task's full
+- `--verbose` is host-local. `villa work -v` replays the task's full
   transcript after the summary, from the log file under this host's villa data
   root. There is no log route: the transcript never crosses the API, so it only
   works on the machine that ran the task.
-- **Bring your own timer.** `--detach` and the queue ship now; a villa-owned
+- `--detach` and the queue ship now; a villa-owned
   timer does not. `villa work --detach` from your own systemd timer is the
   supported shape.
-- **`villa doctor`** gains `SBX-01` (the read-only twin of `PRE-09`), `SBX-02`
+- `villa doctor` gains `SBX-01` (the read-only twin of `PRE-09`), `SBX-02`
   (`villa-sandbox.network` is on disk and the inference unit is joined to it)
   and `TMD-01` (the served unit carries the tool-calling flag exactly when tools
   mode is on). `villa status` prints `mode  tools` on the inference line and, once
@@ -556,7 +556,7 @@ those broken. It reduces and flags; it does not make the report safe.
 | `1` | `failed`, `refused`, `cancelled`, `interrupted` | Search, the loader or the model could not be reached on the first round; web search was off; you cancelled; or the dashboard service restarted. A restart does not resume it: run the question again. |
 | `1` | (no record) | `villa research` refused before submitting: web search off, a budget over its cap, or the service not answering. |
 
-What it cannot do: it has no file tool and no shell, so a page that carries an
+It has no file tool and no shell, so a page that carries an
 injection has nothing to act on except the report text. The task is marked tainted from
 its first fetch (ADR-0040), which has nothing to gate here and is recorded for anything
 that later uses the report. The audit is the same model that wrote the report, with the
@@ -574,7 +574,7 @@ the command that fixes it.
 
 ## Common setup issues
 
-Most first-run problems are exactly the things `villa preflight` flags. Run it
+Most first-run problems are things `villa preflight` flags. Run it
 first: the table tells you which check failed and prints the fix.
 
 - **Podman socket / rootless not ready (`PRE-02`).** If `villa preflight` reports
@@ -611,8 +611,8 @@ first: the table tells you which check failed and prints the fix.
   ```
 
 - **Cannot open `/dev/kfd` or the render node (`PRE-08`).** The invoking user
-  needs read+write access to the compute device nodes themselves, not just their
-  presence — a user outside the `render`/`video` groups passes every other check
+  needs read+write access to the compute device nodes themselves; their presence
+  is not enough. A user outside the `render`/`video` groups passes every other check
   and then watches the ROCm unit fail to start. Add your user to both groups and
   log in again (the new membership does not apply to your current session):
   ```bash
@@ -621,7 +621,7 @@ first: the table tells you which check failed and prints the fix.
   id -nG
   ```
   If `/dev/kfd` itself is reported absent rather than denied, the amdgpu kernel
-  module is not loaded (no group fix will help) — check `lsmod | grep amdgpu` and
+  module is not loaded (no group fix will help): check `lsmod | grep amdgpu` and
   `dmesg | grep -i kfd` instead. The standalone `villa preflight` reports `/dev/kfd`
   access as informational, and only the render node blocks there.
   `villa preflight --backend rocm` blocks on both.
@@ -663,7 +663,7 @@ first: the table tells you which check failed and prints the fix.
 - **A blocking check you accept the risk on.** Any blocking preflight gap can be
   overridden with the global `--force` flag (`villa preflight --force`,
   `villa install --force`). The override prints an auditable summary of exactly what
-  was bypassed and degrades the verdict to a warning, it never reports a clean pass.
+  was bypassed and degrades the verdict to a warning; it never reports a clean pass.
 
 ## Next steps
 
@@ -680,12 +680,12 @@ first: the table tells you which check failed and prints the fix.
 - [ARCHITECTURE.md](ARCHITECTURE.md) shows how the control plane, the generated
   Quadlet units, and the integrated OSS containers fit together.
 
-### What else the stack can do
+### Optional subsystems
 
 Everything below is **off by default and opt-in**: the install you just did is
 byte-identical whether or not these exist, and each is proven at runtime rather than
-assumed. How you turn one on differs by subsystem: the "Start here" column is the
-actual enable path, not a suggestion. What none of them are is a `villa config set`
+assumed. How you turn one on differs by subsystem, and the "Start here" column is the
+enable path. None of them is a `villa config set`
 key: its allowlist is `model` / `quant` / `ctx` / `backend` / `catalog_path`, and the
 guided install deliberately does not prompt for subsystems either.
 
@@ -693,7 +693,7 @@ guided install deliberately does not prompt for subsystems either.
 |-----------|--------------|------------|
 | **Memory & knowledge** | Cross-chat memory plus cited answers from your own documents. Embeddings are computed and held locally in Qdrant; no cloud embedding API. | Set `memory_enabled=true` in `config.toml`, then `villa install` (the one gate with no flag). See [MEMORY.md](MEMORY.md) |
 | **Recall** | Indexes your past conversations so new chats retrieve what you discussed weeks ago, by meaning, with citations. | `villa recall index` / `villa recall status` |
-| **Coding agent** | A strictly-local terminal coding agent (a locked-down Crush) talking to your own model. `villa code --agent claude` launches Claude Code against the same endpoint instead, if you already have `claude` on PATH — coding mode is a hard gate for that target, and villa never installs `claude` itself. Add `--offline` to any target to launch fail-closed (proxy variables at a closed port, only the model server exempt); the agent's own shell inherits them, so `git clone` or `go mod download` over HTTPS fail in that mode. | `villa install --coding-agent` to install it (persists the gate), then `villa code` |
+| **Coding agent** | A strictly-local terminal coding agent (a locked-down Crush) talking to your own model. `villa code --agent claude` launches Claude Code against the same endpoint instead, if you already have `claude` on PATH; coding mode is a hard gate for that target, and villa never installs `claude` itself. Add `--offline` to any target to launch fail-closed (proxy variables at a closed port, only the model server exempt); the agent's own shell inherits them, so `git clone` or `go mod download` over HTTPS fail in that mode. | `villa install --coding-agent` to install it (persists the gate), then `villa code` |
 | **Coding mode** | Flips the running stack to a tool-calling configuration tuned for that agent, and back. The cutover is transactional, so a failed flip is a no-op. | `villa coding-mode enter` / `exit` |
 | **Web search** | Grounded answers from the web through a local SearXNG, with a guard that sanitizes fetched pages and **flags** prompt-injection patterns (it never claims content is safe). `villa research "<question>"` runs a bounded multi-round search-and-read task on it and writes a cited report. | `villa install --web-search` (persists the gate). See [Researching a question on the web](#researching-a-question-on-the-web) |
 | **Voice** | Voice input and read-aloud in Open WebUI, served locally: whisper.cpp transcribes on the GPU and Kokoro speaks on the CPU. Both units are proven together by a round trip that speaks a sentence and transcribes it back, and the proof fails if whisper fell back to the CPU. | `villa install --voice` (persists the gate and pre-stages the whisper model), then `villa verify voice` |
@@ -721,7 +721,7 @@ their data is copied before they are changed, and a rollback restores that data
 alongside the pin; `--dry-run` states the disk this needs before it is spent.
 
 If the latest release carries no signed pin manifest, or its manifest has
-expired, `--check` honestly reports that it **could not check** and the stack
+expired, `--check` reports that it **could not check** and the stack
 runs the pins compiled into the binary. That is
 deliberately not the same as reporting you are up to date. See
 [RELEASING.md](RELEASING.md).
@@ -743,19 +743,18 @@ no stack lock, and changes nothing but `eval-baselines.json`.
 
 Record first, then compare. With no baseline the comparison is a REJECT (exit `2`),
 because a check that did not happen is not evidence. A case that passed in the
-baseline and fails now is a FAIL (exit `1`), and a FAIL is a prompt to read the
-reply excerpts, not an automatic verdict: at temperature 0 a borderline case can
+baseline and fails now is a FAIL (exit `1`), and a FAIL asks you to read the
+reply excerpts before concluding anything: at temperature 0 a borderline case can
 still flip on a new build. Tool-call cases are skipped while tools mode is off, so
 run with it on if you want them covered. Baselines are keyed by model, quant and
 suite version, and `villa backup` archives them, since one cannot be re-recorded
 after the regression it exists to catch. See
 [ADR-0018](adr/0018-quality-is-checked-on-command-against-a-recorded-baseline.md).
 
-### Proving it, rather than trusting it
+### Proving the privacy claims
 
-The privacy claims are runtime-asserted, not install-time assumptions. Each of
-these drives the real path and fails honestly: an unevaluable result is a
-failure, never a false green:
+The privacy claims are asserted at runtime. Each of these commands drives the
+real path, and an unevaluable result is a failure, never a false green:
 
 ```bash
 ./villa doctor           # is this installed stack still healthy?

@@ -6,64 +6,64 @@ status: accepted
 
 `villa-dashboard.service` polls `/api/status` every 2.5 seconds and holds the
 `status.Deps` it wired at startup for the life of the process. A read at
-`2fd9314` found three faults in that read-model. `liveStatusDeps` wired the three
+`2fd9314` found faults in that read-model. `liveStatusDeps` wired the three
 agent seams only when `subsystem.AgentOn` was true at wiring, and closed the
 inference client, with its api key, into `Props`, `GenTokensPerSec`, `AgentCache`
 and the inference and chat health probes. The CLI builds these per run and was
 correct; the dashboard kept the agent rows empty after `villa install
 --workspace-agent`, and kept sending a missing or old key, until it was
 restarted (#253). `status.Run` also checks `AgentOn` itself, so the gate was
-answered twice from two configs. Second, a run probed the host once for ROCm
+answered twice from two configs. A run also probed the host once for ROCm
 readiness, once for the weight footprint and once more for the agent's
 residency, and doctor added its own probe and one per residency proof: up to
-seven `detect.Probe` calls. Third, the web-search freshness rule was written
+seven `detect.Probe` calls. And the web-search freshness rule was written
 twice, in `status.webSearchInfo` and doctor's `liveSearchEgressProof`. This ADR
 records the fix for #257.
 
 ## Decision
 
-- **Every seam is wired whatever the config says, and none closes over a
-  config.** A seam that needs one takes the config the run loaded: `Props`,
+- Every seam is wired whatever the config says, and none closes over a
+  config. A seam that needs one takes the config the run loaded: `Props`,
   `GenTokensPerSec`, `AgentCache` and `Service.Probe` build the inference client
   (ADR-0014) from it on each call. `liveStatusDeps` binds `AgentPinMatch`,
   `AgentResidency` and `AgentCache` unconditionally, and `status.Run` answers the
   agent gate once, from its own load. The config `liveStatusDeps` loads at
-  wiring now does one thing: refuse a backend that does not resolve.
+  wiring is now used only to refuse a backend that does not resolve.
 
-- **A status run takes one host profile.** `status.Deps.Probe` replaces the
+- A status run takes one host profile. `status.Deps.Probe` replaces the
   `ROCmReadiness` seam. `Run` calls it once, folds readiness from the profile,
   and hands the same profile to `WeightBytes(cfg, host)` and
   `AgentResidency(cfg, host)`. `liveWeightBytes(cfg)` stays, as `weightBytes`
   on a fresh probe, for `backend` and `bench`, which run outside a status run.
 
-- **Doctor reuses that reading.** `liveDoctorDeps` wraps the status seam in
+- Doctor reuses that reading. `liveDoctorDeps` wraps the status seam in
   `sync.OnceValue` and hands the same function to `doctor.Deps.Probe`, so the
   host-condition checks, the status report and the three residency proofs'
   weight footprints read one profile. Only doctor memoizes: it is one-shot,
   where the dashboard needs a fresh reading each poll.
 
-- **Doctor reads the egress answer from the status report.** The `search-egress`
-  finding maps `Report.WebSearch.OutboundBounded` (bounded → PASS, not-bounded →
-  BLOCK FAIL, anything else → WARN); `doctor.Deps.SearchEgressProof` and
+- Doctor reads the egress answer from the status report. The `search-egress`
+  finding maps `Report.WebSearch.OutboundBounded` (bounded -> PASS, not-bounded ->
+  BLOCK FAIL, anything else -> WARN); `doctor.Deps.SearchEgressProof` and
   `liveSearchEgressProof` are deleted, and `status.VerifyFreshnessWindow` is the
   only freshness rule.
 
-- **One helper reads a store file.** `storeReader(path)` returns the file's
+- One helper reads a store file. `storeReader(path)` returns the file's
   bytes, or `(nil, nil)` when it does not exist, and is the `ReadAll` of the
   usage, recall, verify, pin and bench stores. It replaces seven closures. It
   lives in `cmd/villa`, beside the projections into `status` types (the last
   task still comes from `taskstore` there), so `internal/status` gains no
   import.
 
-- **One table decides what no answer means for the three direct-HTTP health
-  probes.** `unansweredHealth` maps the inference unit and the dashboard to
+- One table decides what no answer means for the three direct-HTTP health
+  probes. `unansweredHealth` maps the inference unit and the dashboard to
   down, because each is asked on its own loopback port, and the chat row to a
   typed Unknown, because it is asked through llama-server's model list and no
   answer says nothing about Open WebUI. A key the client refuses before sending
   counts as no answer, never as success. The in-network probes keep their
   mapping in `internal/inprobe`.
 
-- **`dashboardDeps` is deleted.** It was a field-for-field copy of
+- `dashboardDeps` is deleted. It was a field-for-field copy of
   `dashboard.Config`; `liveDashboardDeps` returns the Config and `runDashboard`
   takes it with the serve function. The `/api/metrics` reads build their client
   per scrape for the same reason as the status seams. `status.Service.Rendered`

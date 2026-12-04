@@ -10,66 +10,65 @@ feature, and it answers one question in one turn. #408 asks for a bounded resear
 task the operator can start from a terminal: search, read, search again from what was
 read, write a report with numbered sources, and have `grounding` audit the report. The
 maintainer decided on 2026-11-14 to build it as a host-side runner, blocked by the
-per-source taint ([ADR-0040]). This ADR records that decision, the options it beat, and
-the questions the build had to settle.
+per-source taint ([ADR-0040]).
 
 ## Options
 
-- **Host-side runner.** The loop runs in `taskrun` inside `villa-dashboard.service`. It
+- A host-side runner (chosen). The loop runs in `taskrun` inside `villa-dashboard.service`. It
   searches through SearXNG, reads through `villa-websafe`, and asks the served model
   through the inference client. There is no task VM, no file tool and no shell, so
   injected content has nothing to act on except the text of the report.
-- **A search proxy into the sandbox VM.** Give the workspace agent a web route and let
+- A search proxy into the sandbox VM. Give the workspace agent a web route and let
   Crush research. It puts a web-reading model in the one place that has file tools, a
   shell and a workspace, and it needs a new egress path across the `Internal=true`
   sandbox network ([ADR-0011]). Rejected: it is the case [ADR-0040] exists to make
   expensive, and it widens the VM's route instead of removing the thing an injection
   could act on.
-- **An Open WebUI tool only.** A research tool on the tool server (#313) or an OWUI
+- An Open WebUI tool only. A research tool on the tool server (#313) or an OWUI
   pipeline. The report would live in a chat, `grounding` could not audit it, there is no
   task record, exit code or budget, and a second client would have to reach SearXNG.
   Rejected, and listed out of scope in #408.
 
 ## Decision
 
-- **Surface.** `villa research "<question>"`, a loopback client of the dashboard-hosted
+- The surface is `villa research "<question>"`, a loopback client of the dashboard-hosted
   runner like `villa work` and `villa task`, with `--rounds`, `--minutes` and `--detach`.
   Submit is `POST /api/research`; follow, show, list and cancel are the existing task
   routes.
-- **One new package, `internal/research`**, the pure round loop behind a `Deps` struct. It
+- `internal/research` is a new package, the pure round loop behind a `Deps` struct. It
   does no host I/O; the runner binds it. A research task is a task: the same record, the
   same state machine, the same `taskstore.Exit`, one at a time.
-- **The task is tainted before the first fetch**, `Runner.Taint(id, approval.TaintWeb)`.
+- The task is tainted before the first fetch, `Runner.Taint(id, approval.TaintWeb)`.
   The taint has nothing to gate inside a research task (it has no write or execute
   action). It is on the record because a report is web-derived text, and anything that
   later takes a research task as input must be able to see where it came from.
-- **Fetched text reaches the model only inside the websafe fence, in a user-role
-  message.** Search results contribute URLs and nothing else: no snippet and no result
+- Fetched text reaches the model only inside the websafe fence, in a user-role
+  message. Search results contribute URLs and nothing else: no snippet and no result
   title enters any prompt. The model never sees a URL either. It cites `[n]`, and the host
   renders the number-to-source list from its own data.
-- **Queries leave the box through SearXNG exactly as chat web search does.** The engine
+- Queries leave the box through SearXNG exactly as chat web search does. The engine
   allowlist, the egress bound `villa verify search` proves, and the privacy wording do not
   change. A research task sends more queries than a chat turn, up to the budget below.
 
 ## Questions settled
 
-**1. How does the runner reach SearXNG and websafe?** Neither publishes a host port;
+**1. The runner's route to SearXNG and websafe.** Neither publishes a host port;
 both are containers on `villa.network`. The runner lives on the host.
 
-- *In-network helper calls (chosen).* The existing doctrine: a fixed-arg `podman run --rm`
+- In-network helper calls (chosen). The existing doctrine: a fixed-arg `podman run --rm`
   of the probe-helper curl image on the target's network (`probeCurl`, `internal/inprobe`).
   Voice, extract and the memory proof already use it. No unit changes, no new port, no
   new threat-model row. The cost is a container start per call, about a second, which is
-  noise against a model call. The helper is not a pin ([update spec] §7.1), so it
-  does not drag the update path in. One difference from the probes: nothing goes on
+  small against a model call. The helper is not a pin ([update spec] §7.1), so it
+  does not drag the update path in. Unlike the probes, it puts nothing on
   curl's argv. The question, the search query and the websafe bearer all travel in a curl
   config file read from stdin (`-K -`), so none of them is readable from `/proc` by
   another local user (#252's reason for `-H @-`).
-- *A new loopback publish.* Publish SearXNG or websafe on `127.0.0.1`. It changes two
+- A new loopback publish. Publish SearXNG or websafe on `127.0.0.1`. It changes two
   units and their goldens, puts a fetch-anything service on the host's loopback where any
   local process can reach it, and the `villa-websafe` bearer is no longer the only guard.
   Rejected: the in-network path costs nothing on the threat model and this costs a row.
-- *Run the loop inside a container on `villa.network`.* A third bind-mounted `villa`
+- Run the loop inside a container on `villa.network`. A third bind-mounted `villa`
   subcommand like `websafe-serve`. It removes the per-call container start and adds a unit,
   a registry entry, an image pin question and a second long-lived process with the
   inference key. Rejected as more than the feature needs.
@@ -141,11 +140,11 @@ same blind spot the grounding spec states: the auditor is the model that wrote t
 token the body cannot contain.** The report is model output produced after reading
 untrusted pages. That makes it a route for the markdown-image exfiltration residual of
 [ADR-0002] (an image whose URL carries data, fetched by whatever renders the file, outside
-every container) and for a body that impersonates villa's own source list. Three controls,
-all in the pure core (`research/defang.go`, `report.go`), none of which depends on how a
+every container) and for a body that impersonates villa's own source list. The controls are
+all in the pure core (`research/defang.go`, `report.go`), and none depends on how a
 viewer parses Markdown:
 
-- *Flag first.* `inspect` normalises the body with the page guard's own NFKC and
+- Flag first. `inspect` normalises the body with the page guard's own NFKC and
   invisible-character removal (`websafe.Normalize`), so a fullwidth `ｈｔｔｐｓ：／／` or a
   zero-width character spliced into `https://` cannot hide a scheme. It then looks for substrings,
   with no word boundary and no Markdown structure: `://`, `www.`, a `//host` token, `<`
@@ -153,15 +152,15 @@ viewer parses Markdown:
   `vbscript:` and `mailto:` schemes. Any hit ends the task `flagged`, names the kinds in the
   reason, and puts one finding per kind (with a defanged snippet) in the record's grounding.
   The check is conservative on purpose: a body that says `and//or` is flagged too.
-- *Plain text, defanged.* The report is `tasks/<id>.report.txt`. A text file is not
+- Plain text, defanged. The report is `tasks/<id>.report.txt`. A text file is not
   rendered, so nothing in it loads. The body is written from the normalised text with the
-  shapes above broken as a belt for a viewer that renders it anyway: in one pass every
+  shapes above broken as a second measure for a viewer that renders it anyway: in one pass every
   backslash is doubled and then every escape villa adds is emitted (`://` becomes `:/\/`,
   any other `//` becomes `/\/`, `www.` becomes `www\.`, a tag-opening `<` and every
   non-citation square bracket are backslash-escaped). Backslashes go first, in the same
   pass, so a backslash the model wrote cannot cancel one of villa's. The audit is shown
   this defanged text, the text that was written.
-- *An unforgeable list.* villa's source list is the last thing in the file, after a delimiter
+- An unforgeable list. villa's source list is the last thing in the file, after a delimiter
   line, `----- villa sources <token> -----`, whose token is 128 bits from `crypto/rand`
   made per report (`Deps.Token`; the page fence's nonce is the same idea, but it is not
   exported). A body that contains the token is flagged and has it removed. No heading, list,
@@ -172,15 +171,15 @@ Citations stay `[n]`, including adjacent ones, unless one is followed by `(` or 
 is escaped. A `[n]` whose n is not a fetched source, or a report that cites nothing, is a
 grounding finding and flags the task.
 
-**Why not a Markdown sanitiser.** The first version of this guard rewrote the body as
+**The rejected Markdown sanitiser.** The first version of this guard rewrote the body as
 Markdown: removed links and images, escaped brackets, and demoted headings that read as a
-source list. Review found three bypasses of it, all the same fault, a regular expression
+source list. Review found bypasses of it, all the same fault, a regular expression
 racing a Markdown parser: a model-written backslash cancelled villa's bracket escape
 (an escaped bracket followed by a protocol-relative destination stayed a live link); a
 container marker hid a forged heading (`> ## Sources`, `- ## Sources`); and a `\b`-anchored
 URL pattern missed a scheme glued to emphasis (`_https://host_`) that autolinkers still
 link. Each patch would invite the next, because the set of things a viewer might act on is
-the viewer's, not ours. Flagging is decided on the text, before any viewer, and a plain-text
+the viewer's and villa does not control it. Flagging is decided on the text, before any viewer, and a plain-text
 file has no parser to race.
 
 **Residual.** None of this makes the report true. Prose can still mislead in the direction a
@@ -205,7 +204,7 @@ A flag above its cap is refused in the terminal and again by the runner. The tim
 soft: no new round starts after it passes, a call in flight finishes under its own timeout,
 and the report and the audit always run on what was read. The page cap is a first
 estimate chosen so the audit call, which sees every source, stays near 16k tokens at the
-defaults. It is not measured, and the on-hardware proof is where it gets tuned. The clip
+defaults. It is not measured, and the on-hardware proof tunes it. The clip
 keeps the fence intact (`websafe.ClipFenced` cuts the text between the nonced delimiters
 and returns nothing for text it cannot recognise as a fence, so an unframed page is
 dropped, never sent).
@@ -233,8 +232,8 @@ and refuse with `villa install --web-search`. It does not require the workspace 
 research task has no sandbox, no tools mode and no workspace. It does use the runner that
 `dashboard.go` builds only `if subsystem.SandboxOn(cfg)` at startup, so the runner is now
 built when either gate is on. Assumed: a nil runner is the "not running" state the routes
-already answer with 503, and `Submit` re-reads the config per request, so a gate that
-changed after the dashboard started is refused honestly rather than trusted. The
+already answer with 503, and `Submit` re-reads the config per request, so a gate turned
+off after the dashboard started still refuses. The
 `fix/418-dashboard-gate-after-apply` branch moves the workspace gate to a per-request
 `TasksOn` check; the design holds under either shape, provided that check admits a
 research-only host (`TasksOn` true when web search is on), which is the one line that
@@ -243,7 +242,7 @@ tools mode off, as a `refused` record, exactly as before.
 
 **7. Restart.** A research task interrupted by a dashboard restart is not resumed.
 `Runner.Recover` marks it `interrupted` once, as for any task, and spec §3.2 stands:
-re-running is the operator's command. Nothing about the loop is cheap to resume honestly (a
+re-running is the operator's command. No part of the loop can be resumed cheaply (a
 model's reading is not a checkpoint), so the narration already written to the task's log
 is what survives, with the queries asked and the sources fetched. Recovery skips the
 container kill for a research task, which has none. A stop of the service mid-task

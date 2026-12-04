@@ -1,6 +1,6 @@
 # Claude Cowork's capability surface, and Open WebUI's tools contract
 
-Two questions for one design: what Anthropic's Cowork actually does (so a local equivalent targets the real product, not the marketing), and precisely how Open WebUI lets a model call tools against an OpenAI-compatible backend (so villa, a Go control plane, knows where its integration seam is). Every claim traces to Anthropic's help center, Open WebUI's docs or source, or llama.cpp's server docs. No secondary write-ups were used; where a primary source is thin, that is said.
+This note covers what Anthropic's Cowork does (so a local equivalent targets the real product, not the marketing) and how Open WebUI lets a model call tools against an OpenAI-compatible backend (so villa, a Go control plane, knows where its integration seam is). Every claim traces to Anthropic's help center, Open WebUI's docs or source, or llama.cpp's server docs. No secondary write-ups were used; where a primary source is thin, that is said.
 
 Verified on 2026-09-10. Web pages were fetched with `pullmd`; the one exception is the bullet lists in Anthropic's "Get started" article, which both of pullmd's extractors dropped, so those were re-read with `WebFetch` (noted inline as [A1†]). Open WebUI source was read from a shallow clone at commit `0a7c15832fb30b1903753e83f81dc7d27e5b0944` (package.json `0.11.3`, 2026-09-04) and, for the pinned revision, from `02dc3e689ceac915a870b373318b99c029ddf603` (package.json `0.9.6`, 2026-06-02) via raw.githubusercontent. llama.cpp docs were read at master `72797e89198ab564fd0e6baa54ab196e8dd1d884` (2026-09-10). Villa refs are at `9bf72d057c18af507d3349b6567358d41c54f104`.
 
@@ -8,15 +8,15 @@ Verified on 2026-09-10. Web pages were fetched with `pullmd`; the one exception 
 
 ## Summary for the tickets waiting on this
 
-1. **Cowork is Claude Code's agent loop with a permission layer, a folder grant, and a VM for code.** Files are reachable only in folders the user connected; shell/code runs in a hypervisor VM (local) or an Anthropic sandbox (cloud); deletion always needs explicit approval. That three-part shape (gated file tools, isolated code, per-action approval) is the thing to copy. [A2][A3]
-2. **Open WebUI's only supported tool-calling mode is Native: it sends the OpenAI `tools` array and accumulates streamed `tool_calls` deltas.** The prompt-based mode is renamed Legacy and unsupported. [O1] `middleware.py:3030-3036`, `:5026-5051`
-3. **Villa's pinned Open WebUI (`sha256:7f1b0a1a…`, built 2026-06-02, v0.9.6) is 345 commits BEFORE v0.10.0, where Native became the default.** At the pin, an unset `function_calling` means the prompt-based mode (`!= 'native'` tests). Any tools work either bumps the pin (a re-vet, per `docs/RELEASING.md`) or sets the per-model param explicitly. See "The pin gap".
-4. **The Go seam is an OpenAPI tool server.** Open WebUI ingests any OpenAPI 3.x spec, names tools by `operationId`, and registers servers globally from the `TOOL_SERVER_CONNECTIONS` env JSON with `auth_type` `bearer`/`session`/`system_oauth`/`none`. This exists at villa's pin. Limits: no interactive confirmation events and no streamed output from external tools. [O4][O5][O8]
-5. **Villa's `ENABLE_PERSISTENT_CONFIG=False` already makes env authoritative every boot**, which is exactly what provisioning `TOOL_SERVER_CONNECTIONS` from `config.toml` needs. The one thing NOT reachable from env is the per-model `function_calling` param (a model record in the DB). [O8] `openwebui.go:34-41`
-6. **Open WebUI's own "computer substrate" is Open Terminal**: a separate container the model drives through `run_command`-style tools, registered via `TERMINAL_SERVER_CONNECTIONS` (present at the pin). Pyodide/Jupyter code execution is now documented as legacy. [O10][O9]
-7. **llama-server needs `--jinja` for `tools` on both `/v1/chat/completions` and `/v1/messages`**; Qwen 2.5 templates are handled natively (Hermes 2 Pro format), unknown templates fall back to a generic handler. This is why coding mode gates `villa code`; a Cowork-style chat needs the same flag on the chat model. [L1][L2]
+1. Cowork is Claude Code's agent loop with a permission layer, a folder grant, and a VM for code. Files are reachable only in folders the user connected; shell/code runs in a hypervisor VM (local) or an Anthropic sandbox (cloud); deletion always needs explicit approval. That shape (file tools behind a permission check, isolated code, per-action approval) is the thing to copy. [A2][A3]
+2. Open WebUI's only supported tool-calling mode is Native: it sends the OpenAI `tools` array and accumulates streamed `tool_calls` deltas. The prompt-based mode is renamed Legacy and unsupported. [O1] `middleware.py:3030-3036`, `:5026-5051`
+3. Villa's pinned Open WebUI (`sha256:7f1b0a1a…`, built 2026-06-02, v0.9.6) is 345 commits BEFORE v0.10.0, where Native became the default. At the pin, an unset `function_calling` means the prompt-based mode (`!= 'native'` tests). Any tools work either bumps the pin (a re-vet, per `docs/RELEASING.md`) or sets the per-model param explicitly. See "The pin gap".
+4. The Go seam is an OpenAPI tool server. Open WebUI ingests any OpenAPI 3.x spec, names tools by `operationId`, and registers servers globally from the `TOOL_SERVER_CONNECTIONS` env JSON with `auth_type` `bearer`/`session`/`system_oauth`/`none`. This exists at villa's pin. Limits: no interactive confirmation events and no streamed output from external tools. [O4][O5][O8]
+5. Villa's `ENABLE_PERSISTENT_CONFIG=False` already makes env authoritative every boot, which is what provisioning `TOOL_SERVER_CONNECTIONS` from `config.toml` needs. The per-model `function_calling` param (a model record in the DB) is NOT reachable from env. [O8] `openwebui.go:34-41`
+6. Open WebUI's own "computer substrate" is Open Terminal: a separate container the model drives through `run_command`-style tools, registered via `TERMINAL_SERVER_CONNECTIONS` (present at the pin). Pyodide/Jupyter code execution is now documented as legacy. [O10][O9]
+7. llama-server needs `--jinja` for `tools` on both `/v1/chat/completions` and `/v1/messages`; Qwen 2.5 templates are handled natively (Hermes 2 Pro format), unknown templates fall back to a generic handler. This is why coding mode gates `villa code`; a Cowork-style chat needs the same flag on the chat model. [L1][L2]
 
-## Question 1: what Cowork is
+## Question 1: Cowork's capability surface
 
 ### Definition and platforms
 
@@ -33,7 +33,7 @@ Sessions run in the cloud by default (beta); "local execution remains available 
 - Folder instructions: a per-folder instruction file Claude "can also update on its own during a session". Projects add files, links, instructions and project-scoped memory. [A1][A9]
 - Understood file types include docx/xlsx/pptx/pdf/csv/md/json/yaml/toml/ipynb and code. [A12]
 
-> Villa-equivalent: nothing today grants a folder to the model. `villa code` gives Crush/Claude Code the cwd, which is broader and unguarded. A "connected folder" maps naturally to a `Volume=` on a villa-rendered Quadlet unit, so the grant is a config.toml field, not a UI click.
+> Villa-equivalent: nothing today grants a folder to the model. `villa code` gives Crush/Claude Code the cwd, which is broader and unguarded. A "connected folder" maps to a `Volume=` on a villa-rendered Quadlet unit, so the grant is a config.toml field, not a UI click.
 
 ### Sandbox shape
 
@@ -67,9 +67,9 @@ A plugin "bundles skills, connectors, and sub-agents into a single package"; "ho
 
 ### Permission model
 
-Three modes, switchable mid-task: **Manual** ("pauses and asks for approval for actions"), **Auto** ("reviews each action for safety … and automatically blocks anything it determines to be unsafe"; read-only connector tools auto-approved, write/delete "Claude decides"), **Skip** (nothing checks). Auto "consumes more of your usage limit". Connector tools carry a per-tool "Always allow / Needs approval / Blocked" policy that intersects with the mode. Deletion always asks. Admins can require "fresh approval for every permission-gated tool call". [A1][A2][A11]
+The modes, switchable mid-task, are **Manual** ("pauses and asks for approval for actions"), **Auto** ("reviews each action for safety … and automatically blocks anything it determines to be unsafe"; read-only connector tools auto-approved, write/delete "Claude decides") and **Skip** (nothing checks). Auto "consumes more of your usage limit". Connector tools carry a per-tool "Always allow / Needs approval / Blocked" policy that intersects with the mode. Deletion always asks. Admins can require "fresh approval for every permission-gated tool call". [A1][A2][A11]
 
-The safety article's framing is the useful design input: risk is the product of "what Claude can read and see" and "what Claude is allowed to do"; tools are classed as **read** vs **write**, and write tools get the extra gate. [A3]
+The safety article frames risk as the product of "what Claude can read and see" and "what Claude is allowed to do"; tools are classed as **read** vs **write**, and write tools get the extra gate. [A3]
 
 > Villa-equivalent: `websafe` is the "what it reads" half (ADR-0002: it flags, never blocks). There is no "what it may do" half. The read/write tool split is the cheapest thing to adopt: a Go tool server can expose read tools ungated and make every write/delete tool require an approval token, or refuse. Open WebUI's own per-call Allow/Deny (`ENABLE_TOOL_PERMISSIONS`) is post-pin and experimental [O1].
 
@@ -77,7 +77,7 @@ The safety article's framing is the useful design input: risk is the product of 
 
 "No session sharing"; some artifact features desktop-only; usage "consumes more of your usage allocation than chatting"; computer use Pro/Max only and not on Linux; scheduled tasks cannot touch local folders. [A1†][A4][A7]
 
-### Where Anthropic's docs are thin
+### Gaps in Anthropic's docs
 
 There is no primary document describing the tool set inside the VM (which commands, which runtimes, disk layout), the wire protocol between agent loop and VM, or how "Claude decides" is implemented in Auto mode beyond "reviews each action for safety". The architecture article defers to a Trust Center PDF that is not publicly linked. Anything more specific than the above would be inference.
 
@@ -85,7 +85,7 @@ There is no primary document describing the tool set inside the VM (which comman
 
 ### (a) Function calling against an OpenAI-compatible backend
 
-Two modes, set at **Model Settings → Advanced Params → Function Calling** (admin, per model) or per request via `params.function_calling`. "Native (Agentic) Mode is now the default. As of v0.10.0, every chat and model that has not explicitly chosen a tool-calling mode runs Native". Legacy (formerly "Default") "injects the tool definitions into the prompt and calls tools once before generating", is "unsupported", and gets no builtin tools. [O1][O5]
+The mode is set at **Model Settings -> Advanced Params -> Function Calling** (admin, per model) or per request via `params.function_calling`. "Native (Agentic) Mode is now the default. As of v0.10.0, every chat and model that has not explicitly chosen a tool-calling mode runs Native". Legacy (formerly "Default") "injects the tool definitions into the prompt and calls tools once before generating", is "unsupported", and gets no builtin tools. [O1][O5]
 
 What the backend must support, from source at `0a7c1583`:
 
@@ -107,7 +107,7 @@ Reserved arguments: `__event_emitter__`, `__event_call__`, `__user__`, `__metada
 
 These run in-process via `exec()` on the Open WebUI server; the docs say granting tool creation "is equivalent to giving them shell access to the server". [O2][O13] `ENABLE_PLUGINS=False` hides and stops them but does not gate the create/update endpoints. [O8]
 
-> Villa reading: irrelevant as an implementation target (Python, in-process, DB-stored), but the docstring→schema rule is the same contract an OpenAPI spec must satisfy: name, description, typed parameters with per-parameter descriptions.
+> Villa reading: irrelevant as an implementation target (Python, in-process, DB-stored), but the docstring-to-schema rule is the same contract an OpenAPI spec must satisfy: name, description, typed parameters with per-parameter descriptions.
 
 ### (c) The OpenAPI tool-server contract
 
@@ -115,11 +115,11 @@ The `openapi-servers` project positions OpenAPI 3.x as the protocol: "if you bui
 
 Source (`backend/open_webui/utils/tools.py:1071` `convert_openapi_to_tool_payload`): tool `name` is `operationId` (operations without one are skipped), `description` is `description` else `summary`, parameters are merged path-level + operation-level and schema'd from `parameters` and `requestBody`. Auth (`:1395-1409`): `bearer` sends `key` as `Authorization: Bearer`, `session` forwards the user's own Open WebUI token, `system_oauth` the user's OAuth access token, `none` sends nothing; every call also carries `X-User-Id`. The spec is read from `path` (default `/openapi.json`).
 
-Registration: **User** tool servers (Settings → Integrations) are called *from the browser*, need the `USER_PERMISSIONS_FEATURES_DIRECT_TOOL_SERVERS` permission (default `False`), and are private to that user. **Global** tool servers (Admin → Integrations) are called *from the backend*, "treated similarly to Open WebUI's built-in tools", hidden per chat until toggled on, and gated by role permissions. Global is the one that can be provisioned: `TOOL_SERVER_CONNECTIONS` is a JSON array of `{type, url, spec_type, spec, path, auth_type, key, config:{enable}, info:{id,name,description}}` and a `ConfigVar`; the same list is `GET/POST /api/v1/configs/tool_servers` (admin) (`routers/configs.py:233-238`). [O5][O8]
+Registration: **User** tool servers (Settings -> Integrations) are called *from the browser*, need the `USER_PERMISSIONS_FEATURES_DIRECT_TOOL_SERVERS` permission (default `False`), and are private to that user. **Global** tool servers (Admin -> Integrations) are called *from the backend*, "treated similarly to Open WebUI's built-in tools", hidden per chat until toggled on, and subject to role permissions. Global is the one that can be provisioned: `TOOL_SERVER_CONNECTIONS` is a JSON array of `{type, url, spec_type, spec, path, auth_type, key, config:{enable}, info:{id,name,description}}` and a `ConfigVar`; the same list is `GET/POST /api/v1/configs/tool_servers` (admin) (`routers/configs.py:233-238`). [O5][O8]
 
 Limits: "one-way events only" (status, notification, message, files, source) via `POST /api/v1/chats/{chat_id}/messages/{message_id}/event` (`routers/chats.py:1514`), and only when `ENABLE_FORWARD_USER_INFO_HEADERS=True` (default `False`, `env.py:976`) so the tool sees `X-OpenWebUI-Chat-Id`/`-Message-Id`; "interactive events (user input prompts, confirmations) are only available for native Python tools"; "no streaming output". Tool execution timeout is `AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER`. [O3][O4][O8]
 
-Note the `localhost` trap: a global server's URL is resolved from the Open WebUI *container*, so on villa it must be the in-network name on `villa.network`, exactly as `OPENAI_API_BASE_URL` already is. [O5]
+A global server's URL is resolved from the Open WebUI *container*, so `localhost` is wrong there: on villa it must be the in-network name on `villa.network`, as `OPENAI_API_BASE_URL` already is. [O5]
 
 ### (d) Functions and Pipelines
 
@@ -148,14 +148,14 @@ Pipelines (the separate `ghcr.io/open-webui/pipelines` container, added as an Op
 | `ENABLE_MEMORIES` | `True` | yes | builtin memory tools |
 | `ENABLE_FORWARD_USER_INFO_HEADERS` | `False` | no | needed for external tool events |
 | `ENABLE_PLUGINS` | `True` | no | Python Tools/Functions surface |
-| `ENABLE_PERSISTENT_CONFIG` | `True` | no | `False` ⇒ env wins every boot |
+| `ENABLE_PERSISTENT_CONFIG` | `True` | no | `False` => env wins every boot |
 
 There is **no** env var for the default `function_calling` mode; it is a per-model param (or a per-request param). [O2][O8]
 
 ### (f) Sandbox and host filesystem
 
 - **Pyodide**: in-browser WebAssembly, fixed package list, "cannot install additional libraries", virtual `/mnt/uploads/` in IndexedDB. No host access at all. **Jupyter**: server-side, the admin's Jupyter's filesystem. Both are "legacy … Pyodide may be deprecated in a future release". `execute_code` is a Native-mode builtin that requires `ENABLE_CODE_INTERPRETER` plus the model capability. [O9]
-- **Open Terminal** (`ghcr.io/open-webui/open-terminal`, `OPEN_TERMINAL_API_KEY`, port 8000): "a real computer substrate", "run it in Docker for isolation, or bare metal when the agent should work directly on the host"; the model gets shell, files, packages, servers, previews; the file browser sidebar appears only when registered under Admin → Integrations → Open Terminal (not as a tool server). Chat uploads can be written straight into the terminal's cwd. Automations can carry a terminal via the model's Terminal capability. It can also run as an MCP server. [O10][O10b][O10c][O12]
+- **Open Terminal** (`ghcr.io/open-webui/open-terminal`, `OPEN_TERMINAL_API_KEY`, port 8000): "a real computer substrate", "run it in Docker for isolation, or bare metal when the agent should work directly on the host"; the model gets shell, files, packages, servers, previews; the file browser sidebar appears only when registered under Admin -> Integrations -> Open Terminal (not as a tool server). Chat uploads can be written straight into the terminal's cwd. Automations can carry a terminal via the model's Terminal capability. It can also run as an MCP server. [O10][O10b][O10c][O12]
 
 > Villa reading: Open Terminal is the closest ready-made "VM" and it is registrable from env at the pin. It is a Python container with root-of-workspace power and no read/write tool split; the sandbox boundary is whatever Podman gives it. A Go OpenAPI server gives villa the read/write split and the deletion gate, at the cost of writing the tools.
 
@@ -167,13 +167,13 @@ In villa, `--jinja` is emitted only when `CodingMode` is non-nil (`internal/infe
 
 ## Decisions this unblocks
 
-1. **Go OpenAPI tool server, not Python Tools.** Finding 4: OpenAPI is a first-class, env-provisionable, backend-called seam; Python Tools are in-process `exec()` with a "shell access" warning. Cost accepted: no confirmation dialog and no streaming from the tool. Ship it as a `villa-tools` Quadlet unit in the websafe shape (distroless, bind-mounted `villa` binary, `Volume=` for the granted folder).
-2. **Native function calling; the pin must move or the model param must be set.** Findings 2 and 3: at the pinned 0.9.6 an unset param is prompt mode. Options: (a) bump the Open WebUI pin past v0.10.0 (re-vet per `docs/RELEASING.md`; also brings `ENABLE_TOOL_PERMISSIONS` and sub-agents), or (b) stay and set `function_calling=native` on the villa model via the models API at install. (a) is cleaner because (b) is a DB write villa does not otherwise perform.
-3. **Coding mode becomes "tools mode".** Finding 7: `--jinja` is the prerequisite for any tool use on llama-server, chat included. Either the gate is widened (rename, keep the sampling preset separate) or a Cowork-style chat requires coding mode on. Catalog entries need a `tool_calling` capability field backed by the template family (`/props` `chat_template_caps` is the witness, ADR-0007 style).
-4. **Sandbox shape: container + folder grant, read/write split enforced in Go.** Findings 1, 4 and 6: Cowork's topology is loop outside, code inside, files through a gate. Villa's version is the tool server in a rootless container with exactly one `Volume=` (the "connected folder"), read tools free, write tools policy-gated, delete refused unless a per-task token is present. Open Terminal is the fallback if the maintainer would rather not write tools, at the cost of a new pinned image and no gate.
-5. **Approval model: policy at the server, UI approval later.** Finding 4's limit (no interactive events) means the first cut cannot ask; it can only allow/refuse-with-remediation, which is already the preflight idiom. Per-call Allow/Deny arrives with decision 2(a) via `ENABLE_TOOL_PERMISSIONS`.
-6. **Provisioning stays env-only.** Finding 5: `TOOL_SERVER_CONNECTIONS` (and `TERMINAL_SERVER_CONNECTIONS` if Open Terminal is chosen) render from `config.toml` into the existing ordered `Env` block behind the existing `ENABLE_PERSISTENT_CONFIG=False` trailer, byte-frozen by the golden. No Functions, no Pipelines. `ENABLE_FORWARD_USER_INFO_HEADERS=True` only if the tool server will post status events.
-7. **Scheduled and parallel work: defer, and measure first.** Automations exist at the pin and always run with full access (so decision 4's policy is the only guard); sub-agents are post-pin, off by default, and fan out completions against one llama-server. Whether either is worth enabling is a `--parallel`/context-budget measurement for `recommend`, not a UI toggle.
+1. Go OpenAPI tool server, not Python Tools. Finding 4: OpenAPI is a first-class, env-provisionable, backend-called seam; Python Tools are in-process `exec()` with a "shell access" warning. Cost accepted: no confirmation dialog and no streaming from the tool. Ship it as a `villa-tools` Quadlet unit in the websafe shape (distroless, bind-mounted `villa` binary, `Volume=` for the granted folder).
+2. Native function calling; the pin must move or the model param must be set. Findings 2 and 3: at the pinned 0.9.6 an unset param is prompt mode. Options: (a) bump the Open WebUI pin past v0.10.0 (re-vet per `docs/RELEASING.md`; also brings `ENABLE_TOOL_PERMISSIONS` and sub-agents), or (b) stay and set `function_calling=native` on the villa model via the models API at install. (a) is cleaner because (b) is a DB write villa does not otherwise perform.
+3. Coding mode becomes "tools mode". Finding 7: `--jinja` is the prerequisite for any tool use on llama-server, chat included. Either the gate is widened (rename, keep the sampling preset separate) or a Cowork-style chat requires coding mode on. Catalog entries need a `tool_calling` capability field backed by the template family (`/props` `chat_template_caps` is the witness, ADR-0007 style).
+4. Sandbox shape: container + folder grant, read/write split enforced in Go. Findings 1, 4 and 6: Cowork's topology is loop outside, code inside, files through a gate. Villa's version is the tool server in a rootless container with exactly one `Volume=` (the "connected folder"), read tools free, write tools behind a policy, delete refused unless a per-task token is present. Open Terminal is the fallback if the maintainer would rather not write tools, at the cost of a new pinned image and no gate.
+5. Approval model: policy at the server, UI approval later. Finding 4's limit (no interactive events) means the first cut cannot ask; it can only allow/refuse-with-remediation, which is already the preflight idiom. Per-call Allow/Deny arrives with decision 2(a) via `ENABLE_TOOL_PERMISSIONS`.
+6. Provisioning stays env-only. Finding 5: `TOOL_SERVER_CONNECTIONS` (and `TERMINAL_SERVER_CONNECTIONS` if Open Terminal is chosen) render from `config.toml` into the existing ordered `Env` block behind the existing `ENABLE_PERSISTENT_CONFIG=False` trailer, byte-frozen by the golden. No Functions, no Pipelines. `ENABLE_FORWARD_USER_INFO_HEADERS=True` only if the tool server will post status events.
+7. Scheduled and parallel work: defer, and measure first. Automations exist at the pin and always run with full access (so decision 4's policy is the only guard); sub-agents are post-pin, off by default, and fan out completions against one llama-server. Whether either is worth enabling is a `--parallel`/context-budget measurement for `recommend`, not a UI toggle.
 
 ## Sources
 

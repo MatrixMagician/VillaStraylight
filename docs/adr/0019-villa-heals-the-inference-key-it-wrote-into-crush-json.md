@@ -16,7 +16,7 @@ a value only villa writes, and the operator never edited anything.
 
 ## Decision
 
-- **A key-only drift is healed, not reported.** `agent.KeyOnlyDrift(onDisk,
+- A key-only drift is healed, not reported. `agent.KeyOnlyDrift(onDisk,
   rendered)` is a pure predicate. It is true when the two documents differ, and
   substituting the rendered `providers.villa.api_key` into the on-disk document
   makes them semantically equal (the same canonical compare `DetectDrift` uses). In
@@ -24,10 +24,10 @@ a value only villa writes, and the operator never edited anything.
   difference, alone or together with a stale key, is drift as before: reported,
   never written.
 
-- **The previous file is kept.** Before a heal, the on-disk bytes are written to
+- The previous file is kept. Before a heal, the on-disk bytes are written to
   `crush.json.bak` beside it, 0600, so the heal is reversible by hand.
 
-- **Every stack apply heals, and so does `villa code`.** `stackapply.Apply` runs the
+- Every stack apply heals, and so does `villa code`. `stackapply.Apply` runs the
   heal after the inference-secret heal and before it renders, through a
   `HealAgentConfig` seam that is a no-op when the coding agent is off or the file
   is absent. Up, restart and every swap therefore repair an upgraded host,
@@ -35,11 +35,11 @@ a value only villa writes, and the operator never edited anything.
   place it already writes a first-run config, and reports it as a warning. An
   I/O error during the heal fails the apply before any unit is written.
 
-- **Doctor stays read-only.** It names the key-only case in its finding and says
+- Doctor stays read-only. It names the key-only case in its finding and says
   that any stack apply or `villa code` heals it, instead of the generic "review your
   edits or re-render".
 
-- **AGENT-04 is narrowed, not dropped.** It now reads: villa never overwrites the
+- AGENT-04 is narrowed, not dropped. It now reads: villa never overwrites the
   operator's edits to crush.json. A value villa alone writes, and that changed under
   the operator, is villa's to correct.
 
@@ -50,7 +50,7 @@ upgraded from before v1.14 stays broken until its operator reads doctor and runs
 it. The inference secret itself was introduced the other way: generated and healed
 without operator action (ADR-0013).
 
-**Heal only the literal placeholder `local`.** Narrower, but it encodes one
+**Heal only the literal placeholder `local`.** It is narrower, but it encodes one
 release's history. A future change to a villa-owned field would need another
 special case; the sole-difference rule covers it.
 
@@ -67,7 +67,7 @@ cannot be run to find out what is wrong.
 
 ## Amendment (ADR-0044)
 
-The set of values villa heals is now two: `providers.villa.api_key` and
+Villa now heals `providers.villa.api_key` and
 `options.request_timeout`. `agent.KeyOnlyDrift` became `agent.VillaOwnedDrift`, and
 the sole-difference rule is unchanged: both values substituted from the rendering
 must make the documents equal, and any other difference is still the operator's and

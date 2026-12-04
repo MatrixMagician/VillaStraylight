@@ -18,30 +18,30 @@ The #297 vet hit this on every swap off the dev host's default and worked around
 by hand-editing `vision = false`. The field is `omitempty`, so the next config write
 dropped the line, and a later `sed` to turn it back on matched nothing.
 
-Three shapes were on the table: the swap decides vision for its target, a `villa
+The options were: the swap decides vision for its target, a `villa
 vision on|off` verb, or `config set vision=false`.
 
 ## Decision
 
-- **`villa model swap` writes the target's vision answer.** The swap's fit guard
+- `villa model swap` writes the target's vision answer. The swap's fit guard
   already runs recommend's fit math for the target, and that run already answers
   vision the same way `recommend --save` does. The swap writes that answer beside the
   model and quant, so the decision always describes the model it renders.
-- **The swap says when vision changed.** The operator named a model, not a vision
+- The swap says when vision changed. The operator named a model, not a vision
   setting, so a change is printed after the swapped line ("vision turned off: …" or
   "vision turned on: …"). A swap that leaves vision where it was says nothing about it.
-- **A swap that turns vision on pulls the projector.** The swap's on-disk check now
+- A swap that turns vision on pulls the projector. The swap's on-disk check now
   covers every file the entry declares, projector and draft included, so weights
   fetched before an entry gained a projector are pulled again for the missing file
   only. The dashboard's on-disk column uses the same check.
-- **No new verb.** A `vision on|off` verb would let an operator hold vision off on a
+- There is no new verb. A `vision on|off` verb would let an operator hold vision off on a
   model with a projector. Nobody has asked for that, and it would be a second writer
   of a field whose truth depends on a file being on disk.
-- **The render's refusal stays.** `vision = true` on a projector-less entry is now
+- The render's refusal stays. `vision = true` on a projector-less entry is now
   reachable only by a hand edit or a catalog change, and it still refuses rather than
   rendering text-only. Its remediation names `villa model swap <model>`, which
   re-decides vision for the model it serves.
-- **The swap's capture does not refuse that config.** The swap frame snapshots the
+- The swap's capture does not refuse that config. The swap frame snapshots the
   units the prior config renders before it changes anything. When the render refuses
   the prior config, capture takes every `villa*` unit on disk instead, so the
   remediation the refusal names can run.

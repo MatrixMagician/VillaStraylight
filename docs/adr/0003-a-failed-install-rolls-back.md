@@ -12,17 +12,17 @@ seams, but a failure part-way through left whatever it had already written and
 started in place. The word "rollback" did not appear in the install path.
 
 That asymmetry is not defensible. An install that renders units, starts four
-services, and then fails its residency proof leaves a running-but-unproven stack: the
-exact false-green state ADR-0001 exists to prevent, reached through the one door that
-was not guarded.
+services, and then fails its residency proof leaves a running-but-unproven stack.
+That is the false-green state ADR-0001 exists to prevent, reached through the one
+flow that had no rollback.
 
 Install now captures before mutating and restores on failure, like the swaps.
 
-## What "restore" means on a host that had no prior stack
+## "Restore" on a host that had no prior stack
 
 The swap cores always have a prior state to restore to, because a swap presupposes
-something already running. A first install does not. That difference forces a
-decision the swaps never had to make.
+something already running. A first install does not, so it needs a decision the
+swaps never had to make.
 
 **Restore to nothing**, the chosen option. On a host with no prior install, a failed
 install stops the services it started, removes the units it wrote, and deletes the
@@ -42,7 +42,7 @@ a prompt at the moment of failure is the worst time to ask.
 
 ## Consequences
 
-Rollback is best-effort and reports honestly when it is incomplete, exactly as the
+Rollback is best-effort and reports honestly when it is incomplete, as the
 swap cores do. A rollback step that itself fails must never be presented as a clean
 restoration: the result says the stack is in an indeterminate state and names what
 could not be undone, because a wrong "restored" claim is worse than an honest
@@ -56,5 +56,4 @@ cost. This mirrors the backup path, which excludes model weights for the same re
 and re-stages them on restore.
 
 A re-install over an existing stack restores that prior stack verbatim on failure,
-which means a failed upgrade leaves the working install running rather than a broken
-one.
+so a failed upgrade leaves the working install running.

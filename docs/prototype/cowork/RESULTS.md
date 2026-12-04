@@ -28,25 +28,24 @@ schemas every turn; the KV cache absorbs that, which is why a 32k context was re
 (first T1 attempt, `results/T1.log` before the restart is not kept; the error was
 `request (47191 tokens) exceeds the available context size (32768 tokens)`).
 
-## What this settles
+## Settled
 
-1. **The model is capable enough to build on.** Multi-step file work, cross-file reasoning,
-   and arithmetic over CSVs all held. This is not the bottleneck.
-2. **Hallucination under constraint is the product problem, not capability.** T4 shows the
+1. The model is capable enough to build on. Multi-step file work, cross-file reasoning,
+   and arithmetic over CSVs all held, so capability is not the bottleneck.
+2. Hallucination under constraint is the product problem. T4 shows the
    model will pad a document with plausible claims. A Cowork equivalent needs a grounding
    check (cite-the-source, or a second pass that strikes unsupported claims), not a bigger model.
-3. **The harness works as-is.** `villa code --agent claude` needs only three things it does not
-   have today: a chat-model unit rendered with `--jinja` (today only coding mode renders it),
-   a context floor of ~64k (Claude Code's fixed overhead is 47k), and a folder argument. The
-   research file's "widen coding mode to a tools mode" decision follows directly.
-4. **Headless mode has no permission model.** `-p` with `--dangerously-skip-permissions` is what
+3. The harness works as-is. `villa code --agent claude` lacks only a chat-model unit
+   rendered with `--jinja` (today only coding mode renders it), a context floor of ~64k (Claude Code's fixed overhead is 47k), and a folder argument. The
+   research file's "widen coding mode to a tools mode" decision follows from that.
+4. Headless mode has no permission model. `-p` with `--dangerously-skip-permissions` is what
    made autonomy possible, so this run says nothing about Cowork's ask-before-write behaviour.
    That has to come from the tool layer (the read/write split the research file describes),
    not from Claude Code's interactive prompts.
-5. **Judgement misses are minor and instructable.** T1's two misfilings and T3's unresolved
+5. Judgement misses are minor and instructable. T1's two misfilings and T3's unresolved
    cross-reference are the kind of thing a workspace `CLAUDE.md` line fixes.
 
-## What it does not settle
+## Not settled
 
 - Interactive approval UX, background or parallel tasks, and scheduling were not exercised.
 - Only Markdown and CSV outputs. `.docx`/`.xlsx` generation (LibreOffice is on the host) is untested.
@@ -75,17 +74,17 @@ model wrote in `results/outputs/krun-reconciliation.md.txt`. Host packages added
 separate guest kernel and a half-second start. That closes the VM question at parity with
 Cowork's topology rather than at "weaker".
 
-Three things the run taught, all of which a real unit must encode:
+The run taught these things, all of which a real unit must encode:
 
-1. **`--user` is ignored under krun.** The guest process is always uid 0; with
+1. `--user` is ignored under krun. The guest process is always uid 0; with
    `--userns=keep-id` its files then appear as uid 1000 inside the guest, which trips Claude
    Code's temp-dir ownership check. Without keep-id ownership is consistent (0 inside, the
    user on the host). `setpriv`, `su` and `runuser` are not in the base image and the
    setuid `sudo` is denied, so privilege cannot be dropped inside. Root-in-VM is acceptable
-   because the VM is the boundary, but it is a fact to document, not to discover.
-2. **Claude Code's root guard needs `IS_SANDBOX=1`.** Otherwise `--dangerously-skip-permissions`
+   because the VM is the boundary, but the docs must say so.
+2. Claude Code's root guard needs `IS_SANDBOX=1`. Otherwise `--dangerously-skip-permissions`
    refuses as root. Also give it `CLAUDE_CODE_TMPDIR` under a fresh directory.
-3. **The `villa` network is not internal.** A sandbox unit needs its own `--internal`
+3. The `villa` network is not internal. A sandbox unit needs its own `--internal`
    network with the inference container joined to it, or every task has egress.
 
 Not measured: memory and CPU headroom under `--memory 4g --cpus 4` (it sufficed), and the
@@ -147,11 +146,11 @@ whether the model can write a correct openpyxl script, recalculate with LibreOff
 its own result back. `tasks/T6-xlsx.txt`, run last in the same workspace.
 
 **Result: the workbook was written correctly in shape, the model's own recalculation route hung
-the task, and its formula would have produced the wrong answer.** Three findings:
+the task, and its formula would have produced the wrong answer.** Findings:
 
-1. **openpyxl authoring works.** `_build_reconciliation.py` built two sheets, `SUMIF` per
-   invoice, `=D2-E2` outstanding, a `SUM` totals row. Structure exactly as asked.
-2. **Model-written recalculation is the failure mode the research predicted.** The model
+1. openpyxl authoring works. `_build_reconciliation.py` built two sheets, `SUMIF` per
+   invoice, `=D2-E2` outstanding, a `SUM` totals row. The structure is as asked.
+2. Model-written recalculation is the failure mode the research predicted. The model
    skipped the one-line `soffice --convert-to` route, wrote a UNO script that spawns
    `soffice --accept=socket…` as a listener, then waited on that background job with
    `job_output wait=true`; the task sat there until the 1200 s timeout (`exit=124`). The
@@ -159,7 +158,7 @@ the task, and its formula would have produced the wrong answer.** Three findings
    (`soffice -env:UserInstallation=file:///tmp/lo --headless --calc --convert-to xlsx`),
    recalculated the same file in 3 s and rendered the PDF in the same run. The spec must ship
    the recalc and render as villa-provided scripts the model invokes, never as code it writes.
-3. **The formula is wrong for the data, and only a read-back would have shown it.**
+3. The formula is wrong for the data, and only a read-back would have shown it.
    `SUMIF(Bank!B:B,"*"&A2,Bank!C:C)` matches `INV-1041` against bank descriptions that carry
    `INV1041` (no hyphen) or no reference at all (`SENSE NET PAYMENT`, `MAAS BIOLABS`), so every
    `paid_gbp` recalculates to 0 and the totals row reads £10,646.75 outstanding. The Markdown
@@ -172,7 +171,7 @@ Also observed: `which` is not in the image (the model coped); `.crush/` (Crush's
 SQLite) lands in the workspace, so the bridge must point Crush's data dir at the tmpfs, not the
 grant.
 
-### What this settles for the spec
+### Settled for the spec
 
 - Harness: Crush inside the sandbox holds up on document work; faster and cheaper in context
   than the stand-in, same judgment misses, one arithmetic slip the audit caught.

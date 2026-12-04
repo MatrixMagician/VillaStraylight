@@ -13,12 +13,12 @@ about the bridge's construction, tolls and walkway. llama-server serves a
 cross-encoder reranker from the image villa already pins for the embedder, and
 Open WebUI can send its candidate chunks to an external reranker and sort by the
 scores that come back (#308). ADR-0027 made adding a service's footprint one row in
-the reservation registry and left two calls to the first service that needed them:
-where the footprint comes from, and what gates the service.
+the reservation registry and left the first service that needed them to decide
+where the footprint comes from and what gates the service.
 
 ## Decision
 
-- **The reranker is part of the memory subsystem, behind a derived gate.**
+- The reranker is part of the memory subsystem, behind a derived gate.
   `subsystem.RerankOn(cfg)` is `MemoryOn(cfg) && cfg.Reranker`, the `ToolsOn` shape,
   not a new `Kind`. It shares the embedder's image, its update restart set and its
   proof, so it moves with memory. The flag exists because of how Open WebUI fails:
@@ -29,8 +29,8 @@ where the footprint comes from, and what gates the service.
   memory-on config renders the stack it always had. The key is omitted when memory
   is off, like `embedding_model`.
 
-- **The footprint is a measured constant in `internal/memory`, not a catalog
-  entry.** The reranker is not a model the operator chooses, and the catalog's fit
+- The footprint is a measured constant in `internal/memory`, not a catalog
+  entry. The reranker is not a model the operator chooses, and the catalog's fit
   dimensions describe chat models sized at a context. `memory.RerankFootprintBytes`
   is 2 GiB, from a measurement on the dev host on 2026-10-08: bge-reranker-v2-m3
   Q8_0 served by the pinned embedder image at `--rerank -c 8192 -b 1024 -ub 1024`
@@ -42,21 +42,21 @@ where the footprint comes from, and what gates the service.
   unit renders, and the ADR that adds it records the measurement. A catalog entry
   with a GGUF witness (ADR-0007) is for a model the operator picks.
 
-- **The unit runs the embedder's pin.** `villa-rerank.container` resolves its image
+- The unit runs the embedder's pin. `villa-rerank.container` resolves its image
   under `ComponentEmbedder`, so there is no new pins component and the signed
   manifest is unchanged. It is the embedder's shape: no device passthrough, no host
   port, the models volume read-only, serving `bge-reranker-v2-m3-Q8_0.gguf`
   (635,676,416 bytes, from gpustack's GGUF repository), which install stages like the
   nomic shard.
 
-- **The pair bound is 1024 tokens.** A rank-pooled model scores a query and a chunk
+- The pair bound is 1024 tokens. A rank-pooled model scores a query and a chunk
   as one sequence, which must fit the physical batch, and llama-server refuses a
   longer pair with a 500 that Open WebUI turns into an empty retrieval. The
   embedder's own default batch already bounds every chunk to 512 tokens, so a pair
   never exceeds 1024. At the default 512 the unit held 1.21 GB and refused pairs
   past 512; at 2048 it held 2.85 GB to cover chunks the embedder cannot produce.
 
-- **Open WebUI gets hybrid search and the external engine, from the same gate.**
+- Open WebUI gets hybrid search and the external engine, from the same gate.
   With the reranker on, its unit gains `ENABLE_RAG_HYBRID_SEARCH=True`,
   `RAG_RERANKING_ENGINE=external`, `RAG_RERANKING_MODEL`,
   `RAG_EXTERNAL_RERANKER_URL=http://villa-rerank:8080/v1/rerank` and the no-auth key
@@ -64,20 +64,20 @@ where the footprint comes from, and what gates the service.
   Open WebUI's defaults (three each): raising `RAG_TOP_K` would change the
   web-search reservation's input and is a separate decision.
 
-- **`villa eval` gains a `rerank` grader kind.** A case carries the query as its
+- `villa eval` gains a `rerank` grader kind. A case carries the query as its
   prompt, a list of documents and the index that must score highest; it is conducted
-  through a reranker seam rather than a chat completion, and skipped with "reranker
+  through a reranker seam, with no chat completion, and skipped with "reranker
   off" when the gate is off, the way a tool case is skipped without tools mode. The
   two shipped cases were chosen by measurement: on the dev host the embedder ranks
   their answers fourth and second, and the reranker ranks both first. The case
   grades the reranker only, because asserting the embedder's failure inside it would
   fail for an embedder change the reranker had nothing to do with.
 
-- **A subsystem's unit list is answered from the config.** The reranker is the
+- A subsystem's unit list is answered from the config. The reranker is the
   first optional unit inside a subsystem, and two consumers of memory's unit list
   each grew their own on-disk check before a third (the stopped window's stop and
   start) broke every memory update on a host with the key unset. A census found
-  six consumers: update's capture, mutate, restore, stop and start, doctor's
+  the consumers to be update's capture, mutate, restore, stop and start, doctor's
   inference unit, and install's service names; status and doctor's drift already
   select by the rendered units. So `subsystem.Units` takes the config and returns
   the units the host renders (the reranker only when `RerankOn`), `EveryUnit` is
@@ -85,7 +85,7 @@ where the footprint comes from, and what gates the service.
   update loads the config once and hands it to every seam. No presence check
   remains.
 
-- **Install sizes its pick against the config it will persist.** The gates install
+- Install sizes its pick against the config it will persist. The gates install
   turns on (memory's reranker, a `--web-search` opt-in) reserve before the fit,
   through `Gates.Persist` and `PlannedReservations`, so the install that first
   enables them does not pick a model and a ctx for an envelope its own services

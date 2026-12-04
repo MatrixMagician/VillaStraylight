@@ -4,8 +4,8 @@ status: accepted
 
 # First-party code may be any language the villa binary ships and runs
 
-`CLAUDE.md` and `CONTRIBUTING.md` said first-party code is Go only. The rule protected
-two things: an operator installs one file, and that file is a static, CGO-free binary
+`CLAUDE.md` and `CONTRIBUTING.md` said first-party code is Go only. The rule existed
+so that an operator installs one file, and so that the file is a static, CGO-free binary
 that the websafe, inferproxy and task-VM units can bind-mount into a distroless image.
 The language was a means to those ends, and it had already been stretched once: the
 dashboard's `dashboard.js` is first-party JavaScript, shipped verbatim through
@@ -21,30 +21,30 @@ in the modes that need no first-party code inside it.
 
 ## Decision
 
-- **The villa binary stays Go.** The CLI, the pure cores, orchestration and the
+- The villa binary stays Go. The CLI, the pure cores, orchestration and the
   dashboard server remain one Go module built into one static, CGO-free binary.
   `make build` and `make build-static` still need only the Go toolchain, and the
   CGO-free gate CI enforces is unchanged.
-- **Other first-party code may be any language, if it integrates through the villa
-  binary.** Integration means all of the following hold:
-  - **villa ships it.** Its source is embedded in the binary with `go:embed`, as the
+- Other first-party code may be any language, if it integrates through the villa
+  binary. Integration means all of the following hold:
+  - villa ships it. Its source is embedded in the binary with `go:embed`, as the
     dashboard assets are, or it is a pinned artifact villa downloads and checks by
     sha256, as Crush is (`internal/agent/crush-policy.json`). The operator installs
     nothing beside `villa`.
-  - **villa runs it.** A villa verb writes it to disk, starts it, and removes it on
+  - villa runs it. A villa verb writes it to disk, starts it, and removes it on
     `villa uninstall`. It has no installer, daemon or entry point of its own.
-  - **villa configures it.** Its configuration is rendered from `config.toml`, like
+  - villa configures it. Its configuration is rendered from `config.toml`, like
     every Quadlet unit and `crush.json`, and is never the authority.
-  - **villa proves it.** A `verify` or `doctor` path covers what it does, and its tests
+  - villa proves it. A `verify` or `doctor` path covers what it does, and its tests
     run in `make check` and in CI.
-  - **Its runtime is pinned.** It runs inside a runtime villa already pins (an agent's
+  - Its runtime is pinned. It runs inside a runtime villa already pins (an agent's
     release binary, a container image), not on an interpreter the operator must
     install on the host.
-- **The invariants are language-neutral and do not change.** Zero telemetry, the
+- The invariants are language-neutral and do not change. Zero telemetry, the
   launched-agent capture (ADR-0039), loopback-only binds, no shell interpolation,
   inference only through the authenticated client or `villa-inferproxy` (ADR-0011,
   ADR-0014), and the closed networks (ADR-0036, ADR-0043) bind code in every language.
-- **The dependency budget extends to each component.** A non-Go component with
+- The dependency budget extends to each component. A non-Go component with
   third-party dependencies pins them with a lockfile, and each one needs the same
   argument a fifth direct Go dependency does. A component with none is the default.
 

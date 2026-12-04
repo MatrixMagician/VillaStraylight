@@ -17,7 +17,7 @@ The catalog has no per-model context ceiling, so the only question is the memory
 
 ## Decision
 
-- **The fit sizes the target the way the render serves it.** It uses the configured
+- The fit sizes the target the way the render serves it. It uses the configured
   `ctx`, or the entry's `default_ctx` when that is unset, raised to the entry's
   `agent_ctx` in tools mode as `livePinnedRender` raises it. It reserves for the
   persisted speculation mode, with an unset mode counted as off, as `liveSpeculation`
@@ -25,7 +25,7 @@ The catalog has no per-model context ceiling, so the only question is the memory
   `coder_agent_ctx`, with its own qualification picking the mode when a mode is
   persisted at all, so it is sized that way; with a separate coder, the chat model is sized for the render after coding
   mode exits.
-- **A ctx that does not fit falls back to the target's default.** The rule, owned by
+- A ctx that does not fit falls back to the target's default. The rule, owned by
   `modelswap.Size`:
   1. Unset `ctx`: size at `default_ctx` and leave `ctx` unset.
   2. The target fits at the configured `ctx`: keep it.
@@ -34,17 +34,17 @@ The catalog has no per-model context ceiling, so the only question is the memory
      `ctx = default_ctx` and prints `ctx reset to <default>: <configured> does not fit
      <model>` after the swapped line.
   4. It fits at neither: refuse, naming the default's shortfall.
-- **Only a memory shortfall is retried.** A configured ctx at or below the default
+- Only a memory shortfall is retried. A configured ctx at or below the default
   would only grow. A requested draft that does not fit beside the model is a
   shortfall: its KV shrinks with the ctx. An unqualified speculation mode is not a
   shortfall, and no ctx cures it, so it is refused as itself (`model swap: refusing
   — speculation: …`) rather than as "won't fit". Before this, it was rendered and
   then rolled back.
-- **Vision and the draft are judged at the chosen ctx.** The `Fit` that `Size`
+- Vision and the draft are judged at the chosen ctx. The `Fit` that `Size`
   returns is the one the swap writes `vision` from.
-- **The dashboard's fit column runs the same rule.** It folds the same `swapFit` and
+- The dashboard's fit column runs the same rule. It folds the same `swapFit` and
   `modelswap.Size`, so it shows the verdict and the ctx a switch would get.
-- **The pull is announced from inside the swap**, after the fit guard (`OnPull`), so
+- The pull is announced from inside the swap, after the fit guard (`OnPull`), so
   a refused target is never announced as pulling.
 
 ## Consequences

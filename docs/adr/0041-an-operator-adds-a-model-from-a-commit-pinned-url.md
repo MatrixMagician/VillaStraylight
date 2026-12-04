@@ -16,20 +16,20 @@ existing model-pull path, hashes it, reads its header with `internal/gguf`, and
 writes the entry into an external catalog. The maintainer decided to build it and
 fixed the shape: the input is a commit-pinned URL, villa pulls the file, the entry
 starts with speculation unqualified and no projector, and `model list`, `status`
-and `doctor` mark the model as operator-supplied. This ADR settles the questions
-the decision left open. Each option set lists the drafting defaults from the issue
-and says whether they are confirmed.
+and `doctor` mark the model as operator-supplied. That decision left the questions
+below open. Each option set lists the drafting defaults from the issue and says
+whether they are confirmed.
 
-Two facts about the code shape every answer below. First, an external catalog
-**replaces** the embedded seed: `catalog.Load` returns the external file whole or,
-when it is unusable, the seed whole, and never merges. A user who sets
+Every answer below depends on how the code treats an external catalog. An external
+catalog **replaces** the embedded seed: `catalog.Load` returns the external file
+whole or, when it is unusable, the seed whole, and never merges. A user who sets
 `catalog_path` therefore owns a copy of the seed from that day, and the file has to
-contain every seed entry the host still needs. Second, ADR-0007 made the catalog
+contain every seed entry the host still needs. ADR-0007 also made the catalog
 the truth and the header its witness. Writing header values into an entry is
 consistent with that: the operator's `add` is the act that makes them catalog
 data, and CAT-01 (doctor, `model pull`) then keeps checking them against the file.
 
-## What a source URL may be
+## Accepted source URLs
 
 | option | verdict |
 |--------|---------|
@@ -39,7 +39,7 @@ data, and CAT-01 (doctor, `model pull`) then keeps checking them against the fil
 
 **B is chosen.** A commit-pinned URL is the one input that makes the added entry
 reproducible: the same URL names the same bytes on every host and on every later
-`model pull`. The accepted shape is exactly one:
+`model pull`. The accepted shape is:
 
 - scheme `https`, host `huggingface.co`, no userinfo, no port, no query, no fragment;
 - path `/<org>/<repo>/resolve/<commit>/<file path>` where `<commit>` is 40
@@ -50,7 +50,7 @@ reproducible: the same URL names the same bytes on every host and on every later
 - the last segment ends in `.gguf` and is not a numbered shard
   (`-00001-of-00003.gguf`). A split model needs one manifest entry per shard, and
   the pull path supports that, but this verb takes one file. A sharded URL is
-  refused with that reason rather than half-added. Deriving the sibling shards is a
+  refused with that reason and nothing is added. Deriving the sibling shards is a
   follow-up.
 
 Everything else is refused with a reason and, where one exists, the fix: a
@@ -66,7 +66,7 @@ and does not rewrite input it did not validate.
 been asked for. The accepted set is a table in one file, so a host is a row and a
 test when someone needs it.
 
-## How the file arrives and what is trusted
+## File arrival and trust
 
 | option | verdict |
 |--------|---------|
@@ -86,7 +86,7 @@ later pull verifies against the recorded sha256, so the TOFU window is the one `
 
 A file already in the models dir under that name is hashed and used, not
 downloaded again: weights are tens of gigabytes. A name collision with another
-catalog entry's different source is refused before any download (see Merge below).
+catalog entry's different source is refused before any download (see Re-adding below).
 The weights stay on disk if the entry is then refused or the write fails; they are
 valid, and `model pull` short-circuits on them.
 
@@ -114,7 +114,7 @@ only for the read-extend-write of the catalog file and the config write (ADR-001
 Holding it across a pull would block every swap on this host for the length of a
 download, and nothing in the pull touches the stack.
 
-## Which file, and what happens to `catalog_path`
+## The target file and `catalog_path`
 
 | option | verdict |
 |--------|---------|
@@ -158,7 +158,7 @@ The rules that follow from B, all fail-closed:
 The id and the URL checks run before the download, so a refusal costs no bandwidth.
 After the download the sha256 is compared once more inside the lock.
 
-## When the seed gains entries
+## Seed entries added by an upgrade
 
 | option | verdict |
 |--------|---------|
@@ -177,14 +177,14 @@ catalog lacks seed ids and names them, with the remediation of merging them from
 the release's `seed.json` or clearing `catalog_path`. A WARN that a deliberate subset
 can never silence would be noise, so the finding is the file lacking an entry the
 seed ships, which an operator who curated on purpose reads once. **C** is the
-natural follow-up and is not built: it is a second verb with its own conflict
+follow-up and is not built: it is a second verb with its own conflict
 rules, and the WARN stands without it.
 
 An entry whose id is in the seed but whose content differs (a stale copy after a
 re-pin, or a hand edit) is reported as `operator-edited` by the marking below, not
 as drift.
 
-## Is the catalog file a backup entry (ADR-0020)?
+## The catalog file as a backup entry (ADR-0020)
 
 | option | verdict |
 |--------|---------|
@@ -205,11 +205,11 @@ archive.
 **C is rejected** because restore would have to write to a path that the restored
 `config.toml` names, which it has not yet read when destinations are fixed, and a
 hand-maintained file elsewhere on disk is the operator's to back up. The cost is
-stated: an `add` that extends a file `catalog_path` already names is not in the
+that an `add` that extends a file `catalog_path` already names is not in the
 archive. The verb says so in its output when it extends a file outside the config
 dir.
 
-## Where each field's value comes from
+## The source of each field's value
 
 No value is guessed. A field with no formula in code or docs is either read from the
 file, set to its documented absence value, or required of the operator.
@@ -255,7 +255,7 @@ The flag's documented meaning is "known to misbehave", so the `--model` override
 note is reworded for an entry that is not from the seed: it says the entry is
 operator-supplied and not auto-selected, instead of claiming a known defect.
 
-## How "operator-supplied" is represented
+## Representing "operator-supplied"
 
 | option | verdict |
 |--------|---------|
@@ -270,7 +270,7 @@ needs no schema change, marks the hand-written `qwen3.6-35b-a3b-heretic` entry a
 every future one, and cannot be dropped by editing the file, which a stored flag
 can.
 
-**A is rejected** for three reasons. The catalog decoder uses
+**A is rejected.** The catalog decoder uses
 `DisallowUnknownFields` and `SupportedSchema` is an exact match, so any new key is
 a schema bump; every external catalog on every host (the dev host's included) would
 then fall back to the seed with a warning until it was rewritten, which silently
@@ -284,7 +284,7 @@ re-pins a seed entry, a stale copy of it in an external file reads
 `operator-edited`. That is true to the operator (the file differs from what this
 release vetted) and is the prompt to refresh it.
 
-The marking is shown in four places, each append-only:
+The marking is shown, append-only, in:
 
 - `villa model list`: an origin word after the quant, and an `origin` key in
   `--json` that is omitted for a seed entry (the output is a bare array with no
@@ -303,8 +303,8 @@ The marking is shown in four places, each append-only:
 
 ## Consequences
 
-- Adding a model is one command and one pull. The recorded entry is as good as its
-  header and as honest as its absences, and CAT-01 re-checks it from then on.
+- Adding a model is one command and one pull. The recorded entry holds what the
+  header says and absence values for the rest, and CAT-01 re-checks it from then on.
 - `model swap` to an added model is unchanged: it resolves through `catalog_path`
   (#369), pulls (a no-op, the file is on disk), fits and proves as for any entry.
 - `catalog_path` becomes a file villa writes, not only one it reads. A host with a

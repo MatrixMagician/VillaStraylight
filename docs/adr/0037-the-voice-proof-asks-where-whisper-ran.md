@@ -14,14 +14,14 @@ the chat model and the image server (ADR-0032) already follow it, voice did not
 
 ## Decision
 
-- **The round trip is the drive of `residency.Prove`, unchanged.** The image proof
+- The round trip is the drive of `residency.Prove`, unchanged. The image proof
   set the shape: only `Generate` and `Fold` differ from the chat proof. Here
   `Generate` is the whole round trip, so GPU busy is sampled while whisper
   transcribes, and `Fold` is `inference.WhisperOffloadVerdict` over `villa-stt`'s
   invocation journal. Readiness stays the round trip's own bounded retry, so
   `PollHealth` answers ready at once rather than adding a second poll loop.
   Install, `villa verify voice` and `villa update voice` still call one function.
-- **The placement signal is whisper's model-load line.** whisper.cpp prints
+- The placement signal is whisper's model-load line. whisper.cpp prints
   `whisper_model_load: <buffer> total size = N MB` once per buffer it loads. A
   `Vulkan0` buffer with N > 0 and no CPU buffer is resident on the iGPU; a CPU
   buffer is the fallback. The software-renderer reject reads the same
@@ -29,12 +29,12 @@ the chat model and the image server (ADR-0032) already follow it, voice did not
   journald-prefix-tolerant `startLogDeviceName` and the Vulkan backend's markers.
   The GTT floor (against the whisper model file's size) and the busy fold are
   `foldFloors`, shared with the chat and image verdicts.
-- **The verdict maps onto the verify family's.** A round trip that did not pass is
+- The verdict maps onto the verify family's. A round trip that did not pass is
   returned as it was. Placement PASS is a Pass. FAIL is a Fail carrying the
   remediation. WARN (no journal, no load line) is a Reject: nothing was proven
   either way, the same reading `update image` gives a WARN. A passing round trip
   the fold never judged, because the protocol's deadline came first, is a Reject.
-- **`internal/voice` may import the residency protocol.** ADR-0030 kept the package
+- `internal/voice` may import the residency protocol. ADR-0030 kept the package
   a leaf over config and verify. It now also imports `residency`, `inference` and
   `detect`; none imports `voice`, and every host read arrives as a seam, so the
   package still does no I/O. The leaf test lists the new imports.

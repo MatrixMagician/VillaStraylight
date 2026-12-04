@@ -1,25 +1,24 @@
 # Configuration
 
-`villa` is **config-as-source-of-truth**: a single TOML file, `config.toml`, is the
+`villa` is config-as-source-of-truth: a single TOML file, `config.toml`, is the
 authoritative input that lifecycle commands (`villa install`, `villa up`,
 `villa restart`) render Podman Quadlet units from. The control plane never edits
 units by hand: it regenerates them from `config.toml` and reconciles the result.
 
-The configuration surface has three layers:
+The configuration surface is layered:
 
-1. **`config.toml`**: the persisted selection (model, quant, context, backend,
+1. `config.toml`: the persisted selection (model, quant, context, backend,
    ports, dashboard bind). This is the only file you edit.
-2. **Global CLI flags**: runtime-only switches (`--json`, `--verbose`, `--force`,
+2. Global CLI flags: runtime-only switches (`--json`, `--verbose`, `--force`,
    `--catalog`) that do not persist.
-3. **Generated/managed container env**: the llama-server runtime flags and the
-   Open WebUI environment block. These are **derived constants**, not user
-   settings; they are documented here so you know what the rendered units contain,
-   but you change them by changing `config.toml` (or upgrading `villa`), not by
-   editing the units.
+3. Generated/managed container env: the llama-server runtime flags and the
+   Open WebUI environment block. These are derived constants. They are documented
+   here so you know what the rendered units contain; you change them through
+   `config.toml` (or by upgrading `villa`), never by editing the units.
 
 ## Environment variables
 
-The first-party `villa` CLI is **not** configured through environment variables;
+The first-party `villa` CLI is not configured through environment variables;
 its settings live in `config.toml`. Only a small number of standard XDG base-directory
 variables influence where `villa` reads and writes files.
 
@@ -28,7 +27,7 @@ variables influence where `villa` reads and writes files.
 | `XDG_CONFIG_HOME` | Optional | `~/.config` | Base dir for the config file (`$XDG_CONFIG_HOME/villa/config.toml`) and the generated Quadlet units (`$XDG_CONFIG_HOME/containers/systemd/`). Resolved via Go's `os.UserConfigDir`. |
 | `XDG_DATA_HOME` | Optional | `~/.local/share` | Base dir for downloaded model weights (`$XDG_DATA_HOME/villa/models`). When unset, falls back to `~/.local/share/villa/models`, and if the home dir cannot be resolved, `/var/tmp/villa/models`. |
 
-The Open WebUI **container** sets its own environment block (telemetry kill-set,
+The Open WebUI container sets its own environment block (telemetry kill-set,
 OpenAI base URL, auth); see [Managed container environment](#managed-container-environment).
 Those values are emitted into the generated Quadlet unit by `villa`; they are not
 read from your shell.
@@ -41,7 +40,7 @@ read from your shell.
 $XDG_CONFIG_HOME/villa/config.toml      (default: ~/.config/villa/config.toml)
 ```
 
-The file is **read-only by default**: when it is absent, every command runs against
+The file is read-only by default: when it is absent, every command runs against
 typed defaults. It is created/written only by `villa recommend --save` and edited
 only by `villa config set`. Both writers go through a single traversal-guarded
 writer that refuses to write outside the `villa` config dir and sets file mode
@@ -67,24 +66,24 @@ chat_port = 3000
 | `quant` | string | _(empty until recommended/set)_ | The chosen quantization label (e.g. `UD-Q4_K_M`). |
 | `ctx` | int | _(empty/0 until recommended/set)_ | Context length in tokens. Rendered into the llama-server `-c` flag; in tools mode it is raised to the served entry's `agent_ctx` when that is larger. `villa model swap` sizes its target at this ctx and keeps it when the target fits; when the target is over the envelope at it, the swap writes the target's `default_ctx` instead and prints `ctx reset to …`, and it refuses only when the target does not fit at its default either (ADR-0024). |
 | `backend` | string | `rocm` | Inference backend. `rocm` is ROCm 10.0, the only inference backend (ADR-0048), and `rocm-10.0` names the same image. A removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) loads as `rocm`, and the next `villa up` rewrites it. Any other value is an error. `config set` does not write this key. See [Inference backend](#inference-backend). |
-| `catalog_path` | string | _(empty → embedded seed catalog)_ | Optional path to an external catalog JSON. Empty means "use the embedded seed catalog". An external catalog **replaces** the seed, it is never merged with it (see [Catalog (model list) configuration](#catalog-model-list-configuration)). `villa catalog add` sets it when it is empty, to `catalog-local.json` beside `config.toml`, and extends the file it names when it is not. |
+| `catalog_path` | string | _(empty -> embedded seed catalog)_ | Optional path to an external catalog JSON. Empty means "use the embedded seed catalog". An external catalog replaces the seed, it is never merged with it (see [Catalog (model list) configuration](#catalog-model-list-configuration)). `villa catalog add` sets it when it is empty, to `catalog-local.json` beside `config.toml`, and extends the file it names when it is not. |
 | `dashboard_port` | int | `8888` | Host port the control dashboard listens on. |
 | `chat_port` | int | `3000` | Host port Open WebUI is published on; also the target of the dashboard's "chat" link. |
-| `speculation` | string | _(absent → off)_ | Speculative-decoding mode of the inference unit: `off`, `ngram` for llama-server's `ngram-mod`, or `draft` for the entry's draft sidecar. An absent key renders speculation off, which is what every install predating the key carries. `config set` does not accept it: turning it on is a stateful cutover driven by `villa speculation set` (see [Speculation](#speculation)). A hand-edited value outside this vocabulary is refused on load. |
-| `vision` | bool | _(absent → false)_ | Whether the inference unit is started with the model's vision projector, so an image attached in Open WebUI is answered. True only when a `villa recommend --save`, a `villa install` or a `villa model swap` resolved a projector that fits the envelope and pulled it — the projector file must be on disk before a unit can reference it, which is why this is persisted rather than read back from the catalog. `model swap` writes it for the target, judged at the ctx the swap serves it at (ADR-0024), so swapping to a text-only entry turns it off and swapping to one whose projector fits turns it on, and the swap prints the change (ADR-0023). `config set` does not accept the key. An absent key renders no projector flag, which is what every install predating the key carries. `villa doctor` cross-checks a true `vision` against the served model's `/props` (`CAP-01`): FAIL when the server reports no vision, WARN when `/props` cannot say. Tools mode gets the same check as `CAP-02`. |
-| `reranker` | bool | _(absent → false)_ | The memory stack's reranker gate, read as `memory_enabled && reranker` (ADR-0028). Written true by `villa install` when memory is on, after the reranker's weights are staged; omitted when memory is off. With it on, the render adds the `villa-rerank` unit, Open WebUI's hybrid search and external-reranker env, and a 2 GiB `reranker` reservation. Set it to `false` by hand to opt out until the next install. See [Memory](MEMORY.md#hybrid-search-and-the-reranker). |
-| `extractor` | bool | _(absent → false)_ | The memory stack's document-extractor gate, read as `memory_enabled && extractor` (ADR-0033). Written true by `villa install` when memory is on; omitted when memory is off. With it on, the render adds the `villa-extract` unit (Apache Tika with OCR), Open WebUI's `CONTENT_EXTRACTION_ENGINE=tika` env, and a 2 GiB `extractor` reservation, so a scanned PDF uploaded to a knowledge base is read instead of refused. Set it to `false` by hand to opt out until the next install. See [Memory](MEMORY.md#document-extraction). |
+| `speculation` | string | _(absent -> off)_ | Speculative-decoding mode of the inference unit: `off`, `ngram` for llama-server's `ngram-mod`, or `draft` for the entry's draft sidecar. An absent key renders speculation off, which is what every install predating the key carries. `config set` does not accept it: turning it on is a stateful cutover driven by `villa speculation set` (see [Speculation](#speculation)). A hand-edited value outside this vocabulary is refused on load. |
+| `vision` | bool | _(absent -> false)_ | Whether the inference unit is started with the model's vision projector, so an image attached in Open WebUI is answered. True only when a `villa recommend --save`, a `villa install` or a `villa model swap` resolved a projector that fits the envelope and pulled it. The projector file must be on disk before a unit can reference it, so the value is persisted instead of read back from the catalog. `model swap` writes it for the target, judged at the ctx the swap serves it at (ADR-0024), so swapping to a text-only entry turns it off and swapping to one whose projector fits turns it on, and the swap prints the change (ADR-0023). `config set` does not accept the key. An absent key renders no projector flag, which is what every install predating the key carries. `villa doctor` cross-checks a true `vision` against the served model's `/props` (`CAP-01`): FAIL when the server reports no vision, WARN when `/props` cannot say. Tools mode gets the same check as `CAP-02`. |
+| `reranker` | bool | _(absent -> false)_ | The memory stack's reranker gate, read as `memory_enabled && reranker` (ADR-0028). Written true by `villa install` when memory is on, after the reranker's weights are staged; omitted when memory is off. With it on, the render adds the `villa-rerank` unit, Open WebUI's hybrid search and external-reranker env, and a 2 GiB `reranker` reservation. Set it to `false` by hand to opt out until the next install. See [Memory](MEMORY.md#hybrid-search-and-the-reranker). |
+| `extractor` | bool | _(absent -> false)_ | The memory stack's document-extractor gate, read as `memory_enabled && extractor` (ADR-0033). Written true by `villa install` when memory is on; omitted when memory is off. With it on, the render adds the `villa-extract` unit (Apache Tika with OCR), Open WebUI's `CONTENT_EXTRACTION_ENGINE=tika` env, and a 2 GiB `extractor` reservation, so a scanned PDF uploaded to a knowledge base is read instead of refused. Set it to `false` by hand to opt out until the next install. See [Memory](MEMORY.md#document-extraction). |
 | `resident` | array of tables | _(absent)_ | Zero or more `[[resident]]` slots: secondary models held loaded alongside `model`. Absent until `villa model resident add` writes one. See [The resident set](#the-resident-set). |
-| `tools_mode` | bool | _(absent → false)_ | Whether the chat unit is served with the model's own chat template, so tool calls parse. Written by `villa tools-mode enter`, `villa tools-mode exit` and `villa install --workspace-agent`, never by `config set`: flipping it restarts the inference unit under a transactional cutover. Coding mode implies it, so `coding_mode = true` answers the gate on without this key. See [The workspace agent](#the-workspace-agent). |
-| `workspace_agent` | bool | _(absent → false)_ | The workspace agent's gate. Written only by `villa install --workspace-agent`, which also sets `tools_mode`. `villa-sandbox.network` itself renders unconditionally (like `villa.network`); with the gate on, the render additionally starts a `villa-inferproxy` unit joined to BOTH networks (never the inference unit itself — GHSA-gvp9, ADR-0011), and `villa preflight` runs `PRE-09`. |
-| `inference_secret` | string | _(generated on first render)_ | The `LLAMA_API_KEY`/`OPENAI_API_KEY` bearer every rendered llama-server instance (the primary unit, every resident slot, Open WebUI, and villa-inferproxy) requires (GHSA-qxg9, ADR-0011). Generated once via `config.GenerateInferenceSecret` (crypto/rand) and persisted on `villa install`'s first render, or self-healed on the next `villa up`/`restart` for a config.toml that predates it; reused verbatim thereafter, never rotated. It is NEVER rendered into a `.container` unit — every unit references it only by the path of a 0600 `EnvironmentFile=` (`internal/orchestrate.InferenceSecretEnvFilePath`). `config set` does not accept it. |
+| `tools_mode` | bool | _(absent -> false)_ | Whether the chat unit is served with the model's own chat template, so tool calls parse. Written by `villa tools-mode enter`, `villa tools-mode exit` and `villa install --workspace-agent`, never by `config set`: flipping it restarts the inference unit under a transactional cutover. Coding mode implies it, so `coding_mode = true` answers the gate on without this key. See [The workspace agent](#the-workspace-agent). |
+| `workspace_agent` | bool | _(absent -> false)_ | The workspace agent's gate. Written only by `villa install --workspace-agent`, which also sets `tools_mode`. `villa-sandbox.network` itself renders unconditionally (like `villa.network`); with the gate on, the render additionally starts a `villa-inferproxy` unit joined to both networks (never the inference unit itself: GHSA-gvp9, ADR-0011), and `villa preflight` runs `PRE-09`. |
+| `inference_secret` | string | _(generated on first render)_ | The `LLAMA_API_KEY`/`OPENAI_API_KEY` bearer every rendered llama-server instance (the primary unit, every resident slot, Open WebUI, and villa-inferproxy) requires (GHSA-qxg9, ADR-0011). Generated once via `config.GenerateInferenceSecret` (crypto/rand) and persisted on `villa install`'s first render, or self-healed on the next `villa up`/`restart` for a config.toml that predates it; reused verbatim thereafter, never rotated. It is never rendered into a `.container` unit: every unit references it only by the path of a 0600 `EnvironmentFile=` (`internal/orchestrate.InferenceSecretEnvFilePath`). `config set` does not accept it. |
 | `workspace` | array of strings | _(absent)_ | The registered workspace grants: absolute, symlink-resolved folders a task may be run against. Written by `villa workspace add` and `villa workspace remove`; `villa work` refuses any path not on this list. |
-| `sandbox_memory` | string | _(absent → `4g`)_ | The `--memory` limit of a task's microVM, in podman's syntax. Edit by hand; read at task launch. The default lives in `internal/orchestrate/sandbox.go`, not in `defaultConfig()`, so an absent key writes nothing to the file. |
-| `sandbox_cpus` | int | _(absent → `4`)_ | The `--cpus` limit of a task's microVM. Edit by hand; read at task launch; zero or negative renders the default. |
-| `voice_enabled` | bool | _(absent → false)_ | The voice subsystem's gate (ADR-0030): speech-to-text (`villa-stt`, whisper.cpp on ROCm 10.0, villa-built) plus text-to-speech (`villa-tts`, Kokoro-FastAPI on the CPU), proven together by one round trip. Written by `villa install --voice`, which also pre-stages the whisper model into the models dir. With it on, Open WebUI's voice input and read-aloud point at the two units by container DNS, `villa recommend` reserves the `stt` and `tts` rows off the envelope, and `villa verify voice` speaks a sentence, transcribes it back and reads villa-stt's journal to prove whisper ran on the GPU, failing on a CPU fallback (ADR-0037). Nothing leaves the box: the Kokoro image bakes its weights in and was proven to make no outbound call. |
-| `image_enabled` | bool | _(absent → false)_ | The image-generation gate (`subsystem.Image`, ADR-0032). Written by `villa install --image`; nothing on the command line turns it off. With it on, the render appends the `villa-image` sd-server unit, Open WebUI's image generation is wired to it, and the image model's measured footprint is reserved off the envelope before the chat-model fit. See [Image generation](#image-generation). |
-| `image_model` | string | _(absent → `z-image-turbo`)_ | The image-table id `villa-image` serves: `z-image-turbo` (Z-Image-Turbo Q8_0) or `z-image-turbo-q4` (Q4_K, about 2.5 GiB less resident and 3 GiB less reserved). Edit by hand, then `villa install`; `catalog_path` never overrides the image table. Self-healed to the default on load and omitted from the file while `image_enabled` is off. |
-| `tool_server` | bool | _(absent → false)_ | The tool server's gate (`subsystem.ToolServer`, ADR-0042). Written by `villa install --tool-server`, which also raises `tools_mode`; nothing on the command line turns it off, and it is never self-healed. With it on, the render appends `villa-tools-web` (when web search is on) and `villa-tools-recall` (when memory is on), and Open WebUI registers each as a model-callable tool. See [The tool server](#the-tool-server). |
+| `sandbox_memory` | string | _(absent -> `4g`)_ | The `--memory` limit of a task's microVM, in podman's syntax. Edit by hand; read at task launch. The default is set in `internal/orchestrate/sandbox.go`, not in `defaultConfig()`, so an absent key writes nothing to the file. |
+| `sandbox_cpus` | int | _(absent -> `4`)_ | The `--cpus` limit of a task's microVM. Edit by hand; read at task launch; zero or negative renders the default. |
+| `voice_enabled` | bool | _(absent -> false)_ | The voice subsystem's gate (ADR-0030): speech-to-text (`villa-stt`, whisper.cpp on ROCm 10.0, villa-built) plus text-to-speech (`villa-tts`, Kokoro-FastAPI on the CPU), proven together by one round trip. Written by `villa install --voice`, which also pre-stages the whisper model into the models dir. With it on, Open WebUI's voice input and read-aloud point at the two units by container DNS, `villa recommend` reserves the `stt` and `tts` rows off the envelope, and `villa verify voice` speaks a sentence, transcribes it back and reads villa-stt's journal to prove whisper ran on the GPU, failing on a CPU fallback (ADR-0037). Nothing leaves the box: the Kokoro image bakes its weights in and was proven to make no outbound call. |
+| `image_enabled` | bool | _(absent -> false)_ | The image-generation gate (`subsystem.Image`, ADR-0032). Written by `villa install --image`; nothing on the command line turns it off. With it on, the render appends the `villa-image` sd-server unit, Open WebUI's image generation is wired to it, and the image model's measured footprint is reserved off the envelope before the chat-model fit. See [Image generation](#image-generation). |
+| `image_model` | string | _(absent -> `z-image-turbo`)_ | The image-table id `villa-image` serves: `z-image-turbo` (Z-Image-Turbo Q8_0) or `z-image-turbo-q4` (Q4_K, about 2.5 GiB less resident and 3 GiB less reserved). Edit by hand, then `villa install`; `catalog_path` never overrides the image table. Self-healed to the default on load and omitted from the file while `image_enabled` is off. |
+| `tool_server` | bool | _(absent -> false)_ | The tool server's gate (`subsystem.ToolServer`, ADR-0042). Written by `villa install --tool-server`, which also raises `tools_mode`; nothing on the command line turns it off, and it is never self-healed. With it on, the render appends `villa-tools-web` (when web search is on) and `villa-tools-recall` (when memory is on), and Open WebUI registers each as a model-callable tool. See [The tool server](#the-tool-server). |
 | `tool_web_secret` | string | _(generated with the gate)_ | The bearer `villa-tools-web` requires of Open WebUI, generated once by `villa install --tool-server` or the next stack apply and reused verbatim after. It reaches the unit and Open WebUI only through 0600 files under `~/.config/villa/tools/`, never a 0644 unit. Omitted from the file while `tool_server` is off; never logged. |
 | `tool_recall_secret` | string | _(generated with the gate)_ | The same, for `villa-tools-recall`. It is a separate value from `tool_web_secret`, so the unit that parses untrusted pages never holds the key to the recall index. |
 
@@ -113,21 +112,21 @@ port = 8081
 | `model` | string | The slot's catalog model id. Resolved through the catalog, never treated as a filesystem path. It is also the sole source of the slot's unit name, so two slots may not share one. |
 | `quant` | string | The slot's quantization label. Omitted when empty. |
 | `ctx` | int | The slot's own context length in tokens (its single llama-server `-c`). Independent of the primary's `ctx`. Omitted when zero. |
-| `port` | int | The **host** loopback port this slot publishes on (`127.0.0.1:<port>`). Stated explicitly rather than derived from list position, so removing a middle slot does not renumber, and therefore rewrite and restart, every slot after it. Omitted when zero. |
+| `port` | int | The host loopback port this slot publishes on (`127.0.0.1:<port>`). Stated explicitly rather than derived from list position, so removing a middle slot does not renumber, and therefore rewrite and restart, every slot after it. Omitted when zero. |
 
 Each slot renders one extra Quadlet unit, `villa-llama-<slug>.container`, where
 `<slug>` is the model id lowercased with every character outside `[a-z0-9-]` folded to
 `-`. The chat UI's connection env lists the primary endpoint plus every resident one,
 so the resident set is visible in Open WebUI as additional models.
 
-The key is **append-only and optional**: a config with no resident slot carries no
+The key is append-only and optional: a config with no resident slot carries no
 `resident` key at all and renders a byte-identical stack to one that never had the
 feature.
 
 #### Managing slots
 
-Edit the resident set through the CLI rather than by hand: the commands are the only
-writers that check the set actually fits:
+Edit the resident set through the CLI, not by hand. Its commands are the only
+writers that check the set fits:
 
 ```bash
 villa model resident ls              # primary + every slot, with port, unit and state
@@ -138,7 +137,7 @@ villa model resident rm <model-id>   # drop the slot, regenerate, stop the orpha
 
 `add` sizes the candidate with the same memory-fit math `villa recommend` uses,
 asks the admission core whether the whole set still fits the usable envelope, and
-**refuses with a remediation** when it does not: nothing is written, downloaded or
+refuses with a remediation when it does not: nothing is written, downloaded or
 started on a refusal. It allocates the lowest free host port at or above `8081`,
 skipping the primary's port and every port a slot already claims, so a removal's gap
 is reused before the range grows.
@@ -159,7 +158,7 @@ incomplete rather than as a clean rollback.
 
 ### The workspace agent
 
-Five keys drive `villa work`. Each has exactly one writer, and none of them is a
+The keys below drive `villa work`. Each has exactly one writer, and none of them is a
 `config set` key.
 
 | Key | Type | Default | Written by | Read by |
@@ -220,7 +219,7 @@ Re-adding a granted path is a no-op. `remove` resolves the argument the same way
 and touches no file. A hand-edited entry that no longer resolves is not a grant:
 `villa work` resolves the argument and looks it up, so a stale entry refuses.
 
-`sandbox_memory` and `sandbox_cpus` are the two tunables a task's microVM takes
+`sandbox_memory` and `sandbox_cpus` are the tunables a task's microVM takes
 from config. The defaults are constants in `internal/orchestrate/sandbox.go`
 rather than `defaultConfig()`, so an absent key writes nothing to the file and
 renders `4g` and `4`. `4g` was frozen by measurement on 2026-09-10 (spec
@@ -231,7 +230,7 @@ value the prototype ran at; set `sandbox_memory` higher for a larger workbook.
 
 ### Image generation
 
-Two keys drive local image generation (ADR-0032). Neither is a `config set` key.
+The keys below drive local image generation (ADR-0032). Neither is a `config set` key.
 
 | Key | Type | Default | Written by | Read by |
 |-----|------|---------|------------|---------|
@@ -246,7 +245,7 @@ image_model = "z-image-turbo"
 `villa install --image` reserves the image model's measured footprint
 (`weight_bytes + compute_bytes` from `internal/catalog/images.json`) before the
 chat-model fit, builds the sd-server image when this host does not hold it (see
-below), pulls the entry's three weight files (the diffusion model, the
+below), pulls the entry's weight files (the diffusion model, the
 Qwen3-4B text encoder and the FLUX VAE, each verified by size and SHA-256) into
 the models dir, renders `villa-image.container`, wires Open WebUI's
 `automatic1111` engine to `http://villa-image:1234`, starts the unit after the
@@ -258,7 +257,7 @@ placement, or a container with no ROCm device, is a FAIL that rolls the install
 back. The busy reading can only fail a 0%: beside a second ROCm process it reads
 100% at rest (#491), so the PASS rests on the placement line.
 
-**The sd-server image is built on the host** (ADR-0052). No published image runs
+The sd-server image is built on the host (ADR-0052). No published image runs
 sd-server on ROCm 10.0 for gfx1151, so villa carries the Containerfile
 (`build/sdserver`) and builds it on the `backend-rocm-10.0` pin this host
 resolves. `villa install --image` builds it when the pinned image is not in the
@@ -273,7 +272,7 @@ own, and `villa update image` never offers one. Each build is tagged with its ow
 digest (`e16d26a-<first 12 hex>`), and that reference is the pin, so a rebuild
 never takes the name off the image a failed move rolls back to.
 
-**After upgrading to a release that moved this pin, build the image once.** The
+After upgrading to a release that moved this pin, build the image once. The
 vetted digest is the dev host's build, so no other host holds it. Until the host
 holds the image its config renders, every stack apply (`villa up`, `restart`, the
 swap verbs, `update`) refuses before writing a unit and names the command:
@@ -307,7 +306,7 @@ no tool that writes.
 | Key | Type | Default | Written by | Read by |
 |-----|------|---------|------------|---------|
 | `tool_server` | bool | `false` | `villa install --tool-server` | the render, the stack apply's heal, `villa status` (the two `villa-tools-*.service` rows), `villa doctor` (`tool-server` and `tool-server-proof` while on, `orphan-units` when off until `villa up` removes the units) |
-| `tool_web_secret`, `tool_recall_secret` | string | generated | `villa install --tool-server`, or the next stack apply | the heal, which writes the three files below |
+| `tool_web_secret`, `tool_recall_secret` | string | generated | `villa install --tool-server`, or the next stack apply | the heal, which writes the files below |
 
 `villa install --tool-server` needs web search, memory or both. It refuses, with the
 remedy, when neither is on or asked for in the same run, because the gate would be a flag
@@ -326,8 +325,8 @@ is no new image or pin, no published host port, and nothing joins both networks.
 unit also mounts `~/.local/share/villa/recall-scope/` read-only, which holds one file of
 ids.
 
-Three files under `~/.config/villa/tools/` (directory 0700, files 0600) carry the secrets;
-a rendered unit names them by path and never holds a value:
+The files below, under `~/.config/villa/tools/` (directory 0700, files 0600), carry the
+secrets; a rendered unit names them by path and never holds a value:
 
 | File | Holds | Read by |
 |------|-------|---------|
@@ -357,7 +356,7 @@ with keys no unit accepts any more, and `villa uninstall` leaves them as it leav
 the scope. The units have no pin of their own, so `villa update search` moves their base
 image and restarts them with the rest of what the apply changed.
 
-**Proving it.** `villa verify tools` runs seven legs against the running units and records
+`villa verify tools` runs the legs below against the running units and records
 its verdict and time in `~/.local/share/villa/verify-tools-state.json` (a second document,
 never the search one), which `villa doctor` reads as `tool-server-proof`:
 
@@ -382,7 +381,7 @@ fresh REJECT or a stale, absent or unreadable record (24 hours is fresh).
 
 ### Inspecting and editing the config
 
-Two commands read and write `config.toml` safely:
+`villa config show` and `villa config set` read and write `config.toml` safely:
 
 ```bash
 # Print the effective config (typed defaults when the file is absent)
@@ -395,19 +394,22 @@ villa config set model=qwen3.6-35b-a3b
 ```
 
 `config set` accepts only the keys `model`, `quant`, `ctx`,
-`catalog_path`. `backend` is not among them: ROCm 10.0 is the only inference backend
-(ADR-0048), so there is no value to choose. The `resident` array is not among them
-either: a slot carries a port and a
-memory cost, so it is written only by `villa model resident add` / `rm`, which check
-the fit first. Nor is `speculation`:
-turning it on is a cutover, so it is written by `villa speculation set` (see
-[Speculation](#speculation)). The workspace agent's keys are not among them either:
-`tools_mode` is a cutover (`villa tools-mode enter` / `exit`), `workspace_agent` is
-persisted by `villa install --workspace-agent`, and `workspace` is checked on every
-`villa workspace add` (see [The workspace agent](#the-workspace-agent)). An unknown key or a non-positive `ctx`
-is rejected with a clear error and **nothing is written**. After a successful
-`set`, `villa` reminds you that the change applies on the next
-`villa up` / `villa restart` (reconcile).
+`catalog_path`. It excludes:
+
+- `backend`: ROCm 10.0 is the only inference backend (ADR-0048), so there is no
+  value to choose.
+- The `resident` array: a slot carries a port and a memory cost, so it is written
+  only by `villa model resident add` / `rm`, which check the fit first.
+- `speculation`: turning it on is a cutover, so it is written by
+  `villa speculation set` (see [Speculation](#speculation)).
+- The workspace agent's keys: `tools_mode` is a cutover (`villa tools-mode enter` /
+  `exit`), `workspace_agent` is persisted by `villa install --workspace-agent`, and
+  `workspace` is checked on every `villa workspace add` (see
+  [The workspace agent](#the-workspace-agent)).
+
+An unknown key or a non-positive `ctx` is rejected with a clear error and nothing
+is written. After a successful `set`, `villa` reminds you that the change applies
+on the next `villa up` / `villa restart` (reconcile).
 
 Turning a subsystem off is a `config.toml` edit followed by `villa up` (or
 `villa restart`). The apply stops the units the config no longer renders, removes
@@ -422,10 +424,10 @@ reports the leftover units as `orphan-units` (ADR-0035).
 > directly.
 >
 > The dashboard's bind address and the in-network service addresses and ports are
-> **not settings**: they are constants in `internal/config`. Nothing could set
+> not settings: they are constants in `internal/config`. Nothing could set
 > them (the `set` allowlist never accepted them, and the loader healed any
 > hand-edited value straight back), and widening them off loopback or off the
-> private container network is a privacy violation rather than a preference. A
+> private container network would be a privacy violation. A
 > config file still carrying the old keys loads fine; they are ignored.
 
 > Note: `config set backend=<name>` is rejected as an unknown key. See
@@ -440,26 +442,26 @@ villa backend show --json   # { "backend": "...", "image": "..." }
 
 ## Required vs optional settings
 
-Nothing in `config.toml` is required for `villa` to **start**: an absent file
+Nothing in `config.toml` is required for `villa` to start: an absent file
 yields typed defaults, and the read-only commands (`detect`, `recommend`,
 `config show`) run with no config at all. Requirements only apply at the point a
 setting is *used*:
 
-- **`model` / `quant` / `ctx`**, required before you can install or run inference.
+- `model` / `quant` / `ctx` are required before you can install or run inference.
   `villa recommend --save` populates them from the host's memory envelope; lifecycle
   commands need a resolved model to render the inference unit.
-- **`backend`**, defaults to `rocm`. The inference resolver
+- `backend` defaults to `rocm`. The inference resolver
   (`internal/inference/backend.go` `BackendFor`) accepts `rocm`, `rocm-10.0` and an
-  absent or empty value, all of which are ROCm 10.0. It **fails closed** on any other
-  value rather than silently coercing it to a default. The one exception is a name
+  absent or empty value, all of which are ROCm 10.0. It fails closed on any other
+  value and never coerces it to a default. The one exception is a name
   ADR-0048 removed (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`): the
   config loader reads it as `rocm`, so an existing install keeps working. See
   [Inference backend](#inference-backend).
-- **The dashboard bind address** is the loopback constant `127.0.0.1`, and the
-  server additionally **refuses** to start on a non-loopback address. A config can
+- The dashboard bind address is the loopback constant `127.0.0.1`, and the
+  server additionally refuses to start on a non-loopback address. A config can
   no longer express a bind address at all, so it cannot make the dashboard bind
   all interfaces.
-- For **`dashboard_port` / `chat_port`**, a value of `0` is treated as "unset" and
+- For `dashboard_port` / `chat_port`, a value of `0` is treated as "unset" and
   self-healed back to the default (`8888` / `3000`) on the next load, because port
   `0` is never a valid intended value for a long-running service.
 
@@ -473,21 +475,21 @@ Defaults are defined in a single place in the source (`internal/config/villaconf
 | `backend` | `rocm` | `defaultConfig()` (ROCm 10.0, the only inference backend, ADR-0048) |
 | `dashboard_port` | `8888` | `defaultConfig()` |
 | `chat_port` | `3000` | `defaultConfig()` |
-| `catalog_path` | _(empty)_ → embedded seed catalog | `internal/catalog` falls back to the compiled-in `seed.json`. `villa catalog add` creates `$XDG_CONFIG_HOME/villa/catalog-local.json` when it has to (`config.LocalCatalogPath()`) |
-| Models directory | `$XDG_DATA_HOME/villa/models` → `~/.local/share/villa/models` | `cmd/villa/model.go` `modelsDir()` |
-| Config file path | `$XDG_CONFIG_HOME/villa/config.toml` → `~/.config/villa/config.toml` | `internal/config` `Path()` |
-| Quadlet units directory | `$XDG_CONFIG_HOME/containers/systemd/` → `~/.config/containers/systemd/` | `cmd/villa/install.go` `quadletUnitDir()` |
+| `catalog_path` | _(empty)_ -> embedded seed catalog | `internal/catalog` falls back to the compiled-in `seed.json`. `villa catalog add` creates `$XDG_CONFIG_HOME/villa/catalog-local.json` when it has to (`config.LocalCatalogPath()`) |
+| Models directory | `$XDG_DATA_HOME/villa/models` -> `~/.local/share/villa/models` | `cmd/villa/model.go` `modelsDir()` |
+| Config file path | `$XDG_CONFIG_HOME/villa/config.toml` -> `~/.config/villa/config.toml` | `internal/config` `Path()` |
+| Quadlet units directory | `$XDG_CONFIG_HOME/containers/systemd/` -> `~/.config/containers/systemd/` | `cmd/villa/install.go` `quadletUnitDir()` |
 | `sandbox_memory` | `4g` | `internal/orchestrate/sandbox.go`, applied at task launch when the key is absent |
 | `sandbox_cpus` | `4` | `internal/orchestrate/sandbox.go`, applied at task launch when the key is absent or not positive |
-| Task records and logs | `$XDG_DATA_HOME/villa/tasks/` → `~/.local/share/villa/tasks/` | `internal/pathsafe` `DataRoot()` + `internal/taskstore` |
+| Task records and logs | `$XDG_DATA_HOME/villa/tasks/` -> `~/.local/share/villa/tasks/` | `internal/pathsafe` `DataRoot()` + `internal/taskstore` |
 
-`model`, `quant`, and `ctx` have **no static default**: they are zero/empty until
+`model`, `quant`, and `ctx` have no static default: they are zero/empty until
 `villa recommend --save` (or `villa config set`) populates them from the detected
 hardware.
 
 ### Catalog (model list) configuration
 
-The list of selectable models comes from a **catalog**. By default `villa` uses an
+The list of selectable models comes from a catalog. By default `villa` uses an
 embedded seed catalog compiled into the binary (`internal/catalog/seed.json`,
 `schema_version` 5). You can point `villa recommend` at an external catalog:
 
@@ -498,10 +500,10 @@ villa recommend --catalog /path/to/catalog.json --save
 When `--save` is used, the resolved `catalog_path` is persisted so future runs
 reuse it without re-passing the flag. The external file is validated: a bad path,
 a symlink, a directory, a file over 1 MiB, malformed JSON, or a mismatched
-`schema_version` causes `villa` to emit a warning and **fall back to the embedded
-seed** rather than failing.
+`schema_version` causes `villa` to emit a warning and fall back to the embedded
+seed instead of failing.
 
-An external catalog **replaces** the embedded seed. `villa` never merges the two, so
+An external catalog replaces the embedded seed. `villa` never merges the two, so
 a catalog file is a copy of the seed you own from the day you set `catalog_path`. After
 a villa upgrade that adds seed entries, your file does not have them, and
 `villa recommend`, `villa model list` and `villa model swap` do not show them. `villa
@@ -521,32 +523,32 @@ outbound request is that pull), hashes it, reads its GGUF header, and writes a c
 entry. It holds the stack lock only for the catalog and config writes, not for the
 download.
 
-- **The URL must be pinned to a commit.** The accepted shape is exactly
+- The URL must be pinned to a commit. The accepted shape is exactly
   `https://huggingface.co/<org>/<repo>/resolve/<40 lowercase hex>/<path>.gguf`. A
   branch or tag (`resolve/main/...`), a short id, a `blob/` page URL, a query string
   (`?download=true`), a percent-escape, any other host, and one numbered shard of a
   split model (`-00001-of-00004.gguf`) are all refused, with the reason and the fix. A
   moving target would record a sha256 of a file no other host can reproduce.
-- **The sha256 is trust on first use.** It is computed from the file villa received at
+- The sha256 is trust on first use. It is computed from the file villa received at
   that commit. Every later `model pull` verifies against it. When the server's HEAD
   response advertises an `X-Linked-Etag` or `X-Linked-Size` that disagrees with the
   bytes, the add refuses.
-- **Which file.** If `catalog_path` names a file, that file is extended and the setting
+- Target file: if `catalog_path` names a file, that file is extended and the setting
   is left alone. If it names none, `catalog-local.json` is created beside `config.toml`
   as a copy of the embedded seed plus the new entry (so the model you already run keeps
   resolving) and `catalog_path` is set to it. A `catalog_path` that names an unusable
   file (missing, a symlink, malformed, another schema) refuses and changes nothing.
   The pull is not undone by a refusal: the file stays in the models dir.
-- **Re-adding.** The same URL under the same id is reported as already present and
+- Re-adding: the same URL under the same id is reported as already present and
   nothing is pulled; your edits to that entry are kept. The same id from a different
   source, the same source under a different sha256, and a file name another entry
   already writes from a different source are refused. `--id` adds one beside it.
-- **Flags.** `--id` (default: the file name, lowercased), `--quant` (default: parsed
+- Flags: `--id` (default: the file name, lowercased), `--quant` (default: parsed
   from a trailing token such as `Q6_K`, `UD-Q4_K_XL`, `IQ4_XS`; required when the name
   has none), `--name`, and `--ctx`.
 
-Where each field of the entry comes from. Nothing is guessed: a value is read from the
-file, left at the field's own absence value, or required of you.
+Each field of the entry is read from the file, left at the field's own absence
+value, or required of you; nothing is guessed.
 
 | Field | Value |
 |-------|-------|
@@ -557,7 +559,7 @@ file, left at the field's own absence value, or required of you.
 | `default_ctx` | `--ctx`, else the header's trained context capped at `32768`. The cap is a villa policy value for an entry it has not measured, not a measurement; the add prints it. A header with no context length makes `--ctx` required, and a `--ctx` above the trained length is refused. |
 | `min_envelope_bytes`, `tier_gb` | `0` (no floor, no tier). Only auto-selection reads the first, and nothing outside tests reads the second. |
 | `agent_ctx`, `role`, `backend_default` | absent. Tools mode then serves at `default_ctx`; `backend_default` empty follows `recommend`'s default (ROCm 10.0) instead of freezing a copy of it. Edit the file if you measured better. |
-| `unified_memory_safe` | `false`: the entry is **never auto-selected** by `villa recommend` or the guided install. You choose it with `villa model swap <id>`, which does not read the flag. Set it `true` in the file to let `recommend` pick it. |
+| `unified_memory_safe` | `false`: the entry is never auto-selected by `villa recommend` or the guided install. You choose it with `villa model swap <id>`, which does not read the flag. Set it `true` in the file to let `recommend` pick it. |
 | `ngram_safe`, `projector`, `draft` | absent: speculation unqualified and text-only. Qualifying either is a measurement on your hardware, not something `add` can derive. |
 | `shards` | one: the canonical URL, the bare file name, the computed sha256, the size |
 
@@ -578,7 +580,7 @@ carries, and every stack apply then fails closed.
 
 ### Managed container environment
 
-The generated Quadlet units embed runtime configuration that is **not** exposed as
+The generated Quadlet units embed runtime configuration that is not exposed as
 user settings. It is recorded here for transparency.
 
 **Tool server (`tool_server = true`).** `villa-tools-web` and `villa-tools-recall` run
@@ -643,26 +645,26 @@ env are owned exclusively by the backend seam (`internal/inference/backend_rocm.
 
 | Backend | Image (digest-pinned) | Devices | Extra env |
 |---------|-----------------------|---------|-----------|
-| `rocm` / `rocm-10.0` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3…` | `/dev/kfd` **and** `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
+| `rocm` / `rocm-10.0` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3…` | `/dev/kfd` and `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
 
 The two ROCm env vars are required for ROCm on gfx1151: `HSA_OVERRIDE_GFX_VERSION=11.5.1`
 makes the HIP runtime target RDNA 3.5, and `ROCBLAS_USE_HIPBLASLT=1` enables the
 hipBLASLt path (the long-context throughput win). `--group-add keep-groups` grants the
 rootless user's render and video groups access to the GPU devices. Never combine it
 with another `--group-add`.
-The ROCm nightly tag is **never** used (it carries the 64 GB allocation-cap bug);
-the denied tag is enforced by policy; see [ROCm bring-up policy](#rocm-bring-up-policy).
+The ROCm nightly tag is never used (it carries the 64 GB allocation-cap bug),
+and the denied tag is enforced by policy; see [ROCm bring-up policy](#rocm-bring-up-policy).
 
 The **Open WebUI environment block** is emitted as ordered `Environment=` entries in the
-generated unit (`internal/orchestrate/openwebui.go`). The order is fixed and
-load-bearing:
+generated unit (`internal/orchestrate/openwebui.go`). The order is fixed and frozen
+by a golden test:
 
 | Variable | Value | Purpose |
 |----------|-------|---------|
 | `OPENAI_API_BASE_URL` | `http://villa-llama:8080/v1` | Reaches inference over the `villa-closed` network by container DNS, at its internal port 8080. |
 | `ENABLE_OPENAI_API` | `True` | Use the OpenAI-compatible llama-server endpoint. |
 | `ENABLE_OLLAMA_API` | `False` | Ollama is not the engine. |
-| `OPENAI_API_KEY` | the `inference_secret` bearer | Set via the SAME 0600 `EnvironmentFile=` (`internal/orchestrate.InferenceSecretEnvFilePath`) villa-llama itself references — never a literal in this 0644 unit — because llama-server now requires `Authorization: Bearer <inference_secret>` on every route but `/health` (GHSA-qxg9, ADR-0011). With a resident set the value is a literal `Environment=` line instead (the singular EnvironmentFile can't carry OWUI's per-slot connection list), still the same real secret, never the old `sk-no-key-required` sentinel. |
+| `OPENAI_API_KEY` | the `inference_secret` bearer | Set via the same 0600 `EnvironmentFile=` (`internal/orchestrate.InferenceSecretEnvFilePath`) villa-llama itself references, never as a literal in this 0644 unit, because llama-server now requires `Authorization: Bearer <inference_secret>` on every route but `/health` (GHSA-qxg9, ADR-0011). With a resident set the value is a literal `Environment=` line instead (the singular EnvironmentFile can't carry OWUI's per-slot connection list), still the same real secret, never the old `sk-no-key-required` sentinel. |
 | `ANONYMIZED_TELEMETRY` | `False` | Telemetry kill-set. |
 | `DO_NOT_TRACK` | `True` | Telemetry kill-set. |
 | `SCARF_NO_ANALYTICS` | `True` | Telemetry kill-set. |
@@ -675,7 +677,7 @@ Open WebUI is published loopback-only at `127.0.0.1:3000` (container-internal po
 `8080`) and stores data in a named volume mounted at `/app/backend/data`. The image
 is digest-pinned (`ghcr.io/open-webui/open-webui:main@sha256:...`).
 
-With `image_enabled`, ONE further ordered group is appended after the web-search
+With `image_enabled`, one further ordered group is appended after the web-search
 group, and the trailing `ENABLE_PERSISTENT_CONFIG=False` gate covers it:
 
 | Variable | Value | Purpose |
@@ -722,7 +724,7 @@ by a test and listed here in full:
 | `--read-only --tmpfs /tmp` | A read-only root; `/tmp` is the only scratch space, and it is where Crush's config and data live. |
 | `--memory <sandbox_memory> --cpus <sandbox_cpus>` | From `config.toml`; defaults `4g` and `4`. |
 | `--volume <workspace>:/workspace:Z` | The one read-write mount: the registered grant. |
-| `--volume <villa>:/usr/local/bin/villa:ro,z` | The running `villa` binary, read-only, so the guest can run `villa sandbox-bridge`. This is why the CGO-free build gate is load-bearing. |
+| `--volume <villa>:/usr/local/bin/villa:ro,z` | The running `villa` binary, read-only, so the guest can run `villa sandbox-bridge`. This mount is one reason the build must stay CGO-free. |
 | `--volume <crush>:/usr/local/bin/crush:ro,z` | The pinned Crush binary, read-only. |
 | `-w /workspace -e HOME=/tmp` | Working directory and home. |
 | `-e CRUSH_GLOBAL_CONFIG=/tmp/crushcfg -e CRUSH_GLOBAL_DATA=/tmp/crushdata` | Crush's config on the tmpfs. Its data directory is set by the bridge on the workspace-create call, not by this env var; the var is kept as the global default. |
@@ -742,17 +744,17 @@ effective pin, which is the reference the render above receives.
 
 ## Per-environment overrides
 
-`villa` does **not** use a `NODE_ENV`-style environment switch or per-environment
+`villa` does not use a `NODE_ENV`-style environment switch or per-environment
 config files (`.env.development`, etc.). It targets a single local host. The ways
 configuration varies per machine are:
 
-- **XDG base directories.** Setting `XDG_CONFIG_HOME` / `XDG_DATA_HOME` relocates
+- XDG base directories. Setting `XDG_CONFIG_HOME` / `XDG_DATA_HOME` relocates
   the config file, the generated Quadlet units, and the models directory. This is
   the primary mechanism for running an isolated `villa` instance (for example, in a
   test harness): every host-touching path is derived from these, and the test code
   paths (`LoadVillaFrom` / `SaveVillaTo`, the injectable `configDeps` and lifecycle
   seams) point them at a temporary directory.
-- **Per-host recommendation.** `villa recommend` reads the detected hardware
+- Per-host recommendation. `villa recommend` reads the detected hardware
   (memory envelope, GPU) and produces a model/quant/context that fits *that* host;
   `--save` writes it to `config.toml`. The same binary therefore produces a
   different `config.toml` on a 64 GB vs a 128 GB machine. The fit is `weights + KV
@@ -772,17 +774,17 @@ configuration varies per machine are:
   measured footprint when `image_enabled` (ADR-0027, ADR-0032). `--json` lists
   them as `reservations`, an array of `{name, bytes}`
   (schema 9), and the table prints one `− <name> reservation` row for each.
-- **External catalog override.** `catalog_path` (or `--catalog`) lets a host use a
+- External catalog override. `catalog_path` (or `--catalog`) lets a host use a
   curated model list different from the embedded seed.
 
 ### Inference backend
 
 ROCm 10.0 is the only inference backend (ADR-0048). The `backend` key names it, and
-the inference resolver (`BackendFor`) accepts two spellings:
+the inference resolver (`BackendFor`) accepts these spellings:
 
-- **`rocm`** is the default, and what an empty or absent config resolves to. It is the
+- `rocm` is the default, and what an empty or absent config resolves to. It is the
   default's name, not a version (ADR-0022).
-- **`rocm-10.0`** names the same image explicitly.
+- `rocm-10.0` names the same image explicitly.
 
 Any other value is an error. The inference unit adds the `/dev/kfd` device and sets the
 ordered `HSA_OVERRIDE_GFX_VERSION` / `ROCBLAS_USE_HIPBLASLT` env (see
@@ -791,7 +793,7 @@ ordered `HSA_OVERRIDE_GFX_VERSION` / `ROCBLAS_USE_HIPBLASLT` env (see
 [ROCm bring-up policy](#rocm-bring-up-policy), and `villa doctor` runs the same gate.
 
 `villa recommend` recommends `rocm` and never substitutes another backend. When the
-host is **confidently** not ROCm-ready, the recommendation keeps `rocm` and its note
+host is confidently not ROCm-ready, the recommendation keeps `rocm` and its note
 names the blocker. Confidently means every readiness signal is known and at least one
 is known-bad, for example a denied `linux-firmware` build or a sub-floor kernel. An
 unevaluable signal is not treated as a failure.
@@ -805,7 +807,7 @@ villa bench                   # measure pp and tg on the running backend
 No unit runs Vulkan: `villa-image` and `villa-stt` run on villa-built ROCm 10.0
 images (ADR-0052), and no `backend` value selects Vulkan.
 
-One image still carries the name. `villa-embed` and `villa-rerank` run
+One image still carries the name: `villa-embed` and `villa-rerank` run
 `docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv@sha256:521fd5…`
 (`internal/orchestrate/memory.go`) for its `llama-server` binary. Their units get no
 device, so both run on the CPU. The tag is the image's name, not a GPU runtime.
@@ -828,12 +830,12 @@ device, so both run on the CPU. The tag is the image's name, not a GPU runtime.
 ### Speculation
 
 The `speculation` key selects the speculative-decoding mode the inference unit is
-started with. Three values are honored, and an absent key means off:
+started with. These values are honored, and an absent key means off:
 
-- **`off`** renders no speculation flag at all.
-- **`ngram`** renders llama-server's `--spec-type ngram-mod`. It downloads nothing
+- `off` renders no speculation flag at all.
+- `ngram` renders llama-server's `--spec-type ngram-mod`. It downloads nothing
   and costs no memory: the drafts come from n-grams of the context itself.
-- **`draft`** renders the entry's draft sidecar, a companion GGUF pulled and
+- `draft` renders the entry's draft sidecar, a companion GGUF pulled and
   verified with the model: `--spec-type <spec_type>` with the draft file, the
   backend's own residency device, every draft layer on the device, and the
   `n_max` and `p_min` the catalog measured. When the entry is also `ngram_safe`
@@ -850,7 +852,7 @@ silent downgrade to off. `villa recommend` shows the mode it resolved, and
 step; the catalog carries one only for an entry measured on this hardware. It is
 a term of the fit in its own right, reserved after the vision projector, so a
 tight envelope loses the speedup before it loses vision. An unset `speculation`
-resolves down a ladder: `draft` when the entry carries one and it fits, else
+resolves in this order: `draft` when the entry carries one and it fits, else
 `ngram` when the entry is qualified, else `off`, each with a note. A dropped
 draft is noted in the recommendation. An explicit `draft` on an entry that has
 no draft, or whose draft does not fit, is a refusal. `villa speculation set draft`
@@ -872,7 +874,7 @@ villa speculation set off           # turn it back off
 ```
 
 `villa speculation set <mode>` re-checks the served model against the target mode,
-captures the prior unit verbatim, persists `config.toml` and regenerates **only** the
+captures the prior unit verbatim, persists `config.toml` and regenerates only the
 inference unit, restarts it, and proves the cutover. Any mutate error or a
 non-passing proof rolls back verbatim.
 
@@ -888,7 +890,7 @@ A measured 0% means drafts were made and none were accepted.
 
 ### ROCm bring-up policy
 
-The ROCm version floors, denylists, and required runtime override live as **data**
+The ROCm version floors, denylists, and required runtime override are data
 in `internal/preflight/rocm-policy.json`, embedded into the binary at build time
 (so a malformed policy is a build-time error, never an attacker-controlled runtime
 parse). The standalone `villa preflight --backend rocm` gate, `villa doctor` and
@@ -897,15 +899,15 @@ corrected in this one file without reshaping any check.
 
 | Key | Value (current) | Meaning |
 |-----|-----------------|---------|
-| `kernelFloor` | `6.18.4` | Minimum kernel with the gfx1151 stability fix; below it, ROCm bring-up is **refused**. |
+| `kernelFloor` | `6.18.4` | Minimum kernel with the gfx1151 stability fix; below it, ROCm bring-up is refused. |
 | `kernelTested` | `6.18.9` | The oldest tested kernel (PRE-06 warns below it). Newer kernels pass; 7.3.3 on Fedora 45 was proven on 2026-11-14. |
 | `podmanTested` | `[5, 6]` | The tested Podman majors. PRE-02 warns on a newer major and still passes 5 and 6. |
 | `firmwareFloor` | `20260110` | Minimum linux-firmware date stamp; below it (but not denied) is a WARN advisory. |
-| `firmwareDeny` | `["20251125"]` | linux-firmware builds documented to break ROCm on Strix Halo; a match is a hard **refusal**. |
-| `imageDeny` | `["rocm7-nightlies"]` | ROCm image tags that reintroduce the 64 GB allocation cap; a requested image matching one is **refused**. |
-| `requiredHSAOverride` | `11.5.1` | The `HSA_OVERRIDE_GFX_VERSION` value ROCm needs on gfx1151; a wrong/unset known value is **refused**. |
+| `firmwareDeny` | `["20251125"]` | linux-firmware builds documented to break ROCm on Strix Halo; a match is a hard refusal. |
+| `imageDeny` | `["rocm7-nightlies"]` | ROCm image tags that reintroduce the 64 GB allocation cap; a requested image matching one is refused. |
+| `requiredHSAOverride` | `11.5.1` | The `HSA_OVERRIDE_GFX_VERSION` value ROCm needs on gfx1151; a wrong/unset known value is refused. |
 
-The gate is biased against over-blocking: a signal only **fails** (refuses) on a
+The gate is biased against over-blocking: a signal only fails (refuses) on a
 positively-detected known-bad fact. Anything it cannot evaluate (a host fact that is
 Unknown, or a probe not run off-hardware) degrades to a WARN, never a false refusal.
 Of these signals, the linux-firmware date is probed on-host (from `rpm`) for the

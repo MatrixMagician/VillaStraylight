@@ -2,8 +2,8 @@
 
 The `villa` control plane is tested entirely with the Go standard `testing`
 package: no third-party test framework, no mocking library, no test runner
-beyond `go test`. Nearly every test runs fully offline: there is **no live GPU,
-podman, systemd, journald, SELinux, or network dependency** in the suite.
+beyond `go test`. Nearly every test runs fully offline: there is no live GPU,
+podman, systemd, journald, SELinux, or network dependency in the suite.
 Host-touching behaviour is reached through injectable dependency seams (fakes), and
 hardware/log inputs are frozen as `testdata` fixtures. This keeps the suite
 deterministic and CI-safe while still asserting the real orchestration ordering,
@@ -16,26 +16,26 @@ That is host-conditional for a small number of tests:
   (rather than fail) when that prerequisite is absent.
 - `cmd/villa/verify_search_test.go:336`'s `TestSearchSSRF` drives
   `websafe.SafeClient` against internal-host URLs, which resolves/dials before the
-  connect-time SSRF guard refuses them — a real outbound attempt, even though no
-  internal address ever actually connects.
+  connect-time SSRF guard refuses them. That is a real outbound attempt, even
+  though no internal address ever connects.
 
 ## Test framework and setup
 
-- **Framework:** Go stdlib `testing` (`go1.26.11`, per `go.mod`). No Jest/Vitest/
+- Framework: Go stdlib `testing` (`go1.26.11`, per `go.mod`). No Jest/Vitest/
   pytest equivalent; assertions are hand-written `t.Errorf` / `t.Fatalf`.
-- **Helpers:** the only external testing import is `github.com/spf13/cobra`,
+- Helpers: the only external testing import is `github.com/spf13/cobra`,
   used to construct in-memory command objects (`cmd.SetOut`/`cmd.SetErr` into a
   `bytes.Buffer`) so command handlers can be driven and their output captured
   without a real terminal.
-- **Setup:** none beyond a working Go toolchain. There is no global test setup
+- Setup: none beyond a working Go toolchain. There is no global test setup
   file, no fixture database, and no environment configuration step. Run
   `go mod download` once if dependencies are not yet cached, then `go test`.
-- **Off-hardware by design:** the entire suite is pure cores plus frozen
+- Off-hardware by design: the entire suite is pure cores plus frozen
   fixtures, so it passes on a runner with no GPU, podman, or journald. The
   ROCm backend is no exception: its preflight gates, residency
   parser, and swap transaction are all driven by fixtures, never a live gfx1151. The
   on-hardware UAT that exercised a real Strix Halo (Phases 8/9/10) is a separate
-  **manual** step, not part of `go test` (see [On-hardware UAT](#on-hardware-uat)).
+  manual step, not part of `go test` (see [On-hardware UAT](#on-hardware-uat)).
 
 ## Running tests
 
@@ -63,11 +63,11 @@ make test-race
 # CGO_ENABLED=1 go test -race ./...
 ```
 
-This is a required gate, not an optional extra (CR-01/WR-04). `internal/websafe`
+This gate is required (CR-01/WR-04). `internal/websafe`
 is the project's one intentionally-concurrent pure core (`Loader.Load` fans out
 fetch goroutines), so its concurrency invariants MUST be guarded under `-race`, and
-the whole tree is run that way so any future concurrent core is covered too. Note
-this is the one target that enables cgo, and only for the TEST binary: `build` and
+the whole tree is run that way so any future concurrent core is covered too. This
+is the one target that enables cgo, and only for the TEST binary: `build` and
 `build-static` keep `CGO_ENABLED=0`, so the shipped `villa` stays a CGO-free static
 binary.
 
@@ -113,8 +113,7 @@ The suite is organised by the package under test (`<pkg>_test.go` files sit
 beside their production code in the same package, so tests can reach unexported
 functions). Test files span `cmd/villa` and essentially every package under
 `internal/`; `find . -name '*_test.go' -printf '%h\n' | sort -u` is the current
-list, and the code map in `CLAUDE.md` says what each package owns. Several distinct
-testing patterns recur across the tree:
+list, and the code map in `CLAUDE.md` says what each package owns.
 
 ### Table-driven unit tests
 
@@ -139,29 +138,28 @@ must never meet or exceed total RAM."
 ### Golden tests (byte-for-byte fixtures)
 
 Rendered output whose exact text is a contract (Quadlet unit files and `--json`
-payloads) is frozen in `testdata/*.golden` and compared **byte-for-byte**. A
+payloads) is frozen in `testdata/*.golden` and compared byte-for-byte. A
 shared `-update` flag regenerates the fixtures so an intended change is a
-reviewable diff rather than an inline edit.
+reviewable diff.
 
-Golden coverage lives in two places, each with its own `-update` flag scoped to
-that package:
+Each golden directory has its own `-update` flag scoped to its package:
 
 - `internal/orchestrate/testdata/`: the rendered Quadlet units
   (`villa-llama.container.golden`,
   `villa.network.golden`, `villa-models.volume.golden`, the Open WebUI and
   dashboard units). The fixture input is a fixed, deterministic `RenderInput`
   with an absolute host `ModelsDir` (not live `$HOME`) so the golden is stable
-  in CI. Crucially the container image digest is sourced **through the backend
-  seam** (`inference.ROCmBackendForTest()`), never hand-typed, so the golden
-  tracks `Backend.Image()` automatically. Two tests guard the ROCm render:
-  `TestRenderContainerGolden` (the rendered `.container`)
+  in CI. The container image digest is sourced through the backend
+  seam (`inference.ROCmBackendForTest()`), never hand-typed, so the golden
+  tracks `Backend.Image()`. `TestRenderContainerGolden` (the rendered `.container`)
   and `TestRenderROCmEnvGroupFrozen` (the ROCm env/`--group-add` block frozen
-  byte-for-byte). Refreeze with `go test ./internal/orchestrate/... -update`.
+  byte-for-byte) guard the ROCm render. Refreeze with
+  `go test ./internal/orchestrate/... -update`.
 - `cmd/villa/testdata/`: command-output goldens
   (`inference-pass.json.golden`, `status.json.golden`, `preflight-pass.golden`,
   `bench.json.golden`, `detect.golden.json`, etc.) that lock the `--json` and
   human-readable command contracts against fixed, non-live `Recommendation` /
-  status fixtures. A single `update` flag in the `cmd/villa` test package gates
+  status fixtures. One `update` flag in the `cmd/villa` test package controls
   every command golden; refreeze them all with
   `go test ./cmd/villa/... -update`.
 
@@ -173,31 +171,31 @@ Beyond the byte compare, golden tests also assert specific structural facts
 ### Grep-gate seam tests
 
 `internal/inference/seam_test.go` enforces backend-neutrality (Phase-2 success
-criterion, INF-03): `TestSeamGrepGate` **fails the build if an imperative
-backend assumption leaks outside the seam**. The seam (the only paths allowed
+criterion, INF-03): `TestSeamGrepGate` fails the build if an imperative
+backend assumption leaks outside the seam. The seam (the only paths allowed
 to hold backend literals) is `internal/inference/` plus
-`internal/detect/gpu_amd.go`. The gate runs two walks:
+`internal/detect/gpu_amd.go`. The gate walks `internal/` and `cmd/villa`:
 
-- **Walk 1 (`internal/`):** every non-test `.go` file outside the seam is matched
-  against five imperative-leak patterns:
+- Walk 1 (`internal/`): every non-test `.go` file outside the seam is matched
+  against the imperative-leak patterns:
   - `runtime.GOOS` / `GOOS ==` platform branching,
-  - container **image** literals (`kyuz0`, `docker.io/`, the
+  - container image literals (`kyuz0`, `docker.io/`, the
     ROCm tags `rocm-10.0` / `rocm7-nightlies`, and the sd-server tokens `leejet` /
     `stable-diffusion.cpp`). The `rocm-10.0` alternatives anchor on the
     IMAGE context (`:tag` / `tag@`), so a bare backend NAME as a config value
     (`case "rocm-10.0":`) is deliberately not a hit,
-  - container **device** args (`--device /dev/dri`, `--group-add`,
+  - container device args (`--device /dev/dri`, `--group-add`,
     `keep-groups`),
-  - `podman` **process** invocations (`exec.Command("podman", …)`),
-  - **coding-mode and speculation llama-server flags** (`seamFlagPattern`): quoted
+  - `podman` process invocations (`exec.Command("podman", …)`),
+  - coding-mode and speculation llama-server flags (`seamFlagPattern`): quoted
     literals such as `"--jinja"`, `"--cache-reuse"`, `"--repeat-penalty"` and
     `"--spec-type"`, which belong only to the helpers in
     `internal/inference/llama_server.go`. The anchor on a
     leading double-quote is what lets a doc comment discuss `--cache-reuse` as
     prose without tripping the gate.
-- **Walk 2 (`cmd/villa`):** the OS-orchestration tier legitimately invokes
-  podman, so the `podman` pattern is dropped here, but it adds a **backend
-  marker** pattern (`ROCm0`, `HSA_OVERRIDE_GFX_VERSION`, `Memory access fault`)
+- Walk 2 (`cmd/villa`): the OS-orchestration tier legitimately invokes
+  podman, so the `podman` pattern is dropped here, but it adds a backend
+  marker pattern (`ROCm0`, `HSA_OVERRIDE_GFX_VERSION`, `Memory access fault`)
   alongside the platform/image/device/flag patterns. A single
   `seamFlagPattern` helper feeds both walks, so adding it to one map cannot
   leave the other unguarded. This keeps the cmd-tier
@@ -212,36 +210,35 @@ ADR-0048, the embedder's pinned image reference as that exact string, and the fi
 its two allowlists name by exact path. `TestRemovedRuntimeGateCatchesAPlantedMarker`
 proves the gate can fail.
 
-The gate is deliberately scoped to *imperative* leaks; it does not flag
-Phase-1 provenance/remediation **strings** that merely name these tools as
-findings (those are data, not backend assumptions). The purpose is structural:
-a future ROCm/Metal backend (and macOS) must drop in without editing callers.
+The gate covers imperative leaks only. Phase-1 provenance/remediation strings
+that name these tools as findings are data and are not flagged. The gate exists
+so a future ROCm/Metal backend (and macOS) can drop in without editing callers.
 
-The same file carries the **positive** dual, `TestROCmMarkerPresence`. It asserts
+The same file carries the inverse test, `TestROCmMarkerPresence`. It asserts
 the ROCm backend's privilege/residency literals (`ROCm0`,
-`HSA_OVERRIDE_GFX_VERSION`, `/dev/kfd`) **do** still live in `backend_rocm.go`,
+`HSA_OVERRIDE_GFX_VERSION`, `/dev/kfd`) are still in `backend_rocm.go`,
 so a refactor that drops or relocates them also fails CI.
 
 ### Grep-gate docs tests
 
-`cmd/villa/docs_gate_test.go` applies the same shape to **prose**. The tests there
+`cmd/villa/docs_gate_test.go` applies the same shape to prose. The tests there
 walk every `.md` in the repo and fail the build on a statement the tree has
 stopped supporting:
 
-- **`TestDocsLinkedPathsExist`**: every repo-relative markdown link resolves on
+- `TestDocsLinkedPathsExist`: every repo-relative markdown link resolves on
   disk. External URLs and in-page anchors are out of scope (this test does no
   network I/O).
-- **`TestDocsMakeTargetsExist`**: every `` `make <target>` `` the docs tell a
+- `TestDocsMakeTargetsExist`: every `` `make <target>` `` the docs tell a
   contributor to run is a target the `Makefile` defines. A `VAR=value` prefix is
   skipped, so `` `make LINT_ALL=1 lint` `` resolves to `lint`.
-- **`TestDocsNoRetiredClaims`**: a line-scoped denylist of claims that were
-  **true once**. Each entry carries the reason it was retired, which is what the
+- `TestDocsNoRetiredClaims`: a line-scoped denylist of claims that were
+  true once. Each entry carries the reason it was retired, which is what the
   failure prints. `retiredClaims` in the test is the list; it is deliberately
   not restated here. It was seeded from the claims a full audit of this repo
-  found still asserted, one of which had survived in **four** files long after
+  found still asserted, one of which had survived in four files long after
   the behaviour it described was deleted.
-- **`TestDocsGoVersionMatchesGoMod`**: a doc line that restates `go.mod`'s `go`
-  directive must agree with it. Seeded by a real drift: three docs said the
+- `TestDocsGoVersionMatchesGoMod`: a doc line that restates `go.mod`'s `go`
+  directive must agree with it. Seeded by a drift: three docs said the
   module declared `go 1.26.2` long after it moved to `1.26.10` for GO-2026-6809.
   The gate is scoped to lines that also mention `go.mod`, so it judges only
   sentences claiming to report the directive, and only the three-component form
@@ -249,25 +246,24 @@ stopped supporting:
   other Go version in prose, such as the toolchain that fixed a given CVE, is
   out of scope. `TestGoVersionPatternScoping` is the proof the pattern can fail.
 
-Each claim requires several tokens to co-occur **on one line** and carries an
+Each claim requires several tokens to co-occur on one line and carries an
 `unless` list, so a doc can still discuss a retired behaviour historically
 (which these docs deliberately do, to stop it being reintroduced) without
 tripping the gate.
 
-> **When you retire a behaviour, add its claim to `retiredClaims` in the same
-> commit that removes it.** That is the only way the gate stays ahead of the
-> docs rather than recording what someone already had to find by hand.
+> When you retire a behaviour, add its claim to `retiredClaims` in the same
+> commit that removes it. Otherwise the gate only records what someone already
+> had to find by hand.
 
-**What this gate does NOT catch: read before trusting it.** It sees *dead
-references* and *retired claims*, both decidable from the tree. It cannot see an
-enumeration that has gone incomplete, a description that is simply wrong, or
+Read the gate's limits before trusting it. It sees dead references and retired
+claims, both decidable from the tree. It cannot see an
+enumeration that has gone incomplete, a description that is wrong, or
 prose that is stale but self-consistent: a sentence naming a test-function count
 that the suite has since grown past does not trip it, and neither does a package
-list naming 24 of the packages that exist. (This paragraph used to demonstrate
-the point with two live numbers, and both had rotted by the next release, which
-demonstrates it better than the numbers did.) Those still need someone reading
-the doc against the code. The structural defence against that class is to stop
-writing enumerations into prose, which is why the docs now point
+list naming 24 of the packages that exist. (This paragraph used to give two live
+numbers as its example, and both had rotted by the next release.) Those still
+need someone reading the doc against the code. The defence against that class
+is to keep enumerations out of prose, so the docs point
 at `ls internal/`, `newRoot`, and `grep -rn "func live" cmd/villa` instead of
 restating them.
 
@@ -279,25 +275,25 @@ and CI's existing `go test ./...` step all run it.
 Flows that would otherwise touch a live host are tested through an injectable
 `Deps` struct whose fields are functions. Each test wires a fake
 `install.Deps` / `lifecycleDeps` / `modelswap.Deps` / `listDeps` to stubs and uses
-counters and a recorded call order to assert **exactly which seams fired**:
+counters and a recorded call order to assert exactly which seams fired:
 idempotency, consent, model-pull, config-persist, restart targeting. The install
 flow's tests live beside the flow (`internal/install/flow_test.go` and siblings)
 and drive `install.Run` directly; `cmd/villa/install_test.go` keeps only the
 live-adapter tests (the readiness poll, the proof evaluators, the binary-path
 resolver).
 
-Two high-value invariants are asserted this way:
+Invariants asserted this way:
 
-- **Save-before-restart ordering** (`internal/modelswap`,
+- Save-before-restart ordering (`internal/modelswap`,
   `TestSwapSaveBeforeReconcileAndInferenceOnlyRestart`): a fitting model swap
   must run `pull → save → write → restart` in that order, and the restart must
-  target **only** the inference service (the network/volume units are left
+  target only the inference service (the network/volume units are left
   untouched). The test records every seam call into a `callOrder` slice and
   asserts `pullIdx < saveIdx < writeIdx < restartIdx`. A no-op swap skips the
   restart entirely (WR-06).
-- **Capture-before-mutate + verbatim rollback** (`internal/stackapply`, the
+- Capture-before-mutate + verbatim rollback (`internal/stackapply`, the
   swap transaction frame): a swap must run capture, save, apply, restart and
-  prove in that order (`TestTransactCutsOverInOrder`), restart **only** the
+  prove in that order (`TestTransactCutsOverInOrder`), restart only the
   changed services that are running (`TestTransactRestartsOnlyRunningChangedServices`),
   refuse the swap if the snapshot can't
   be captured (`TestTransactCaptureFailureRefuses`), and on any later failure restore
@@ -306,10 +302,10 @@ Two high-value invariants are asserted this way:
   name is the exception: the frame saves `backend = "rocm"` and runs the proof even
   with no unit changed (`TestTransactAppliesARemovedBackendUnderTheProof`), and a
   failed proof keeps the old name (`TestTransactRemovedBackendRollbackKeepsTheOldName`).
-- **Block-before-side-effects** (`cmd/villa/lifecycle_test.go`,
+- Block-before-side-effects (`cmd/villa/lifecycle_test.go`,
   `internal/install/flow_test.go`): when an upstream step fails (e.g. the model
   file cannot be resolved from the catalog), the flow must return the blocked
-  outcome having fired **zero** write/reload/start seams; it must never render a
+  outcome having fired zero write/reload/start seams; it must never render a
   container whose `-m` points at a fabricated GGUF (WR-08). Counters assert
   `writeCalls == 0 && reloadCalls == 0 && len(startCalls) == 0`.
 
@@ -323,7 +319,7 @@ These tests also pin the exit-code contract used by the cobra layer
 | `2` (`exitWarn`) | passed with warnings (or an overridden block) |
 | `130` (`exitInterrupted`) | SIGINT/SIGTERM during the run (128+SIGINT) |
 
-`exitInterrupted` is tree-wide rather than preflight-specific: `main` runs the
+`exitInterrupted` applies to every command, preflight included: `main` runs the
 command tree under a signal-cancelled context, so a Ctrl-C unwinds through each
 command's cleanup instead of
 killing the process mid-run. It is deliberately distinct from the verdict codes
@@ -333,16 +329,16 @@ above so a scripted caller can tell an interrupt from a BLOCK. See
 ### Offload-assertion tests
 
 `internal/inference` carries the proof-of-residency logic: the verdict that the
-model actually loaded onto the iGPU rather than silently falling back to CPU.
-These tests drive frozen fixtures rather than a live server:
+model loaded onto the iGPU and did not fall back to the CPU unreported.
+These tests drive frozen fixtures, not a live server:
 
 - `offload_test.go` runs `scrapeOffloadLog` against captured fixtures with the
-  ROCm markers: a ROCm device line, with or without `offloaded N/N` → **PASS**;
-  a partial offload or `offloaded 0` → **FAIL**; a CPU fallback with no ROCm
-  device, or an empty/truncated log → **WARN** (could not evaluate, never a
+  ROCm markers: a ROCm device line, with or without `offloaded N/N` -> PASS;
+  a partial offload or `offloaded 0` -> FAIL; a CPU fallback with no ROCm
+  device, or an empty/truncated log -> WARN (could not evaluate, never a
   false FAIL). A sysfs-delta variant reads
   `mem_info_gtt_used` fixtures and bands the GTT delta against the model weight
-  (`≥ 0.5×weight → PASS`, `< 0.1×weight → FAIL`, in-between → WARN). It reads
+  (`≥ 0.5×weight → PASS`, `< 0.1×weight → FAIL`, in-between -> WARN). It reads
   through the `detect` sysfs seam and never hard-codes `card0`.
 - `running_offload_test.go` covers the already-running-server verdict: residency
   proven by the journald `load_tensors: <device> model buffer size = N MiB` line,
@@ -351,13 +347,13 @@ These tests drive frozen fixtures rather than a live server:
   (`TestGTTFloorCorroboration`), with `/props` used only as a config-identity
   drift overlay (`TestRunningServerOffloadPropsDrift`). A ROCm "Memory access
   fault" line forces FAIL (`TestScrapeLoadTensorsResidencyFault`). The v1.1
-  code-review hardened the device-buffer parse with two regression tests:
+  code review added regression tests for the device-buffer parse:
   `TestScrapeLoadTensorsResidencyMaxNotLast` (the largest buffer wins even when
   it is not the last line) and `TestScrapeLoadTensorsResidencyEmptyDeviceToken`
   (an empty device token never mis-keys the residency proof). Every signal
-  degrades to a typed Unknown → WARN, never a false PASS.
+  degrades to a typed Unknown -> WARN, never a false PASS.
 
-A parallel set of ROCm preflight gates lives in
+The ROCm preflight gates are tested in
 `internal/preflight/checks_rocm_test.go`: gfx/kernel/firmware/HSA-override/image
 checks, each covering its FAIL and pass branches (e.g.
 `TestRunROCmFirmware` exercises both a denied firmware version and an unknown one),
@@ -367,7 +363,7 @@ run off a real gfx1151.
 ### Honest benchmark tests
 
 `internal/bench` (the `villa bench` core) verifies the
-measurement discipline itself rather than any host effect: warmup runs are
+measurement discipline, not a host effect: warmup runs are
 discarded from the stats (`TestWarmupDiscarded`), prompt-processing and
 token-generation rates are reported separately (`TestSeparatePPTG`), a
 non-resident or memory-exhausted run is voided rather than scored
@@ -376,36 +372,36 @@ the run promptly (`TestCancelStopsMeasuringPromptly`, `TestCancelStopsWarmupProm
 
 When speculation is on, `villa bench` also reports draft acceptance (accepted
 drafts over drafted tokens) beside pp and tg, median over only the runs that
-actually drafted (`TestAcceptanceStats`) — a tg number alone cannot be compared
-across prompts, since acceptance is the axis that moves decode speed between them.
+drafted (`TestAcceptanceStats`). A tg number alone cannot be compared across
+prompts, because acceptance moves decode speed between them.
 The off path stays byte-identical to the existing `bench.json.golden`/
 `bench-compare.json.golden` (`TestBenchOffPathGoldensUnchanged`); a drafted run's
 contract is frozen separately in `bench-speculation.json.golden`.
 
 ## Writing new tests
 
-- **File naming:** Go convention: `<file>_test.go` beside the code it tests,
-  in the **same package** (`package orchestrate`, `package inference`, ...) so
+- File naming: Go convention: `<file>_test.go` beside the code it tests,
+  in the same package (`package orchestrate`, `package inference`, ...) so
   unexported helpers are reachable. Test functions are `func TestXxx(t *testing.T)`.
-- **Subtests:** group related cases with `t.Run(name, func(t *testing.T){…})`;
+- Subtests: group related cases with `t.Run(name, func(t *testing.T){…})`;
   the suite uses this for both table cases and named scenarios.
-- **Fakes over mocks:** to exercise a command that touches the host, build the
+- Fakes over mocks: to exercise a command that touches the host, build the
   package's `*Deps` struct with stub functions rather than mocking; see
   `newFakeInstallDeps`, `newFakeLifecycleDeps`, `newSwapStub`. Record calls in a
   counter or a `callOrder` slice and assert the exact seam interaction.
-- **Fixtures, not live IO:** put captured stderr/sysfs/JSON inputs under the
+- Fixtures, not live IO: put captured stderr/sysfs/JSON inputs under the
   package's `testdata/` directory and read them via a `readFixture(t, rel)`
   helper. `testdata/` is ignored by the Go toolchain so fixtures never compile.
-- **Golden output:** if your test asserts rendered text byte-for-byte, follow
+- Golden output: if your test asserts rendered text byte-for-byte, follow
   the `-update` discipline: gate the write behind the package's `update` flag
   so `go test ./<pkg>/... -update` refreezes the fixture, and keep the fixture
   input deterministic (fixed paths, seam-sourced digests, no live `$HOME`).
-- **Mark helpers:** call `t.Helper()` at the top of any assertion/fixture helper
+- Mark helpers: call `t.Helper()` at the top of any assertion/fixture helper
   so failures report the caller's line.
-- **Temp dirs:** use `t.TempDir()` for any path a fake needs to write into; it
+- Temp dirs: use `t.TempDir()` for any path a fake needs to write into; it
   is auto-cleaned and unique per test.
-- **Concurrency:** if your code starts a goroutine, its test must pass under
-  `make test-race`, not just `make test`. `make check` runs both, so a data race
+- Concurrency: if your code starts a goroutine, its test must pass under
+  `make test-race` as well as `make test`. `make check` runs both, so a data race
   fails the pre-commit gate and CI's race step alike.
 
 ## Coverage requirements
@@ -432,9 +428,9 @@ Whatever those print is an observed total, not an enforced threshold.
 ## On-hardware UAT
 
 The automated suite is entirely off-hardware. Validating that a recommended
-config actually loads and runs on a real AMD Strix Halo (gfx1151), the
-ROCm backend and the honest benchmark included, is a **separate, manual
-UAT step** performed against a live host (Phases 8/9/10 ran this on real
+config loads and runs on a real AMD Strix Halo (gfx1151), the
+ROCm backend and the honest benchmark included, is a separate, manual
+UAT step performed against a live host (Phases 8/9/10 ran this on real
 gfx1151). It is not invoked by `go test` and is not required for CI: the unit
 suite proves the parsing, ordering, rendering, and verdict logic against frozen
 fixtures, while the UAT proves the integrated stack comes up healthy on the
@@ -459,17 +455,17 @@ verbs, restore and diff afterwards):
 
 ## CI integration
 
-`.github/workflows/ci.yml` runs on **every push and pull request**. It needs no
+`.github/workflows/ci.yml` runs on every push and pull request. It needs no
 services, secrets, or GPU (the suite is off-hardware by design), so it runs on a
-standard Linux runner. Six gates, in order:
+standard Linux runner. Its gates, in order:
 
 | Step | What it proves |
 |------|----------------|
-| CGO-free static build (SC#4) | `CGO_ENABLED=0 go build ./...`. Load-bearing beyond tidiness: the `villa-websafe` unit bind-mounts this binary into a distroless container with no libc, so a dynamically-linked build fails to exec there. |
+| CGO-free static build (SC#4) | `CGO_ENABLED=0 go build ./...`. The `villa-websafe` unit bind-mounts this binary into a distroless container with no libc, so a dynamically-linked build fails to exec there. |
 | vet + test | `go vet ./... && go test ./...`, mirroring the first half of `make check`. |
 | race gate (CR-01) | The whole tree under `-race`, mirroring `make test-race`. |
 | `go mod verify` | Supply-chain integrity: `go.sum` hashes match the checksum DB. Stronger than registry-existence checking. |
-| lint (new issues only) | golangci-lint at the version in `.golangci-version`, gated `if: github.event_name == 'pull_request'`. That restriction is load-bearing: on a push there is no base for `only-new-issues` to diff against, so the action would silently degrade to linting the whole tree. |
+| lint (new issues only) | golangci-lint at the version in `.golangci-version`, run only `if: github.event_name == 'pull_request'`. Keep that restriction: on a push there is no base for `only-new-issues` to diff against, so the action would degrade, without an error, to linting the whole tree. |
 | TUI-stack grep | Asserts the guided install stays on the standard library: no `huh`/`bubbletea`/`lipgloss` reappearing in `go.mod`. |
 
 The local gate that mirrors it:

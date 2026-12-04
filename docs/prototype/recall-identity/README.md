@@ -9,11 +9,11 @@ Measured on the dev host on 2026-11-14 at `ghcr.io/open-webui/open-webui:main@sh
 (image revision `0a7c15832fb30b1903753e83f81dc7d27e5b0944`). The header was correct for every
 account Open WebUI let through to the tool server.
 
-## How it runs
+## Setup
 
-`run.sh <scratch-dir>` starts three scratch containers on an internal network, `proto-owui`
-(10.99.9.0/24). The first is the pinned Open WebUI. The second is `stub_model.py`, which returns
-one `villa_recall_search` call and then text. The third is `stub_tool.py`, which answers on
+`run.sh <scratch-dir>` starts scratch containers on an internal network, `proto-owui`
+(10.99.9.0/24): the pinned Open WebUI; `stub_model.py`, which returns one
+`villa_recall_search` call and then text; and `stub_tool.py`, which answers on
 villa's real address alias `villa-tools-recall:8093`. The Open WebUI container gets the
 live unit's `Environment=` lines, less the ones naming live services. It adds
 `BYPASS_MODEL_ACCESS_CONTROL=True`, which only lets the non-admin account reach the model.
@@ -22,8 +22,8 @@ live unit's `Environment=` lines, less the ones naming live services. It adds
 the `villa` variant is byte-for-byte what villa renders. Every `proto-owui-*` object is removed
 on exit, and the bearer is redacted from `captured/`.
 
-There are three accounts. A signs up first and becomes admin, B is an admin added by A, and C is
-a user added by A. There are three connection variants: `villa`, `noheaders` (the template
+The accounts: A signs up first and becomes admin, B is an admin added by A, and C is
+a user added by A. The connection variants are `villa`, `noheaders` (the template
 removed) and `granted` (villa's connection with a public read `access_grants`). Each account
 sends four request shapes in each variant (`drive.py`).
 

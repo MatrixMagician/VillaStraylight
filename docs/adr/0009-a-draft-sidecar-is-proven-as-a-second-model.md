@@ -26,14 +26,14 @@ pays most. That closes #123 and #132 with one shape rather than two.
 
 **A `Draft` type embeds `catalog.Sidecar`** (shards, weight bytes, provenance)
 and adds what a draft needs and a projector does not: the KV fit inputs,
-`spec_type`, `n_max` and `p_min`. The chosen option. The projector never carries
+`spec_type`, `n_max` and `p_min`. This is the chosen option. The projector never carries
 fields it cannot honour, and `AllShards` plus `validateSidecars` gain a second
 branch rather than a second concept. `spec_type` is a fail-closed allowlist of
 what was measured here, `draft-simple` and `draft-mtp`; a value outside it
 refuses the catalog.
 
-**Widening `Sidecar` with optional fields**, rejected. A projector with a
-`spec_type` key is a shape that lies about what it can do.
+**Widening `Sidecar` with optional fields**, rejected. A projector would then
+carry a `spec_type` key it cannot honour.
 
 **An `mtp` mode of its own**, rejected. The MTP head is a file pulled and verified
 with the model, rendered through `--spec-draft-model` like any draft, and proven
@@ -52,7 +52,7 @@ ship.
 The residency proof reads the journal as a sequence of model blocks, each opened
 by `llama_model_loader: loaded meta data`. When a draft is expected the second
 block must show a device buffer above zero; a block with only CPU buffers is a
-FAIL, and no second block is Unknown, which WARNs. The same rule the target has
+FAIL, and no second block is Unknown, which WARNs. This is the rule the target has
 always had, applied per block. One helper serves the start-time scrape and the
 running proof, so `install`, `bench`, `prove`, `doctor` and every swap read the
 same answer.
@@ -61,7 +61,7 @@ The sysfs signal folds the draft's weight into the band it is checked against,
 through a `DraftBytes` recommendation term beside `ProjectorBytes`. ADR-0001's
 two signals hold for the draft.
 
-## What `draft` renders
+## The `draft` render
 
 `speculation = draft` renders `--spec-type <spec_type>` with the draft file, the
 backend's own residency device token, all draft layers on the device, `n_max` and

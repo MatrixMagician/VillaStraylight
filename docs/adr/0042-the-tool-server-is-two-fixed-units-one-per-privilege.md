@@ -8,25 +8,25 @@ The maintainer fixed the v1 scope of #313 on 2026-10-09. Villa publishes its own
 search and its own recall-index search to Open WebUI as model-callable tools, from a
 fixed OpenAPI tool server on an internal network. There is no operator-named image or
 URL, no third-party MCP server, no filesystem, shell or credential-holding tool, and no
-write-capable tool. This ADR answers the ten design questions of the #313 triage comment
+write-capable tool. This ADR answers the design questions of the #313 triage comment
 so that #361 (the serve core), #362 (units, gate and wiring) and #363 (the on-hardware
 proof) can be built from it. The threat model is in
 [the security review](../research/tool-server-security-review.md).
 
-Two facts about the tree shape every answer.
+The tree as it stands:
 
-- **Neither tool exists yet.** `villa-websafe` is a fetcher. `internal/websafe/loader.go`
+- Neither tool exists yet. `villa-websafe` is a fetcher. `internal/websafe/loader.go`
   serves `/load` and nothing else, and Open WebUI queries SearXNG itself. Recall is an
   indexer. `internal/recall` plans which chats to index, and the recall index is one Open
   WebUI Knowledge collection (`recallKnowledgeName` in `cmd/villa/recall_live.go`) that
   the index run attaches to the served model. Villa has no query path into it.
-- **The recall index is shared, not per user.** `recall.PrepareIndexRun`
+- The recall index is shared, not per user. `recall.PrepareIndexRun`
   (`internal/recall/index_run.go`) refuses a box with more than one human user unless
   the operator passes `--i-understand-shared-recall`, because every user of the served
   model retrieves from the one collection. The per-chat owner is recorded only in
   `recall-state.json` (`recall.ChatState.UserID`, `internal/recall/store.go`).
 
-**What was read at the pin.** The pinned Open WebUI image
+**Read at the pin.** The pinned Open WebUI image
 (`sha256:1a6399d2…8dc8b924`, `internal/orchestrate/openwebui.go`) carries the revision
 label `0a7c15832fb30b1903753e83f81dc7d27e5b0944` and `package.json` version 0.11.3.
 That was measured on the dev host on 2026-11-14 with `podman image inspect` and by
@@ -36,54 +36,52 @@ marked "read at the pin" was read in source and not observed on a running contai
 
 ## Decision
 
-- **Two units, one per privilege.** `villa-tools-web` joins `villa.network` only and
+- Two units, one per privilege. `villa-tools-web` joins `villa.network` only and
   serves `villa_web_search`. `villa-tools-recall` joins `villa-closed.network` only and
   serves `villa_recall_search`. No unit joins both networks. Open WebUI already joins
   both (ADR-0036) and registers each unit as its own tool-server connection.
-- **Both run the villa binary.** A hidden `villa tools-serve --set web|recall` runs in
+- Both run the villa binary. A hidden `villa tools-serve --set web|recall` runs in
   the distroless image `villa-websafe` already pins, with the host binary bind-mounted
   read-only (the `websafe-serve` and `inferproxy-serve` shape, ADR-0011). There is no new
   image and no new pin row.
-- **One gate, `tool_server`, read through a new `subsystem.ToolServer` kind.** The web
+- One gate, `tool_server`, read through a new `subsystem.ToolServer` kind. The web
   unit also needs web search on and the recall unit also needs memory on.
-- **Two bearers, one per unit, in 0600 files.** Open WebUI receives both inside one
+- Two bearers, one per unit, in 0600 files. Open WebUI receives both inside one
   `TOOL_SERVER_CONNECTIONS` line in its own 0600 `EnvironmentFile=`. No key reaches a
   0644 unit.
-- **Recall is scoped by an identity the model cannot set.** Open WebUI sends the session
+- Recall is scoped by an identity the model cannot set. Open WebUI sends the session
   user's id in an `X-Villa-User-Id` header that the connection's own `headers` template
   fills. The recall unit refuses a call without it and searches only that user's
   transcripts.
-- **Every tool is a `GET`.** The server registers no route with another method. No tool
+- Every tool is a `GET`. The server registers no route with another method. No tool
   takes a URL from the model.
-- **Every returned text passes the web guard's steps and is fenced and flagged.** Nothing
+- Every returned text passes the web guard's steps and is fenced and flagged. Nothing
   is claimed safe (ADR-0002).
-- **Registration is the rendered environment and nothing else.** No admin-API write.
-- **No approval gate.** Villa cannot make Open WebUI ask before a tool call. The fixed,
+- Registration is the rendered environment and nothing else. No admin-API write.
+- No approval gate. Villa cannot make Open WebUI ask before a tool call. The fixed,
   read-only tool set is the control.
 
-## The ten questions
-
-Each answer lists the options considered, then the choice and its reason.
+## The triage questions
 
 ### 1. One unit, or reuse `villa-websafe`?
 
-- **One new dual-homed unit for every tool.** One process would hold a route to the
+- One new dual-homed unit for every tool. One process would hold a route to the
   internet, untrusted web text and read access to every user's recall index.
-- **Web tools on `villa-websafe`, recall on a new unit.** `villa-websafe` has one caller,
+- Web tools on `villa-websafe`, recall on a new unit. `villa-websafe` has one caller,
   one route and one bearer, and `/load` is a contract verified against Open WebUI. A
   second, model-facing API on it would tie that contract to the tool surface and give
   the loader a second caller and a second key.
-- **Two new units, one per privilege.** Chosen. Each unit holds one privilege, and
+- Two new units, one per privilege (chosen). Each unit holds one privilege, and
   `villa-websafe` keeps its blast radius. The web unit reuses the loader as a package
   (`websafe.NewLoader` over `websafe.SafeClient`), not over HTTP, so it needs no second
   secret and the guard order has one home.
 
-### 2. Which network?
+### 2. Network placement
 
-- **Both units on `villa.network`.** The recall unit would have a route off-box that it
+- Both units on `villa.network`. The recall unit would have a route off-box that it
   never needs, against ADR-0036's rule.
-- **One unit on both networks.** It would bridge the closed network to a routed one.
-- **Split by need.** Chosen. The web unit must reach SearXNG and fetch pages, so it joins
+- One unit on both networks. It would bridge the closed network to a routed one.
+- Split by need (chosen). The web unit must reach SearXNG and fetch pages, so it joins
   `villa.network` and says why here, as ADR-0036 requires of a service that fetches. The
   recall unit needs Qdrant and the embedder only, so it joins `villa-closed.network` and
   nothing else. The #363 line "a recall-only unit has no route to the internet" means
@@ -96,18 +94,18 @@ network. The web unit cannot, because a search that returns page text must fetch
 
 ### 3. Per-user isolation for recall
 
-Identity. Open WebUI can tell a tool server who is asking in three ways, all read at the
-pin.
+Identity. These are the ways Open WebUI can tell a tool server who is asking, all read
+at the pin.
 
-- **`ENABLE_FORWARD_USER_INFO_HEADERS=True`.** It is global. `include_user_info_headers`
+- `ENABLE_FORWARD_USER_INFO_HEADERS=True`. It is global. `include_user_info_headers`
   (`utils/headers.py:50-75`) then adds the user's name, id, email and role to each
   backend call that checks the flag, the embedder's among them
   (`retrieval/utils.py:924-925`).
-- **The same flag with `FORWARD_USER_INFO_HEADER_JWT_SECRET`.** One signed HS256 token
+- The same flag with `FORWARD_USER_INFO_HEADER_JWT_SECRET`. One signed HS256 token
   replaces the headers (`env.py:985-994`). It is still global. Minting falls back to the
   plain headers on an error (`utils/headers.py:59-67`), and villa would verify a JWT by
   hand, because a JWT library would be a fifth direct dependency.
-- **A header template on the connection.** Chosen. `build_tool_server_headers`
+- A header template on the connection (chosen). `build_tool_server_headers`
   (`utils/tools.py:127-186`) expands a connection's own `headers` map through
   `parse_custom_headers` (`utils/headers.py:105-154`), where `{{USER_ID}}` becomes the
   authenticated request's `user.id`. Villa renders
@@ -120,13 +118,13 @@ the caller. The user id is not a tool parameter.
 
 Scope. The recall unit needs to know which transcripts belong to the caller.
 
-- **Query through Open WebUI's retrieval API.** The unit would hold an admin token or
+- Query through Open WebUI's retrieval API. The unit would hold an admin token or
   each caller's session token. That is a credential-holding tool, which the scope rules
   out, and Open WebUI's access check is per collection, not per transcript.
-- **Rename each transcript to carry its owner and filter on the name.** It needs a full
+- Rename each transcript to carry its owner and filter on the name. It needs a full
   re-index, a substring match on an unindexed field, and it still needs the collection
   id to stop a user's own upload from posing as a transcript.
-- **Query Qdrant directly, filtered to the caller's file ids.** Chosen. Villa writes a
+- Query Qdrant directly, filtered to the caller's file ids (chosen). Villa writes a
   recall scope file from `recall-state.json`. It holds the collection id and a map from
   each transcript's file id to its owner. The unit embeds the query, searches the one
   collection with a filter on that collection id and on the caller's file ids, and then
@@ -146,16 +144,16 @@ error. It cannot widen what a caller reads, because the post-filter is villa's o
 
 ### 4. Approval of a tool call
 
-- **Borrow the workspace agent's `approval` table.** It governs a task's tool calls, and
+- Borrow the workspace agent's `approval` table. It governs a task's tool calls, and
   changing it is out of scope.
-- **Render `ENABLE_TOOL_PERMISSIONS=True`.** The triage found no approval gate. The pin
+- Render `ENABLE_TOOL_PERMISSIONS=True`. The triage found no approval gate. The pin
   has moved since, and the pinned Open WebUI has a per-call mode behind this switch
   (`config.py:2209`). With it on, a chat whose request sets
   `params.tool_approval_mode` to `ask` pauses before the model's tool calls
   (`main.py:1232-1241`, `utils/middleware.py:5619-5641`). The request chooses the mode
   and the default is `full`, so villa cannot force it. The research note calls the
   switch experimental. It was read at the pin and not observed.
-- **No approval, bounded by construction.** Chosen. Every tool is a `GET` with two
+- No approval, bounded by construction (chosen). Every tool is a `GET` with two
   parameters, a rate cap and a size cap, and the set is fixed. A mode the user must
   choose in each chat is not a control villa can claim. The review states the residual.
   A prompt-injected model can call either tool as often as the caps allow. Rendering
@@ -163,11 +161,11 @@ error. It cannot widen what a caller reads, because the post-filter is villa's o
 
 ### 5. Prompt injection through tool results
 
-- **Return raw text.** That is what Open WebUI's built-in `search_web` does with search
+- Return raw text. That is what Open WebUI's built-in `search_web` does with search
   snippets at the pin (`tools/builtin.py:293-329`).
-- **Refuse a result the classifier flags.** ADR-0002 rejected blocking. The undetected
+- Refuse a result the classifier flags. ADR-0002 rejected blocking. The undetected
   phrasings would pass unflagged, and the operator would read "blocked" as "stopped".
-- **Guard, fence and flag every returned text.** Chosen. Fetched pages and search
+- Guard, fence and flag every returned text (chosen). Fetched pages and search
   snippets go through sanitize, normalize, classify and fence, in that order, as
   `Loader.fetchOne` (`internal/websafe/websafe.go`) does today. Recall passages go
   through normalize, classify and fence. Sanitize is skipped for them, because a
@@ -176,34 +174,34 @@ error. It cannot widen what a caller reads, because the post-filter is villa's o
 
 The triage asked whether web and recall tools may be on in the same chat. Villa cannot
 decide that. A chat's tool servers arrive in the request's `tool_ids` (`main.py:1255`).
-Both connections are registered, and the pairing is an accepted residual. It is not new.
-The recall collection is already attached to the served model (`docs/MEMORY.md`), so a
+Both connections are registered, and the pairing is an accepted residual that is not
+new: the recall collection is already attached to the served model (`docs/MEMORY.md`), so a
 chat with native web search on already holds fetched text next to recall text.
 
 ### 6. Gate and config
 
-- **Optional units inside web search and memory** (the reranker shape, ADR-0028). The
+- Optional units inside web search and memory (the reranker shape, ADR-0028). The
   feature would have two homes and no proof of its own.
-- **A derived gate with no kind** (the `ToolsOn` shape). The units would have no home in
+- A derived gate with no kind (the `ToolsOn` shape). The units would have no home in
   the unit registry.
-- **A new kind, `subsystem.ToolServer`, with one flag.** Chosen. It is the voice shape
+- A new kind, `subsystem.ToolServer`, with one flag (chosen). It is the voice shape
   (ADR-0030): one gate, one proof, two units. The details are in the contract below.
 
 ### 7. Spec source
 
-- **A hand-written JSON file.** The routes and the document could drift apart.
-- **The document inline in `TOOL_SERVER_CONNECTIONS`** (`spec_type: "json"`). The
+- A hand-written JSON file. The routes and the document could drift apart.
+- The document inline in `TOOL_SERVER_CONNECTIONS` (`spec_type: "json"`). The
   contract would live in an environment line and in the binary.
-- **Served by the unit at `/openapi.json`, built from the tool table.** Chosen. One Go
+- Served by the unit at `/openapi.json`, built from the tool table (chosen). One Go
   table is the source of both the routes and the document, a golden freezes the bytes,
   and the connection uses `spec_type: "url"`.
 
 ### 8. Registration on an existing install
 
-- **Environment plus an admin-API reconcile** (the triage recommendation, and the #362
+- Environment plus an admin-API reconcile (the triage recommendation, and the #362
   body). At the pin it converges nothing, for the reason below.
-- **Admin API only.** The connection would vanish on every Open WebUI restart.
-- **Environment only.** Chosen.
+- Admin API only. The connection would vanish on every Open WebUI restart.
+- Environment only (chosen).
 
 `ENABLE_PERSISTENT_CONFIG=False` is rendered whenever memory, web search, voice or image
 generation is on (`buildOpenWebUIView`, `internal/orchestrate/openwebui.go`). The tool
@@ -220,27 +218,27 @@ files, and a second run changes nothing.
 
 ### 9. Image pin
 
-- **A new image for the tool server.** A new pin row, a new vet and a new pull.
-- **Build an image on the host** (the `villa sandbox build` shape). A build step for two
+- A new image for the tool server. A new pin row, a new vet and a new pull.
+- Build an image on the host (the `villa sandbox build` shape). A build step for two
   small Go servers.
-- **Reuse the distroless base `villa-websafe` pins.** Chosen. Both units render
+- Reuse the distroless base `villa-websafe` pins (chosen). Both units render
   `ComponentWebsafe`, as `villa-inferproxy` does (`internal/orchestrate/inferproxy.go`).
 
 ### 10. Is a separate server worth it?
 
-The case is narrow, and this is all of it.
+The case is narrow.
 
 - At the pin a tool-calling model already has built-in `search_web` and `fetch_url` when
   the chat turns web search on (`utils/tools.py:677-685`). It has knowledge tools over
   the attached recall collection (`:604-643`), and `search_chats` over the user's own
   chats (`:645-647`). The tool server adds no capability Open WebUI lacks.
-- It adds three properties. Search-result text reaches the model fenced and flagged,
-  where the built-in returns it raw. The web tool takes no URL from the model. Recall is
-  scoped to the caller, where the attached collection is shared.
+- It adds properties the built-in tools lack. Search-result text reaches the model
+  fenced and flagged, where the built-in returns it raw. The web tool takes no URL from
+  the model. Recall is scoped to the caller, where the attached collection is shared.
 - It adds a contract villa owns. The built-in tools change with every Open WebUI pin.
   The tool table changes only when this ADR is amended.
 
-If the maintainer weighs those three properties below two more units, the scope decision
+If the maintainer weighs those properties below two more units, the scope decision
 is the one to revisit. This ADR does not reopen it.
 
 ## Contract for #361: the serve core
@@ -268,7 +266,7 @@ accept-any path.
 | `villa-tools-web` | `/web/search` | `villa_web_search` | bearer |
 | `villa-tools-recall` | `/recall/search` | `villa_recall_search` | bearer and `X-Villa-User-Id` |
 
-**Parameters.** Both tools take the same two query parameters and no body.
+**Parameters.** Both tools take the same query parameters and no body.
 
 | Name | Type | Rule |
 |---|---|---|
@@ -420,7 +418,7 @@ the bearer.
 
 ## Contract for #362: units, gate and wiring
 
-**Config.** Three fields, all `omitempty`, appended after the image fields.
+**Config.** The fields are all `omitempty` and are appended after the image fields.
 
 | Field | Written by | Meaning |
 |---|---|---|
@@ -590,7 +588,7 @@ distinct canary, `villa recall index --i-understand-shared-recall`, then each ac
 asks for the other's canary through a chat. Neither answer nor either tool result may
 hold it. The account, its chat and its transcript are removed afterwards.
 
-## What each verb does
+## Verb behaviour
 
 | Verb | Behaviour |
 |---|---|
@@ -609,7 +607,7 @@ table bounds.
 
 ## Not established in the tree
 
-- ~~**The identity header at runtime.**~~ Measured on 2026-11-14 against the pinned Open WebUI on a
+- ~~The identity header at runtime.~~ Measured on 2026-11-14 against the pinned Open WebUI on a
   scratch network, with villa's rendered connection bytes, a stub model server, a stub tool server and
   three accounts (`docs/prototype/recall-identity/`). Every call Open WebUI made carried that account's
   own `user.id` in `X-Villa-User-Id`. Two admin accounts made two calls each, and no call carried another
@@ -619,22 +617,22 @@ table bounds.
   arrived with no header and the unit's 403 applied. Open WebUI runs the tool itself only for a streamed
   request that names a new chat (`parent_id: null`, a message `id`, a `user_message`). A non-streamed or
   id-less request hands the tool call back to the caller (`utils/middleware.py:3127`, `:4033`, `:4252`).
-- ~~**That a user cannot choose their own id.**~~ Read at the pin: `Auths.insert_new_auth` generates the
+- ~~That a user cannot choose their own id.~~ Read at the pin: `Auths.insert_new_auth` generates the
   id with `uuid.uuid4()` and takes none from the caller (`models/auths.py:104-118`). All five account
   creation paths go through it, and no update path a user can reach writes `id`. How a session token
   resolves to a user was not read.
-- ~~**Qdrant's request and response shape.**~~ Measured on the dev host on 2026-11-14
+- ~~Qdrant's request and response shape.~~ Measured on the dev host on 2026-11-14
   against villa-qdrant 1.18.2 and pinned by `internal/toolserver/testdata/qdrant-query-response.captured.json`.
   The answer has no top-level `usage` key, `metadata.embedding_config` is an object, and the
   collection holds other tenants' points, some with no `metadata.name`. A filter on an unknown
   file id returns no point. For the recall tenant `metadata.name` is `villa-recall-<chat id>.txt`
   on every point.
-- **That a registered tool server is off in a new chat until the user turns it on.**
+- That a registered tool server is off in a new chat until the user turns it on.
   The research note cites Open WebUI's documentation. The source shows only that the
   enabled set arrives in the request.
-- **The per-call approval mode.** `ENABLE_TOOL_PERMISSIONS` was read at the pin and not
+- The per-call approval mode. `ENABLE_TOOL_PERMISSIONS` was read at the pin and not
   observed, and whether it covers an OpenAPI tool call was not traced past the pause.
-- **podman versions other than 6.1.3** for the env-file measurement.
+- podman versions other than 6.1.3 for the env-file measurement.
 
 `docs/research/cowork-and-openwebui-tools.md` says every tool-server call carries
 `X-User-Id`. At the pin that header is set on the terminal-server path
@@ -644,20 +642,20 @@ table bounds.
 
 The maintainer should look at these first.
 
-1. **Recall reads Qdrant directly, through a layout Open WebUI owns** (question 3). It
+1. Recall reads Qdrant directly, through a layout Open WebUI owns (question 3). It
    is the only per-user scope available without a credential, and it adds a scope file,
    a mount and a dependency on a third party's storage layout. The alternative is to
    ship the web unit alone until recall is per user natively.
-2. **The web tool takes no URL** (the tool list). A model-chosen URL is a way to send
+2. The web tool takes no URL (the tool list). A model-chosen URL is a way to send
    chat or recall text to any host with no browser involved, and no guard can flag it.
    The cost is that the model cannot open a link the user pastes. A `villa_web_fetch`
    would be an amendment with its own review.
-3. **Registration is the environment only** (question 8). It departs from the triage
+3. Registration is the environment only (question 8). It departs from the triage
    recommendation and from the #362 body, on the strength of two files read at the pin.
-4. **Identity is a per-connection header, and the connections are admin-only**
+4. Identity is a per-connection header, and the connections are admin-only
    (question 3). The global flag with a signed token is the heavier alternative. Public
    access grants would open the tools to non-admin accounts.
-5. **A new subsystem kind** (question 6), where two optional units inside web search
+5. A new subsystem kind (question 6), where two optional units inside web search
    and memory would also work.
 
 ## Consequences

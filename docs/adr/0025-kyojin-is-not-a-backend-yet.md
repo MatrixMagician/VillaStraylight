@@ -24,37 +24,37 @@ The engine is faster at equal quality: twice the prefill, 1.46x the decode plain
 (`code-python-slice`, which the live qwen3.6 stack also fails), and Kyojin's reply
 to it is byte-identical with speculation on and off.
 
-The speed is not what decides this. Kyojin as it ships misses the contract every
-villa backend meets, and each miss was observed, not read:
+The decision turns on the contract every villa backend meets, which Kyojin as it
+ships misses. Each miss was observed in the prototype:
 
-- **It has no image and nothing pinnable.** It does not build on Fedora 44 (GCC 16's
+- It has no image and nothing pinnable. It does not build on Fedora 44 (GCC 16's
   `<format>` uses `[[__gnu__::__noinline__]]`, which HIP's `__noinline__` macro
   breaks); it built in `ubuntu:24.04` with GCC 13. Its runtime came from AMD's
   nightly gfx1151 index: a ROCm 7.13 alpha, a torch 2.12 alpha and a 12 GB SDK. No
   part of that has a digest a pin manifest could carry.
-- **It has no auth.** A wrong bearer key gets 200. ADR-0011 makes the api key the
+- It has no auth. A wrong bearer key gets 200. ADR-0011 makes the api key the
   guard on inference, and here only inferproxy would stand in front of it.
-- **It has no `/metrics`.** It returns 404, and status, usage and bench scrape it.
+- It has no `/metrics`. It returns 404, and status, usage and bench scrape it.
   An upstream PR (Yamz-Labs/kyojin#11) adds llama.cpp-named metrics and was in
   review on 2026-10-06.
-- **It serves one request at a time.** Two concurrent requests took 10.7 s against
+- It serves one request at a time. Two concurrent requests took 10.7 s against
   5.3 s for one. Open WebUI, a task and the grounding audit share one server.
-- **It reads a second model format.** EXL3 has no GGUF header, so the fit witness
+- It reads a second model format. EXL3 has no GGUF header, so the fit witness
   (ADR-0007), the catalog's dimensions and the download would each need a second
   path.
-- **It leaves little room.** 113 GB at ready of 125 GiB, against 105.7 GB for
+- It leaves little room. 113 GB at ready of 125 GiB, against 105.7 GB for
   llama.cpp on the same model. First start took 297 s, 200 s of it kernel warm-up.
 
 ## Decision
 
-- **Villa does not add a Kyojin backend.** `BackendFor` gains no name, the pins
+- Villa does not add a Kyojin backend. `BackendFor` gains no name, the pins
   table no component, and the catalog no EXL3 entry.
-- **The question reopens when Kyojin meets the contract upstream**, not when villa
-  builds around it. That means an image villa can pin by digest on a released ROCm,
-  an api key it refuses on, and `/metrics`. A measurement that only repeats the
-  speed result does not reopen it.
-- **When it reopens, the first shape to weigh is an opt-in engine for named
-  packs**, beside llama.cpp and never instead of it: a catalog entry names a pack,
+- The question reopens when Kyojin meets the contract upstream: an image villa can
+  pin by digest on a released ROCm, an api key it refuses on, and `/metrics`. Villa
+  building around the gaps does not reopen it, and neither does a measurement that
+  only repeats the speed result.
+- When it reopens, the first shape to weigh is an opt-in engine for named
+  packs, beside llama.cpp and never instead of it: a catalog entry names a pack,
   and a second model format reaches only those entries. One-at-a-time serving is
   settled then, against the units that share the server.
 
@@ -66,9 +66,9 @@ kyuz0's images, and it would rebuild that stack every time upstream moves. The
 project integrates OSS containers; it does not maintain an inference build.
 
 **Adopt it behind inferproxy plus a scrape shim.** Inferproxy forwards two routes
-for task VMs, and every other caller reaches llama-server directly. Putting every caller behind a proxy, and translating a
-missing `/metrics` in a shim, adds two first-party layers to cover what upstream
-lacks.
+for task VMs, and every other caller reaches llama-server directly. Putting every
+caller behind a proxy, and translating a missing `/metrics` in a shim, adds two
+first-party layers to cover what upstream lacks.
 
 **Defer without a record.** The speed result is real and will be asked about again.
 This records why it is not enough and what would change the answer.

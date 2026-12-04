@@ -17,7 +17,7 @@ land without a seventh copy of the same branch.
 
 ## Decision
 
-- **One ordered registry in `internal/backup`.** `registry` is a slice of
+- `internal/backup` holds one ordered registry. `registry` is a slice of
   `Row{Name, Label, Kind, Required}` in the order members are written to the
   tar. `Kind` is `KindVolume`, `KindConfig` or `KindFile`. The file rows
   (usage.json, bench-reports.jsonl, recall-state.json, crush.json,
@@ -26,7 +26,7 @@ land without a seventh copy of the same branch.
   `Label` is the name an error message uses ("restore settings.yml"), which is not
   always the entry name.
 
-- **The cmd tier supplies paths by name.** `Input.Sources` and
+- The cmd tier supplies paths by name. `Input.Sources` and
   `RestoreInput.Dests` are `map[string]string` keyed by entry name. A missing or
   empty path means the entry is not offered (backup) or not applied (restore);
   `liveBackupSources` and `liveRestoreDests` are the only places the subsystem
@@ -35,31 +35,30 @@ land without a seventh copy of the same branch.
   `FileOutcome{Restored, Skipped}` per file entry the archive carried, so a new
   row needs no new result field.
 
-- **The two volumes and config.toml stay explicit code.** Quiesce, the tri-state
+- The two volumes and config.toml stay explicit code. Quiesce, the tri-state
   Unknown refusal on the qdrant volume, and clean-recreate-before-import are
   different in kind from writing a file, and an abstraction over both would hide
-  the ordering that makes restore safe. The registry orders them; it does not
-  hide them.
+  the ordering that makes restore safe. The registry still orders them.
 
-- **Eval baselines are a file row, with a named schema field.** The row's source
+- Eval baselines are a file row, with a named schema field. The row's source
   and destination are both `evalstore.Path()`, it has no subsystem gate, and an
   absent file is skipped like any optional entry. `Manifest`, `ManifestInput`,
   `Input` and `CurrentInstall` gain `EvalSchemaVersion`, and `CompareSkew` blocks
   on a newer archive schema and warns on an older one, as for the sibling stores.
 
-- **The manifest schema goes 4 to 5.** A v4 villa verifies every member the
+- The manifest schema goes 4 to 5. A v4 villa verifies every member the
   manifest lists and then silently drops one it does not know, so a v5 archive
   restored by a v4 villa would report success without applying the baselines. The
   bump makes it fail closed instead. v1 to v4 archives stay restorable.
 
-- **Restore replaces eval baselines verbatim, and warns.** Restore is a
+- Restore replaces eval baselines verbatim, and warns. Restore is a
   replacement of the whole document, so any baseline recorded after the backup is
   lost, and ADR-0018 says a baseline cannot be re-recorded. The cmd tier hands
   the core `EvalKeysOf`, a function that names the baselines a document holds
   (read with `evalstore`, so `internal/backup` still imports nothing from `eval`
   or `evalstore`). The core applies it to the archive's document and to the copy
   of the current file it captured before mutating, so the comparison is against
-  the state the restore actually replaced. On success `Result.EvalDropped` names
+  the state the restore replaced. On success `Result.EvalDropped` names
   each current baseline the archive lacks and the cmd tier prints a WARN for it.
   There is no new prompt: the replacement is what restore is for, and a failed
   proof rewrites the captured file byte for byte.

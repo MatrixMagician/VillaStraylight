@@ -8,7 +8,7 @@ Issue #312 adds local image generation: an opt-in `villa-image` unit running
 stable-diffusion.cpp's `sd-server` on Vulkan RADV, wired into Open WebUI, done when
 Open WebUI generates an image from a prompt, an offload proof of ADR-0001's shape
 passes, and the chat model still fits and serves while the image unit is loaded.
-Six calls were open, and the measurement decided most of them.
+The measurement decided most of the open calls.
 
 The measurement (2026-10-08, gfx1151, Radeon 8060S, 128 GiB unified, the live
 stack's qwen3.6-35b-a3b resident at ctx 131072): sd-server at
@@ -18,8 +18,8 @@ e16d26a) with Z-Image-Turbo Q8_0 held 8808.62 MiB of params on the device
 GTT at ready and 9.36 GB after a 1024x1024 8-step generation, and the GPU read
 100% busy through every drive (67 s at 1024x1024, 19 s at 512x512). Q4_K held
 6221.12 MiB for a 5% slower, marginally less clean image. The chat model kept
-answering beside it. Three facts shaped the design: sd-server's default auto-fit
-logged `auto-fit: no GPU devices; using the default backend` before placing on
+answering beside it. The design follows from the rest of that run: sd-server's
+default auto-fit logged `auto-fit: no GPU devices; using the default backend` before placing on
 Vulkan anyway; its default lazy load answers `/sdapi/v1/options` 200 with 8 KiB
 resident, printing the placement line but holding nothing until the first request;
 and without `--vae-tiling` the 1024x1024 VAE decode asks for a 5.8 GB buffer the
@@ -34,8 +34,8 @@ larger figure is used. The row is the peak plus a 10% margin, so
 `compute_bytes = ceil(1.10 × peak) − weight_bytes`, rounded up to a MiB:
 2,267,021,312 B for Q8_0 (a row of 11,503,612,928 B) and 1,734,344,704 B for Q4_K
 (8,257,659,904 B). The first rows had been sized from the compute buffers sd-server
-logs (1200 MiB), which left a 37 MB margin under the reviewed peak: noise, not a
-reservation.
+logs (1200 MiB), which left a 37 MB margin under the reviewed peak, too small to
+count as one.
 
 ## Decisions
 
@@ -99,8 +99,8 @@ markers it already shares. The GTT floor and the busy fold are the chat verdict'
 own, extracted into `foldFloors` so there is one copy of the busy branch. The
 floor is corroborative for this unit: `mem_info_gtt_used` is host-wide and the chat
 model's 20 GB sits beside the image's 9 GB, so the floor against the image bytes
-alone cannot fail while the chat model is resident. The two load-bearing signals
-are the placement line (RAM must be 0) and `gpu_busy_percent` sampled during the
+alone cannot fail while the chat model is resident. The signals the verdict depends
+on are the placement line (RAM must be 0) and `gpu_busy_percent` sampled during the
 drive (100% in every measured generation). Summing the chat weight into the
 reference was rejected: it reads FAIL for a healthy image unit whenever
 villa-llama is down. The drive is one 512x512 generation at the entry's steps and
@@ -129,7 +129,7 @@ carry, and whether the params sit on the device needs a generation a status run
 must not drive. No `villa verify image`: the residency proof already is the image
 proof, and the verify family proves with a negative control.
 
-## The Exec, and what the seam owns
+## The Exec and the seam
 
 The rendered Exec is the measured set, with the device token read through the
 seam the way `appendSpeculationArgs` reads it, never a literal in orchestrate:
@@ -139,11 +139,11 @@ seam the way `appendSpeculationArgs` reads it, never a literal in orchestrate:
 --backend Vulkan0 --params-backend Vulkan0 --eager-load --vae-tiling --diffusion-fa --cfg-scale <cfg> --steps <steps> -W <w> -H <h>
 ```
 
-The explicit placement pair is load-bearing: sd-server's help says auto-fit is
-"disabled by explicit --params-backend", and auto-fit is exactly the silent CPU
-placement ADR-0001 forbids. `--eager-load` is load-bearing for the reason in
-decision 1. `--vae-tiling` is load-bearing for the measured 5.8 GB buffer.
-`--auto-fit off` is not rendered: the pair disables it, and a flag that restates
+Without the explicit placement pair auto-fit runs: sd-server's help says auto-fit is
+"disabled by explicit --params-backend", and auto-fit is the silent CPU placement
+ADR-0001 forbids. Without `--eager-load` the reservation row is false until the
+first request (decision 1). Without `--vae-tiling` the 1024x1024 VAE decode asks for
+the measured 5.8 GB buffer the device refuses. `--auto-fit off` is not rendered: the pair disables it, and a flag that restates
 what another flag already decides is a second place to get it wrong.
 `--offload-to-cpu` is never rendered, and a test asserts both.
 
@@ -164,8 +164,8 @@ image unit. `install --image` therefore runs the chat model's cutover gate
 (`Deps.ProveChat`, wired to `liveProve`: the residency fold plus one generation)
 right after the image proof passes, and a FAIL refuses and rolls back like any
 other proof; doctor's existing offload finding runs with the image unit loaded,
-which is the same check at a later time. The image gate becomes a config field through `Gates.Persist`, the one
-writer of gates onto a config (#317), and `install.PlannedReservations(cfg, opts)`
+which is the same check at a later time. The image gate becomes a config field
+through `Gates.Persist`, the one writer of gates onto a config (#317), and `install.PlannedReservations(cfg, opts)`
 sizes the pick against the config the run will persist, so a first `--image`
 install fits the chat model against the image row it is about to add rather than
 against a config that does not yet carry the opt-in; the image row rides that
@@ -173,19 +173,19 @@ existing path with no change to `Deps.Pick`.
 
 ## Rejected
 
-- **`ReservationsFor(cfg, cat)`.** Ten call sites; `cmd/villa/inference.go` passes
+- `ReservationsFor(cfg, cat)`. Ten call sites; `cmd/villa/inference.go` passes
   a one-model catalog beside it; `recommendConfigInputs` builds reservations before
   it loads a catalog; a `catalog_path` override replaces the seed wholesale.
-- **`internal/imagegen` with a footprint constant.** Two homes for one measured
+- `internal/imagegen` with a footprint constant. Two homes for one measured
   number, bound only by a drift test, and the issue asked for catalog content.
-- **A host-published port and a host-side image client.** Every managed service is
+- A host-published port and a host-side image client. Every managed service is
   probed in-network through the curl helper; a second probe doctrine and a port no
   consumer needs.
-- **A 10 to 90% RAM band read as WARN.** A 50% RAM placement is a confidently known
+- A 10 to 90% RAM band read as WARN. A 50% RAM placement is a confidently known
   partial CPU fallback.
-- **`StopTimeout=` on the unit.** sd-server ignores SIGTERM and podman SIGKILLs
+- `StopTimeout=` on the unit. sd-server ignores SIGTERM and podman SIGKILLs
   after 10 s; accepted as is and noted in `docs/CONFIGURATION.md`.
-- **`ENABLE_IMAGE_PROMPT_GENERATION=False` as a default.** A product choice the
+- `ENABLE_IMAGE_PROMPT_GENERATION=False` as a default. A product choice the
   measurement does not license; Open WebUI's default stands.
 
 ## Consequences
@@ -219,9 +219,9 @@ existing path with no change to `Deps.Pick`.
 - ADR-0027's open footprint question is answered here for image generation: a
   provenanced row in a compiled-in table, because the operator picks the model.
   #308 (ADR-0028) chose a pinned constant for the reranker, which the operator does
-  not pick. The two are one rule, not a contradiction.
-- Disabling is four steps, not one. Reconcile never deletes a unit (the memory
-  precedent), so `image_enabled = false` plus `villa up` re-renders Open WebUI
+  not pick. Both choices follow the same rule.
+- Disabling takes more than turning the gate off. Reconcile never deletes a unit
+  (the memory precedent), so `image_enabled = false` plus `villa up` re-renders Open WebUI
   without the image group but leaves `villa-image.container` on disk with
   `WantedBy=default.target`, and the next reboot eager-loads 9 GB that no fit
   counts. The operator then runs `systemctl --user stop villa-image.service`,

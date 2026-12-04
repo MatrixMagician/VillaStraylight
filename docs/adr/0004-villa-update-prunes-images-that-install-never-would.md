@@ -11,12 +11,11 @@ the rule directly: *"Model weights and container images are NOT captured or
 removed. They are large, expensive to re-acquire, and inert on their own: an
 unused GGUF on disk harms nothing."*
 
-`villa update` breaks that rule in both directions. It **captures** an image as
-part of a rollback point, and it **removes** one once that rollback point is
-superseded. This ADR records why the exception is principled rather than a
-convenience, and the three constraints that keep it safe.
+`villa update` breaks that rule in both directions. It captures an image as
+part of a rollback point, and it removes one once that rollback point is
+superseded.
 
-## Why update is a different case from install
+## Update is a different case from install
 
 ADR-0003 reasons about images that are **incidental** to the operation. A failed
 install leaves an image nothing references; deleting it buys nothing and
@@ -45,25 +44,25 @@ update that does not capture the prior image has no rollback target at all.
 > capture and restore of the data half are described in
 > [the v1.8 spec](../spec/v1.8-villa-update.md) §5.5 and §5.6.
 >
-> The transferable lesson is not about one image. **A rolling tag on a stateful
-> component carries migration risk on every rebuild.** Open WebUI is pinned
-> `:main`, so nothing announces that a schema moved: the digest simply changes and
+> **A rolling tag on a stateful component carries migration risk on every
+> rebuild.** Open WebUI is pinned
+> `:main`, so nothing announces that a schema moved: the digest changes and
 > the data changes with it. A version-tagged stateful component (Qdrant, at
 > `v1.18.2-unprivileged`) at least signals the possibility. A future decision to
 > pin a stateful component to a rolling tag should be made knowing that.
 
-The same reasoning that made ADR-0003 keep images is what makes this ADR keep one
-previous rather than pruning eagerly. Expensive to re-acquire is not a reason to
-avoid deleting *any* image; it is a reason to keep the one you might need. The
-principle is unchanged; the operation it applies to is new.
+The reasoning that made ADR-0003 keep images is what makes this ADR keep one
+previous instead of pruning eagerly: an image that is expensive to re-acquire is
+worth keeping when it is the one a rollback might need. The principle is
+unchanged and applies to a new operation.
 
-There is a sharper reason than cost. A digest that upstream has stopped serving
-cannot be re-pulled at any price. The backend images are rebuilt continuously
+Beyond cost, a digest that upstream has stopped serving cannot be re-pulled at
+all. The backend images are rebuilt continuously
 (`vulkan-radv` moved digest on the day this was written), so "we can always fetch
 it again" is not reliably true of a rebuilt tag. A GGUF at a stable URL is far
 more re-acquirable than a digest behind a rolling tag.
 
-## What is retained, and for how long
+## Retained state and its lifetime
 
 **Exactly one known-good previous per subsystem.** It is recorded explicitly in
 the effective-pin store, not inferred by scanning the image store.
@@ -79,10 +78,10 @@ For a subsystem that **owns persistent state** the tuple carries a fourth member
 **data snapshot**, exported while the service is stopped. Chat and memory are the
 two, and for them the three members above alone are no rollback target: a
 forward data migration makes the retained image unusable on its own. The stop is
-load-bearing rather than incidental: a volume exported from under a running service
-is a torn copy, which is a safety net that only fails when used.
+required: a volume exported from under a running service is a torn copy, and a
+torn copy fails only when a rollback needs it.
 
-Recording it explicitly rather than inferring it is load-bearing. An inferred
+The guarantee depends on recording the previous explicitly. An inferred
 previous (whatever other villa-ish image happens to be in the store) would let
 an unrelated image become a rollback candidate, and a user who ran `podman image
 prune` by hand would silently lose rollback protection with nothing to notice it.
@@ -100,21 +99,21 @@ with a freshness check rather than as an eternal truth.
 ## Considered options
 
 **Prune immediately once the proof passes**, rejected. The proof passes at a
-*moment*; the failures that matter most appear later. A leak after six hours, a
+moment, and the failures that matter most appear later: a leak after six hours, a
 regression under real load, a behaviour change no proof covers. Villa proves
 residency and health, not correctness-forever, so the window in which the previous
 version is valuable extends well past the commit.
 
 **Keep N previous versions, or keep by age**, rejected as unfounded. The
 second-previous has never been proven on this host in its current configuration,
-so it is not a known-good landing spot, merely an older one. N is a number nobody
-would tune with evidence.
+so it is an older version and not a known-good one. Nobody would have evidence
+to tune N with.
 
 **Keep everything, never prune**, rejected. This is ADR-0003's posture, and it is
 right for install. Under update it means unbounded growth: every rebuild of a
 rolling tag leaves another multi-gigabyte image behind, and the stack has four
 image-bearing subsystems. The operator would be left to prune by hand, which is
-precisely the act that silently breaks rollback protection.
+the act that silently breaks rollback protection.
 
 ## Removal is reference-counted, never per-component
 
@@ -126,8 +125,8 @@ serving two roles, the inference backend and the embeddings server.
 A per-component prune would therefore be capable of deleting an image a **running
 service still depends on**. When memory updates, the old embedder digest becomes
 memory's retained previous, while that same digest may be the inference
-backend's *current* effective pin. Removing it is not a lost rollback; it breaks a
-running stack.
+backend's *current* effective pin. Removing it breaks a running stack, which is
+worse than a lost rollback.
 
 **An image is removable only when no current pin and no retained previous,
 anywhere in the effective-pin store, references it.** Villa computes the live
@@ -135,10 +134,9 @@ reference set before any removal, over resolved digest values rather than over t
 source constants, so two accessors that happen to return the same string count as
 two references without needing to know about each other.
 
-A consequence worth stating because it will look like a bug: prune will sometimes
-no-op right after a successful update, because the digest it would have removed is
-still referenced elsewhere. That is reported (*"retained, still referenced by the
-inference backend"*), never silent.
+Prune will sometimes no-op right after a successful update, which can look like a
+bug: the digest it would have removed is still referenced elsewhere. That is
+reported (*"retained, still referenced by the inference backend"*), never silent.
 
 ## A failed prune is a WARN, never a rollback
 
@@ -146,10 +144,10 @@ Prune runs after the post-mutation proof has already passed, so the update has
 succeeded before prune is attempted. Rolling back a proven-good update because a
 cleanup step failed would be perverse.
 
-**This is the one step in the update lifecycle where fail-soft is correct**, and
-the reason is precise: the failure leaves *more* safety, not less. An image that
-could not be removed is exactly the inert leftover ADR-0003 says harms nothing.
-Villa reports the disk it could not reclaim and moves on.
+**This is the one step in the update lifecycle where fail-soft is correct**,
+because the failure leaves *more* safety: an image that could not be removed is
+the inert leftover ADR-0003 says harms nothing. Villa reports the disk it could
+not reclaim and moves on.
 
 Everywhere else in the lifecycle the posture is the opposite: an unprovable
 component rolls back rather than committing on evidence villa does not have.
@@ -162,17 +160,17 @@ referenced by nothing.
 
 The effective-pin store becomes the authority for what may be deleted. That makes
 it security-relevant state in a way the other stores are not: a store that has
-lost its retained-previous records does not merely forget a convenience, it loses
-the record of what is safe to remove. Its fail-closed Load must therefore fall
-back to "retain everything" rather than to an empty reference set, the zero value
-here is the unsafe direction, and this is the one place `jsonstore`'s usual
-absent-means-empty reading must not be applied naively.
+lost its retained-previous records has lost the record of what is safe to
+remove. Its fail-closed Load must therefore fall back to "retain everything",
+never to an empty reference set. The zero value here is the unsafe direction,
+and this is the one place `jsonstore`'s usual absent-means-empty reading must not
+be applied.
 
 An operator who prunes images by hand can still break rollback protection. Villa
-detects and reports this rather than preventing it; the image store is the
+detects and reports this and does not prevent it; the image store is the
 operator's, and villa's claim is limited to what it can see. The same is true of
 the data snapshots, which live under villa's data root and are equally removable by
-hand, a recorded snapshot that has gone missing is surfaced for the same reason a
+hand. A recorded snapshot that has gone missing is surfaced for the same reason a
 missing image is.
 
 One consequence of the correction above is stricter than anything else in this ADR:
@@ -180,6 +178,6 @@ One consequence of the correction above is stricter than anything else in this A
 That is the opposite posture from the WARN-on-failed-prune rule, and deliberately
 so. Prune runs after the update has already succeeded, so its failure leaves more
 safety; a failed capture runs *before* any mutation, so proceeding would mutate
-data with nothing to go back to, which is exactly what produced the incident. The
+data with nothing to go back to, which is what produced the incident. The
 accepted cost is that a full disk or an unavailable Podman blocks updating chat and
 memory entirely.

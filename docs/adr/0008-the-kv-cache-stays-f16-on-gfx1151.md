@@ -5,7 +5,7 @@ status: accepted
 # The KV cache stays f16 on gfx1151
 
 llama-server can hold the KV cache in `q8_0` instead of `f16` (`-ctk q8_0 -ctv
-q8_0`). Villa renders `-fa 1` and no cache type, so every unit runs f16. The pitch
+q8_0`). Villa renders `-fa 1` and no cache type, so every unit runs f16. The argument
 for `q8_0` is that token generation on gfx1151 is memory-bandwidth bound, so a
 cache half the size should read faster at long context and halve the KV term of
 the fit inequality. Measured on the dev host on 2026-09-07 with the pinned ROCm
