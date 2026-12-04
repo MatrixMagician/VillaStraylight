@@ -6,7 +6,7 @@ status: accepted
 
 A read-only spike at `2fd9314` found the `orchestrate.RenderInput` assembly
 (backend, model file, resident units, models dir, host villa path) hand-copied at
-eight `cmd/villa` sites plus install's `Deps.Render`, and the Reconcile → write →
+eight `cmd/villa` sites plus install's `Deps.Render`, and the Reconcile -> write ->
 daemon-reload tail copied at seven. Each copy chose its own inputs, so only
 `coding-mode enter` and `install` built the coding descriptor: `up`, `restart`,
 `backend set`, `speculation set`, `tools-mode`, `model swap`, `restore`, `update`
@@ -18,11 +18,11 @@ the seam #254 chose.
 
 ## Decision
 
-- **`internal/stackapply` is the one home for turning a target config into unit
-  files.** It is a pure core with a `Deps` struct of funcs: `Catalog`, `ModelsDir`,
+- `internal/stackapply` is the one home for turning a target config into unit
+  files. It is a pure core with a `Deps` struct of funcs: `Catalog`, `ModelsDir`,
   `HostVillaPath`, `Render` (the pinned render), `UnitDir`, `Reconcile`,
   `WriteUnits`, `DaemonReload`, `SaveConfig` and `WriteInferenceSecretEnv`. Its
-  interface is four functions:
+  interface:
   - `Render(d, cfg)` derives every render input from the config and renders,
     writing nothing. The served model file comes from `ServedTarget(cfg)` (the coder
     in swap-residency coding mode, the chat model otherwise), the coding descriptor
@@ -36,20 +36,20 @@ the seam #254 chose.
     knows what is on disk. Nothing changed means no unit written and no reload
     (the heal still rewrites the env file).
   - `Restore(d, units)` writes captured unit bytes back verbatim.
-- **The caller decides what to start or restart**, from the changed units Apply
+- The caller decides what to start or restart, from the changed units Apply
   returns. `serviceUnits` stays in `cmd/villa` (ADR-0012), and so did the swap
   cores' capture/rollback frames until ADR-0015 moved them into one frame,
   `stackapply.Transact`, beside `Apply`.
-- **One live adapter.** `liveStackDeps()` in `cmd/villa/lifecycle.go` wires the
-  catalog, `livePinnedRender` (pinresolve plus the speculation, projector and
+- `liveStackDeps()` in `cmd/villa/lifecycle.go` is the one live adapter. It wires
+  the catalog, `livePinnedRender` (pinresolve plus the speculation, projector and
   tools-mode ctx floor it already resolved), the Quadlet unit dir,
-  `orchestrate.WriteUnits`, systemd and the secret writers. Doctor overrides two
-  fields of a copy (the read-only unit dir and the installed binary mount).
-- **One secret-heal route, before the render.** A missing secret is generated and
+  `orchestrate.WriteUnits`, systemd and the secret writers. Doctor overrides the
+  read-only unit dir and the installed binary mount on a copy.
+- The secret heal has one route and runs before the render. A missing secret is generated and
   persisted with the target config, and the 0600 env file is rewritten on every
   Apply. Render and Plan never heal, which keeps `--dry-run` and every capture
   side-effect free by construction rather than by an early return.
-- **Install renders through `stackapply.Render`.** `install.Deps.Render` now takes
+- Install renders through `stackapply.Render`. `install.Deps.Render` now takes
   the assembled config; `ModelFile`, `ResidentUnits`, `HostVillaPath` and
   `CodingRender` are gone. The write half does not fit install: its transaction
   captures before its first mutation, and it generates the secret in memory and
@@ -59,7 +59,7 @@ the seam #254 chose.
 ## Rejected
 
 **Widen `livePinnedRender` to take a config, plus a `liveApply` beside it in
-`cmd/villa`.** The smallest diff, but the derivation would stay testable only
+`cmd/villa`.** It is the smallest diff, but the derivation would stay testable only
 against the live catalog and pin store, and `internal/install` could not reach it,
 so install would keep its own `CodingRender` seam: the second copy that let #249
 happen. It also keeps decision logic in the command tier, which ADR-0012 moves out.
@@ -69,8 +69,9 @@ catalog-free (the catalog-to-inference translation belongs to the caller), and
 Apply's heal saves config. Both would turn the pure renderer into a second impure
 hub.
 
-**A `Stack` interface with a live struct behind it.** One implementation; the
-project's shape is a `Deps` struct of funcs with one live wiring and one fake.
+**A `Stack` interface with a live struct behind it.** It would have one
+implementation; the project's shape is a `Deps` struct of funcs with one live
+wiring and one fake.
 
 **Move speculation, the projector and the tools-mode ctx floor into
 `stackapply` too.** They are already derived in one place, `livePinnedRender`,
@@ -103,7 +104,7 @@ nothing but a skipped idempotent env-file write.
   `liveWriteUnits`, `ensureInferenceSecretWith`/`File`,
   `lifecycleDeps.ensureInferenceSecret`, `applyReconcile`, `codingServedTarget`,
   `codingDescriptor`, `liveCodingRender`, and seven copies of the
-  Reconcile → write → reload closure. `liveResidentUnits` delegates to
+  Reconcile -> write -> reload closure. `liveResidentUnits` delegates to
   `stackapply.ResidentUnits`.
 - No golden bytes changed. `TestEveryRenderInputCarriesTheResidentSet` and
   `TestEveryRenderCallGoesThroughThePinnedEntryPoint` still hold: the module builds

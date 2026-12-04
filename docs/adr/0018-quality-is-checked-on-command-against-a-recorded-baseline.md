@@ -16,7 +16,7 @@ against a real GGUF before each release. This ADR records how villa adopts it.
 
 ## Decision
 
-- **`villa eval` is its own verb, run on command only.** It runs an embedded suite
+- `villa eval` is its own verb, run on command only. It runs an embedded suite
   of capability cases against the served model and compares the per-case result
   with a recorded baseline. `villa eval --record` accepts the current results as
   the baseline. `--json` is a new frozen contract at schema 1. Nothing runs it on a
@@ -24,12 +24,12 @@ against a real GGUF before each release. This ADR records how villa adopts it.
   strictly on-command" unqualified. Its natural moments are the hardware re-vet in
   `docs/RELEASING.md` and before and after a swap or update.
 
-- **The core is pure; cases and graders are data.** `internal/eval` owns `Case`
+- The core is pure; cases and graders are data. `internal/eval` owns `Case`
   (id, prompt, grader, token bound), a grader table keyed by kind, and `Compare`.
   The suite is villa-authored, embedded with `go:embed`, and carries a suite
   version that changes whenever a case is added, removed or edited; the sha256 of
   the embedded file is pinned beside the version, so an edit fails the build until
-  the version moves with it. Five grader kinds ship. `exact` matches after trimming
+  the version moves with it. These grader kinds ship. `exact` matches after trimming
   and case-folding. `regex` matches anywhere in the reply. `json` parses the reply,
   optionally inside one ```json fence, as one JSON object and checks required
   key/value pairs. `tool` wants exactly one tool call, of the named function, whose
@@ -39,7 +39,7 @@ against a real GGUF before each release. This ADR records how villa adopts it.
   field or an incomplete case. A new kind is a table row, never a branch at a call
   site.
 
-- **Tool-call cases ship in the first suite, gated on tools mode.** A case may
+- Tool-call cases ship in the first suite and run only with tools mode on. A case may
   carry tool definitions in the OpenAI wire shape. llama-server honours them only
   when it runs with `--jinja`, which villa renders only when `subsystem.ToolsOn`
   (tools mode or coding mode). With tools mode off a tool-call case is **skipped**,
@@ -48,7 +48,7 @@ against a real GGUF before each release. This ADR records how villa adopts it.
   skipped in the run or in the baseline is listed, never a regression, and the
   tools-mode change is named as a provenance difference.
 
-- **Every completion is greedy and goes through the inference client.** Each case
+- Every completion is greedy and goes through the inference client. Each case
   is sent with temperature 0, thinking disabled through `chat_template_kwargs` (the
   grounding audit's setting), and a bounded `max_tokens`. It is sent through
   `inferenceClient(cfg).Chat(…)` as one non-streamed completion (ADR-0014):
@@ -58,13 +58,13 @@ against a real GGUF before each release. This ADR records how villa adopts it.
   its parser reads content deltas only and would lose a tool call. Cases run one at
   a time, so a parallel slot cannot change a reply's batching.
 
-- **A baseline belongs to a model, not to a stack.** It is keyed by model, quant
+- A baseline belongs to a model, not to a stack. It is keyed by model, quant
   and suite version. Backend, image digest, speculation mode, context and tools
   mode are recorded beside it as provenance. Keying on them would mean a pin move
-  never finds a baseline, and a pin move is exactly the change being checked. The
+  never finds a baseline, and a pin move is the change being checked. The
   report names each provenance field that differs from the baseline's.
 
-- **The verdict reuses the verify family's statuses and exit contract.**
+- The verdict reuses the verify family's statuses and exit contract.
   `verify.Status` and `verify.ExitCode` decide the outcome, so `eval` cannot drift
   onto its own codes. A case that passed in the baseline and fails now is a
   regression, and any regression is **Fail**; the report lists each one with an
@@ -74,12 +74,12 @@ against a real GGUF before each release. This ADR records how villa adopts it.
   verdict is **Pass**, with the cases that newly pass reported as improvements. A
   confirmed regression outranks a Reject elsewhere in the same run.
 
-- **`--record` refuses a baseline with holes.** If any case could not be conducted,
+- `--record` refuses a baseline with holes. If any case could not be conducted,
   nothing is written. A recorded baseline holds every case's pass or fail; a
   skipped tool-call case is not a hole. Recording over an existing baseline is
   allowed and prints the score it replaces.
 
-- **Baselines persist in their own store.** `internal/evalstore` sits on
+- Baselines persist in their own store. `internal/evalstore` sits on
   `internal/jsonstore` at `eval-baselines.json` under villa's XDG data root,
   schema-versioned, one document holding every model's baseline. It is a backup
   entry, because a baseline records a known-good state that cannot be re-recorded
@@ -90,7 +90,7 @@ against a real GGUF before each release. This ADR records how villa adopts it.
   lacks. Recording refuses to overwrite a store it cannot read, so one
   model's baseline never silently replaces every other model's.
 
-- **`eval` takes no stack lock.** It mutates no unit and no config, like `status`. A
+- `eval` takes no stack lock. It mutates no unit and no config, like `status`. A
   swap that runs during an eval shows up as cases that could not be conducted, or
   as provenance that changed mid-run, never as a silent pass.
 

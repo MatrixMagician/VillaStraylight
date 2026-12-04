@@ -56,12 +56,12 @@ llama.cpp b9536, greedy, 256 tokens) reads:
 The mixture-of-experts numbers above still hold, and no MoE entry carries a
 draft.
 
-## Where the mode lives
+## Persisting the mode
 
 **Persist the resolved mode in `config.toml`**, the chosen option. `speculation`
 takes `off`, `ngram`, `draft` or is unset. `villa recommend` resolves an unset
 value from the catalog entry's qualifications and the fit, and `--save` and
-`villa install` persist what was resolved, exactly as they persist the backend.
+`villa install` persist what was resolved, as they persist the backend.
 The render reads config only, and an unset value renders speculation off. That
 keeps config the single source of truth, keeps every existing unit byte-identical
 on upgrade (a v1.8 install has no `speculation` key, so nothing changes until the
@@ -75,7 +75,7 @@ reconcile.
 **Catalog-only, no config field**, rejected. The operator could not choose, and
 an entry's qualification would become a command.
 
-## How the flag reaches the unit
+## Rendering the flag into the unit
 
 `RunSpec` gains an optional speculation descriptor, nil by default, the same
 construction as the coding-mode descriptor. Both backends append the identical
@@ -91,12 +91,12 @@ never a silent downgrade.
 
 ## The swap
 
-`villa speculation set <mode>` composes the backend swap's transaction rather
-than forking it: prove-current is the fit guard, then capture, mutate config,
+`villa speculation set <mode>` composes the backend swap's transaction without
+forking it: prove-current is the fit guard, then capture, mutate config,
 re-render, restart, prove, else roll back verbatim. The frame in `backendswap`
 is generalised with a mutate closure so the two verbs share one rollback.
 
-## What the qualification means
+## Qualification
 
 A catalog entry carries `ngram_safe` only with a `ngram_provenance` naming the
 measurement, and the load fails closed without it. The seed carries a

@@ -15,14 +15,14 @@ contract and required a network capture on record for every vetted agent version
 ADR-0039 left one option open (#377): a launch with no route off-box, so that a missed
 switch or a new upstream path cannot leave the host. That is what `villa-closed` does
 for the services (ADR-0036, ADR-0043). ADR-0039 said the option needed its own design
-interview. The maintainer compared the three options below on 2026-11-30.
+interview. The maintainer compared the options below on 2026-11-30.
 
 ## Options
 
-1. **A network-less user namespace with only the inference port forwarded in.** The
+1. A network-less user namespace with only the inference port forwarded in. The
    agent runs in a new user and network namespace, and the model server on
    `127.0.0.1:8080` (`providerBaseURL`) is the only address it can reach. The kernel
-   holds the boundary. It holds against a switch nobody set, a project-level settings
+   holds the boundary against a switch nobody set, a project-level settings
    file and a client that ignores proxy variables. Rootless Podman already needs user
    namespaces, so every supported host has them. The costs:
    - A new network namespace has its own loopback, so the host's published port is
@@ -35,7 +35,7 @@ interview. The maintainer compared the three options below on 2026-11-30.
 
    No prototype was run.
 
-2. **Run the agent in the task sandbox.** `orchestrate.RenderSandboxRun` renders a
+2. Run the agent in the task sandbox. `orchestrate.RenderSandboxRun` renders a
    krun microVM on `villa-sandbox.network` (`Internal=true`). `villa-inferproxy`
    forwards two routes to llama-server and adds the key, so the agent would never
    hold `inference_secret`. Today every host-launched agent holds it: `claudeEnv`
@@ -59,7 +59,7 @@ interview. The maintainer compared the three options below on 2026-11-30.
 
    No prototype was run.
 
-3. **The launch contract, and a capture on every pinned-version bump.** This is what
+3. The launch contract, and a capture on every pinned-version bump. This is what
    the tree does. The environment variables are the control. `internal/agent/vetted.go`
    records the Claude Code and Qwen Code versions the captures ran on, and
    `checkVetted` warns at launch when the installed version differs or cannot be
@@ -69,53 +69,53 @@ interview. The maintainer compared the three options below on 2026-11-30.
    by the steps in "Re-vetting a launched coding agent" in `docs/RELEASING.md`.
    `villa code --offline` (`internal/agent/offline.go`) is the opt-in fail-closed
    launch. This option costs no new code and one capture per bump. It gives evidence
-   about one build. It is not a boundary.
+   about one build and is not a boundary.
 
 ## Decision
 
-Option 3.
+Option 3 is chosen.
 
 Options 1 and 2 both take the network from the agent's shell tool, which an ordinary
 coding session uses. ADR-0039's claim is that a launched agent runs with its telemetry
 off. The launch contract and the capture are evidence for that claim, and `--offline`
 exists for an operator who wants more.
 
-- **villa builds no structural no-route launch.** `villa code` stays one exec on the
+- villa builds no structural no-route launch. `villa code` stays one exec on the
   host with the operator's network. There is no namespace wrapper, no forwarder and
   no sandboxed `villa code`.
-- **The control is the launch contract's environment plus a fresh capture on every
-  pinned-version bump.** A bump is a change to Crush's version in `crush-policy.json`,
+- The control is the launch contract's environment plus a fresh capture on every
+  pinned-version bump. A bump is a change to Crush's version in `crush-policy.json`,
   to `VettedClaudeVersion` or `VettedQwenVersion`, or to any variable or setting a
   launch contract writes. The capture runs first, and its record lands in the same PR
   as the bump (`docs/RELEASING.md`).
-- **`villa code --offline` stays opt-in.** It is an environment control too. It stops
+- `villa code --offline` stays opt-in. It is an environment control too. It stops
   a client that honours the proxy variables, and no other. Its captures showed no
   host but the model server for all three agents
   (`docs/prototype/qwen-code/RESULTS.md`, #389).
 
 ## Residual risk
 
-- **A flag proves the build it was measured on.** A capture is evidence for one
+- A flag proves the build it was measured on. A capture is evidence for one
   version, one launch contract and a 185 s interactive session. It does not cover
   extension, marketplace or MCP fetches, the agents' model-callable web tools, or
   traffic that starts after a longer idle.
-- **A new agent version that ignores an opt-out is caught only at the next capture.**
+- A new agent version that ignores an opt-out is caught only at the next capture.
   Claude Code and Qwen Code are the operator's own installs and update outside villa.
   Until the new version is captured, `checkVetted` prints `agent_version_unvetted`
   and the launch goes ahead. If nobody runs the capture, nothing catches the change.
-- **An operator who runs the agent outside villa gets none of it.** A plain `claude`
+- An operator who runs the agent outside villa gets none of it. A plain `claude`
   or `qwen` has no launch environment and no version check, and `qwen` reads the
   operator's own `~/.qwen`, not the settings villa writes. A plain `crush` still
   reads the `crush.json` villa rendered, without the environment variables.
-- **The contract bounds what the agent sends for itself, not what the model tells its
-  shell tool to do.** The agent runs as the operator, with the operator's files,
+- The contract bounds what the agent sends for itself, not what the model tells its
+  shell tool to do. The agent runs as the operator, with the operator's files,
   environment and inference key. A prompt-injected session can reach any host the
   operator can, behind only the agent's own approval prompt. Options 1 and 2 would
   have bounded that. Option 3 does not, and ADR-0039's claim never covered it.
-- **Crush still asks `api.github.com` for a release at every default start**
+- Crush still asks `api.github.com` for a release at every default start
   (ADR-0039, amendment #385). `--offline` removes that request.
 
-## What reopens it
+## Reopening conditions
 
 - A capture finds traffic that no environment variable removes, in an agent villa
   keeps launching. Crush's release check is the one such case so far, and it is
@@ -126,8 +126,8 @@ exists for an operator who wants more.
 - A pinned or vetted version moves with no capture on record. The control was then
   not applied.
 - `villa code` gains an unattended mode, or villa's claim grows to cover what a
-  launched agent's shell tool can reach. The question is then containment, not
-  telemetry.
+  launched agent's shell tool can reach. The question then becomes containment, which
+  the telemetry claim does not cover.
 - A prototype shows option 1 with the operator's toolchain still working. It must
   measure the launch, the forwarder and what the shell tool keeps. A run that only
   shows the namespace has no route does not reopen it. That part is not in doubt.

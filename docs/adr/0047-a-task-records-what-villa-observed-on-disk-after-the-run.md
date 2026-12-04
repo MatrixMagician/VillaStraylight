@@ -12,43 +12,44 @@ files the session read. Nothing checked that the files it wrote are there (#437)
 
 ## Decision
 
-- **One observation per distinct reported path.** After `run_complete` and
+- After `run_complete` and
   before the grounding audit, the runner reads each distinct `files` path once,
   through the same `ReadFile` seam the audit used, and appends a
   `taskstore.Observation`: the path, a state, and `observed_at`. The list is in
   first-reported order.
 
-- **Three states, one of them Unknown.** `present` carries `size` and `sha256`
+- A state is `present`, `absent` or `unobserved`, and `unobserved` is the
+  Unknown. `present` carries `size` and `sha256`
   of the bytes read. `absent` is a read that failed with `fs.ErrNotExist`, and
   nothing else. `unobserved` is any other failure (permission, a symlink or
   non-regular leaf, the read limit, I/O) and carries the error text. An
   unobserved path is never counted as present and never as absent.
 
-- **Absence flags.** A reported path that is `absent` is a confident negative.
+- A reported path that is `absent` is a confident negative.
   The task ends `flagged`, and the reason names every absent path. An absent path
   has no document, so the audit skips it: it gets no grounding entry, and
   `grounding.checked` stays a statement about the documents that exist.
 
-- **The audit reads the observed bytes.** The audit is handed the bytes the
+- The audit is handed the bytes the
   observation hashed and does not read the disk again. The audited document and
   the hash in the record are the same bytes. An unobserved path goes to the audit
   as an error and flags as an audit that could not run, the behavior it had
   before.
 
-- **A dropped history record is not a write.** Crush's history service
+- A dropped history record is not a write. Crush's history service
   publishes a `file` event under the pubsub verb `created` for each version it
   records, and under `deleted` only when it drops a record (`history.Delete`,
   reached from session cleanup). `crushapi.FileEvent.Op` now carries that verb.
   The runner narrates a `deleted` file event and records no file event for it, so
   it can never flag as absent.
 
-- **The record contract grows append-only.** `observations` is appended before
+- The record contract grows append-only. `observations` is appended before
   `schema`, and the record schema goes from 1 to 2. `writeRecord` stamps the
   current schema and writes `observations: []` rather than `null` on every
   write, so a pre-upgrade record that `Recover` rewrites says what shape its
   bytes follow. The list view did not change, so it keeps its own schema, 1.
 
-- **`villa task show` prints the observation on each file line.**
+- `villa task show` prints the observation on each file line:
   `created summary.md: present, 412 bytes, sha256 <hex>`, or
   `unobserved (<error>)`, or `absent after the run`. A record with no observation
   for a path prints the file event alone.

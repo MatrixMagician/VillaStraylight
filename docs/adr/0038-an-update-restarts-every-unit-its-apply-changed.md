@@ -15,58 +15,59 @@ so chat loses RAG, memory and reranking. The memory proof probes over `villa-clo
 passes, and the update commits. The capture held only the subsystem's units, so a
 rollback could not put Open WebUI's file back either.
 
-An upgrade is not the only way in. A resident unit renders the inference backend's
-image (`renderResidentUnits` in `internal/orchestrate/resident.go`), so an inference pin move rewrites every
-resident unit, and none of them was restarted or captured.
+The same split happens without an upgrade. A resident unit renders the inference
+backend's image (`renderResidentUnits` in `internal/orchestrate/resident.go`), so an
+inference pin move rewrites every resident unit, and none of them was restarted or
+captured.
 
 ## Decision
 
-- **An update restarts what the swap frame restarts.** The mutation restarts the
+- An update restarts what the swap frame restarts. The mutation restarts the
   updated subsystem's services whether or not their units changed, as before, plus
   every service whose unit the apply changed and that is running. A changed unit
   whose service the operator stopped stays stopped. This is ADR-0015's rule with
   the subsystem's services in the place of the proven service.
-- **The rule is one function.** `stackapply.RestartChanged(applied, always,
+- The rule is one function. `stackapply.RestartChanged(applied, always,
   isActive, restart)` restarts the changed running services in render order, then
   each `always` service not yet restarted, and returns every service it restarted
   or tried to. `Transact` calls it with the proven service; the update's
   `liveMutate` calls it with the subsystem's services. #354 was a second restart
   rule that had drifted from the first.
-- **The capture takes every unit the config renders.** `liveCapture` reads the
+- The capture takes every unit the config renders. `liveCapture` reads the
   bytes of each unit in the plan's `Changed` and `Unchanged` sets, so any unit the
   apply rewrites is in the rollback point. A registry unit the config does not
   render is left out: update never changes the config, so the apply's removal of it
   is housekeeping, and ADR-0035 already says an update's rollback keeps it. A config
   the render refuses now refuses the update at capture, before anything is mutated,
   instead of failing the apply.
-- **The rollback restarts what the mutation restarted.** `updateflow.Deps.Mutate`
+- The rollback restarts what the mutation restarted. `updateflow.Deps.Mutate`
   returns the services it restarted or tried to, even with an error, and the core
   hands that set to `Restore`. Restore writes every captured unit back, reloads, and
   restarts exactly that set. A save or write failure before any restart rolls back
   with no restart, as in `Transact`.
-- **The stopped window is unchanged.** A stateful subsystem still stops, snapshots,
+- The stopped window is unchanged. A stateful subsystem still stops, snapshots,
   mutates and starts its own services. The extra restarts happen inside the
   mutation, while the window is open, and the rollback's data restore still runs
   before `Restore`.
 
 ## Considered options
 
-- **Refuse with "run `villa up` first" when the apply would change units outside
-  the subsystem.** It keeps the update's restart and capture to one subsystem. The
+- Refuse with "run `villa up` first" when the apply would change units outside
+  the subsystem. It keeps the update's restart and capture to one subsystem. The
   check needs the plan the apply will write, which depends on the new pins, and the
   render reads the pin store, so the check needs a dry-run render with an injected
   pin set before the mutation. It also refuses work the update can do safely: every
   inference update on a host with a resident model changes the resident units, so
   it would always refuse. A refusal after the pins were written would be a mutation
   failure, rolled back and reported as one.
-- **Derive the rollback's restart set at rollback time** from the units whose
+- Derive the rollback's restart set at rollback time from the units whose
   captured bytes differ from disk and whose service is running. No seam change, but
   a service the update restarted that then failed reads as not running and would be
   left down on its restored unit.
-- **Carry the restart set from the live `Mutate` to the live `Restore` in closure
-  state.** No core change, but the core's guarantee that `Restore` follows a
+- Carry the restart set from the live `Mutate` to the live `Restore` in closure
+  state. No core change, but the core's guarantee that `Restore` follows a
   `Mutate` of the same subsystem would be hidden in two closures.
-- **Capture with the swap frame's `captureUnits`.** It also takes registry units the
+- Capture with the swap frame's `captureUnits`. It also takes registry units the
   config does not render, so a rollback would bring back an orphan the apply
   removed.
 
@@ -89,12 +90,12 @@ resident unit, and none of them was restarted or captured.
   `TestAFailedUpdateRestoresAndRestartsEveryUnitItChanged` and
   `TestARollbackRestartsWhatTheMutationRestarted` hold the behaviour.
 
-## Amendment (#359): where the update frame differs from `Transact`, and the proof wait
+## Amendment (#359): the update frame's difference from `Transact`, and the proof wait
 
-Neither gap below was reproduced on hardware. Both were read from the code.
+Neither gap below was reproduced on hardware; both were read from the code.
 
-- **A service the apply stopped for removal is not restarted by an update's
-  rollback.** `Transact` adds `applied.Stopped` to its rollback restart set
+- A service the apply stopped for removal is not restarted by an update's
+  rollback. `Transact` adds `applied.Stopped` to its rollback restart set
   (`transact.go`), because its capture holds the orphan's unit file and the rollback
   restores it. The update's `liveMutate` drops `applied.Stopped`, and that is
   deliberate: the capture leaves out a registry unit the config does not render
@@ -106,7 +107,7 @@ Neither gap below was reproduced on hardware. Both were read from the code.
   bring it back running"). `villa up` or `villa restart <service>` reaches the same
   place as `Transact`'s rollback would, and never leaves a unit running outside the
   fit. No code changed.
-- **The proofs wait for the services they drive.** The apply of one subsystem's
+- The proofs wait for the services they drive. The apply of one subsystem's
   update restarts changed running services of the others (this ADR), and the
   subsystems update in order: inference, chat, memory. The embedder and Open WebUI
   were therefore often restarted just before the next subsystem's `ProveCurrent`,
@@ -120,7 +121,7 @@ Neither gap below was reproduced on hardware. Both were read from the code.
   unit ("villa-embed.service not ready after 1m30s"), never a Fail. The refusal's
   wording is unchanged: a service that stays down for 90 seconds is not healthy.
   Inference, search, agent, voice and image keep their own handling.
-- **Considered and rejected: fold `Stopped` into the update's restart set.** It
+- Considered and rejected: fold `Stopped` into the update's restart set. It
   needs the orphan's unit captured, which reverses the decision that an update leaves
   orphan removal as housekeeping, and a capture that includes units the config does
   not render brings an orphan back on every rollback.

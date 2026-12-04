@@ -16,18 +16,18 @@ agent drift (`liveAgentDrift`). None of that could be tested without a config fi
 and a unit dir on disk, so the tests asserted only `d.Seam != nil`
 (`TestLiveDoctorDepsWires*`). ADR-0012 moved decisions out of cobra bodies; this
 moves them out of the adapter that sits beside them. Reading it to move it also
-found three faults, recorded below.
+found the faults fixed below.
 
 ## Decision
 
-- **`doctor.Aggregate(cfg, Deps)` takes the loaded config and decides.** Whether a
+- `doctor.Aggregate(cfg, Deps)` takes the loaded config and decides. Whether a
   subsystem's findings exist is `subsystem.MemoryOn/AgentOn/WebSearchOn/SandboxOn`
   of `cfg`, asked once in the fold. `newDoctor` loads the config once and hands it
   to both `liveDoctorDeps` and `Aggregate`, and `liveDoctorDeps` points the status
   run's `LoadConfig` at it, so one doctor run sees one config. A `Deps` seam that a
   subsystem's absence used to leave nil is now always wired.
 
-- **The seams are raw reads.** `UnitDirExists`, `ReadUnit(name)`,
+- The seams are raw reads. `UnitDirExists`, `ReadUnit(name)`,
   `RenderUnits(cfg, hostVilla)` and `RunningVilla` back the drift plan, the
   moved-binary finding, SBX-02 and TMD-01; `AgentBinarySHA`, `ReadCrushConfig`
   and `RenderCrushConfig` back agent drift; `IsActive` backs the embedder's
@@ -40,7 +40,7 @@ found three faults, recorded below.
   `cmd/villa`). The comparison is a small loop in the module rather than
   `orchestrate.Reconcile`, because that function reads the directory itself.
 
-- **`liveDoctorDeps` keeps reads, the four drivers and the preflight bindings.**
+- `liveDoctorDeps` keeps reads, the four drivers and the preflight bindings.
   The drivers are the proofs that generate a real workload: embed load, agent tool
   call, agent residency and search residency. They stay seams, are constructed
   unconditionally, and fire only when `Aggregate` calls them for a subsystem that
@@ -52,7 +52,7 @@ found three faults, recorded below.
   `BackendFor` refuses used to abort the verb before the fold; it is now a BLOCK
   `backend` finding, so the refusal is in the report.
 
-- **The search egress finding no longer depends on the status report (#266).**
+- The search egress finding no longer depends on the status report (#266).
   Doctor reads the last `villa verify search` result itself and asks
   `status.WebSearchSection` (the exported `webSearchInfo`) for the tri-state, so
   it and `villa status` still apply one freshness rule. When the report errors,
@@ -61,16 +61,16 @@ found three faults, recorded below.
   report error. The detail again quotes the verdict, which the tri-state had
   dropped.
 
-- **SBX-02 reads the inference proxy unit, not villa-llama.** Since ADR-0011
+- SBX-02 reads the inference proxy unit, not villa-llama. Since ADR-0011
   villa-llama joins `villa.network` only and `villa-inferproxy` is the unit on
   both networks, so the check for `Network=villa-sandbox` in the inference unit
   failed on every sandbox-on host. It now scans the proxy unit; the finding names
   it. The v1.11 spec's SBX-02 row still says "the inference unit".
 
-- **`status.Run` guards a nil `Probe`**, as it guards every other optional seam:
+- `status.Run` guards a nil `Probe`, as it guards every other optional seam:
   an unprobed profile folds to unknown readiness.
 
-- **The dashboard builds its inference client once per scrape.** `Metrics`,
+- The dashboard builds its inference client once per scrape. `Metrics`,
   `Slots` and `CounterSample` each loaded `config.toml` per call, up to three
   loads per `/api/metrics` request. The server calls them separately, so a scrape
   has no boundary in `cmd/villa`; `scrapeClient` shares one load among reads
@@ -120,7 +120,7 @@ said an errored status report yields no `search-egress` finding and that doctor'
 gating move was left to #258; both are superseded here.
 
 A `Deps` built by hand must now wire every seam a subsystem's fold calls, since
-nothing is nil-gated; `newDoctorDeps` in the tests wires them all. The doctor
+a nil seam no longer means off; `newDoctorDeps` in the tests wires them all. The doctor
 test doubles set `cfg`, not a seam, to turn a subsystem on.
 
 Doctor no longer creates the unit directory as a side effect: the old

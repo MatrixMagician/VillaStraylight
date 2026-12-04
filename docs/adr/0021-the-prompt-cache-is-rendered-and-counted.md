@@ -32,18 +32,18 @@ unit is another llama-server with another cache.
 
 ## Decision
 
-- **One constant owns the cap.** `inference.PromptCacheMiB = 8192`, with
+- One constant owns the cap. `inference.PromptCacheMiB = 8192`, with
   `inference.PromptCacheBytes` derived from it, live in the inference seam. The
   `--cache-ram` literal stays there too (`TestSeamGrepGate`).
 
-- **It is rendered explicitly, on every chat unit.** `llamaServerFlags` appends
+- It is rendered explicitly, on every chat unit. `llamaServerFlags` appends
   `--cache-ram 8192` for both backends, so the primary `villa-llama` and every
   resident `villa-llama-<slug>` get it (resident units render through the same
   `ContainerArgs`). `villa-embed` does not: it was measured with no prompt cache
   and a footprint of about 301 MB. The value is never `-1`: an unbounded cache is
   the one setting that has no cost the fit could count.
 
-- **The fit counts it, per server.** `recommend` adds `inference.PromptCacheBytes`
+- The fit counts it, per server. `recommend` adds `inference.PromptCacheBytes`
   to the inequality in `pickBest` and `buildRecommendation`, so the fit is `weights
   + KV + headroom + prompt cache (+ projector + draft) <= envelope`.
   `Recommendation` gains `prompt_cache_bytes` (append-only, schema 7 to 8) and its
@@ -51,10 +51,10 @@ unit is another llama-server with another cache.
   its own `PromptCacheBytes`, so N resident units cost N caches, while the headroom
   stays one reserve for the whole set. The table prints it as a `+ prompt cache` row.
 
-## Why 8192
+## The choice of 8192
 
 It is the behaviour hosts already have, so rendering it changes nothing a running
-stack does, and it is what the measurement above describes. The cache earns it: the
+stack does, and it is what the measurement above describes. The cache is worth the memory: the
 organic log had 46 `found better prompt` hits in 37 minutes, many at similarity 1.000.
 
 ## Rejected
@@ -66,12 +66,12 @@ The saved 8 GiB is not worth that.
 
 **Leave the image default and only count it.** The count would then be true only for
 as long as the image's default is. A rebuilt tag could change the cost with nothing
-in villa's tree to show it. Stating the flag makes the cost ours.
+in villa's tree to show it. Rendering the flag fixes the cost at a value villa states.
 
 **Count it in the headroom.** Raising the headroom fraction would charge every
 envelope for a per-server cost, and a resident set would still not pay per server.
 
-**4096.** Halves the 64 GB-host penalty and still holds about 12 long or 30 short
+**4096.** It halves the 64 GB-host penalty and still holds about 12 long or 30 short
 conversations, but it changes behaviour on every host and was not measured.
 
 ## Consequences

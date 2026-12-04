@@ -6,7 +6,7 @@ status: accepted
 
 The default backend's pin, kyuz0's `rocm-7.2.4` at `sha256:2da150c1…`, carries
 llama.cpp build 9536. That build has no `qwen4exp` architecture, so Qwen3.8-Flash-Next
-and anything else on it cannot load on the default backend (#297). The two other
+and anything else on it cannot load on the default backend (#297). The other
 pinned llama.cpp images already have it: `rocm-6.4.4` (build 10664) and
 `vulkan-radv` (build 10906).
 
@@ -24,11 +24,11 @@ model.
 
 ## Decision
 
-- **A new backend, `rocm-10.0`, is added as a new pins component**
+- A new backend, `rocm-10.0`, is added as a new pins component
   (`backend-rocm-10.0`), not as a moved digest of `backend-rocm-7.2.4`. ROCm 10.0
   is a different upstream release, and `ComponentID`s are added, never renamed.
 
-- **Its shape is `RollingDigest`, like `vulkan-radv`.** kyuz0 rebuilds the
+- Its shape is `RollingDigest`, like `vulkan-radv`. kyuz0 rebuilds the
   `rocm-10.0` tag daily with a newer llama.cpp, so a moved digest means a newer build
   of the same channel, not a rebuilt release. `VersionTag` would report every one of
   those as "this release was rebuilt", which would be wrong most days. Villa pins
@@ -36,7 +36,7 @@ model.
   carries it, and nothing moves without fetch and prove. It carries the ROCm floors,
   as every ROCm pin does.
 
-- **It becomes the default.** `BackendFor("")` and `BackendFor("rocm")` resolve to
+- It becomes the default. `BackendFor("")` and `BackendFor("rocm")` resolve to
   it, and so does `IsROCmFamily`'s view of them: the CLAUDE.md invariant that the two
   agree holds unchanged. The backend keeps the `Name()` `"rocm"`, so the name in
   `status --json`, bench reports and eval provenance still means "the default ROCm
@@ -44,10 +44,10 @@ model.
   `recommend`'s default and `seed.json`'s `backend_default` stay the string `"rocm"`
   and follow.
 
-- **7.2.4 stays reachable as an explicit `rocm-7.2.4`.** An operator who needs the
+- 7.2.4 stays reachable as an explicit `rocm-7.2.4`. An operator who needs the
   old build sets it by name. `"rocm"` is the default's name, not a version.
 
-- **The flip lands only after a full on-hardware vet** (the `docs/RELEASING.md`
+- The flip lands only after a full on-hardware vet (the `docs/RELEASING.md`
   step 4 method): every catalog entry that defaults to ROCm, in each speculation
   mode it is qualified for, with vision and tools mode where the entry has them. Each
   run gets the residency proof, `villa eval` against a baseline recorded on 7.2.4,
@@ -66,7 +66,7 @@ catalog model.
 
 ## Rejected
 
-**Keep 7.2.4 as the default and add 10.0 beside it.** Safe, but it leaves every
+**Keep 7.2.4 as the default and add 10.0 beside it.** It is safe, but it leaves every
 operator on a llama.cpp build that cannot load the newest models and that its
 upstream will never rebuild. The default would only get further behind.
 

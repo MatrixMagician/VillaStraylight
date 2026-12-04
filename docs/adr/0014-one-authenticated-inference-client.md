@@ -25,8 +25,8 @@ there anyway, so the correction changes no request.
 
 ## Decision
 
-- **`inference.Client` owns the unit's address, the key and every route the
-  control plane calls** (`internal/inference/client.go`): `Health` and
+- `inference.Client` owns the unit's address, the key and every route the
+  control plane calls (`internal/inference/client.go`): `Health` and
   `PollHealth` (keyless, so readiness reads the same with or without a
   credential), `Models`, `Props`, `Perf`, `Counters`, `CacheCounters`, `Slots`,
   `Chat` (streaming and `Complete`, over `internal/llm`) and `GenerationProbe`.
@@ -35,7 +35,7 @@ there anyway, so the correction changes no request.
   single-shot read is bounded at 3 s and 64 KiB, and a body over the cap is
   refused whole.
 
-- **It is built once, from a loaded config, in `cmd/villa/inference.go`**:
+- It is built once, from a loaded config, in `cmd/villa/inference.go`:
   `inferenceClient(cfg)` for the host-published unit and
   `inNetworkInferenceClient(cfg)` for a probe that runs on `villa.network`.
   Callers hold the value, never an endpoint string plus a key.
@@ -43,18 +43,18 @@ there anyway, so the correction changes no request.
   `residency.Target` no longer names an endpoint or a key; `status.Deps.Props`
   and `GenTokensPerSec` close over it; `inference.ValidateInput` carries it.
 
-- **In-network curl probes take a `CurlRequest` from the client.** Its `Args`
+- In-network curl probes take a `CurlRequest` from the client. Its `Args`
   tell curl to read headers from stdin (`-H @-`), its `Stdin` carries the
   `Authorization` line, and `runProbeCurlIn` pipes it through `podman run -i`.
   The key crosses a pipe, never podman's or curl's argv, which any local user
   can read from `/proc`.
 
-- **`internal/metrics` is parsers only** (`ParsePerf`, `ParseCounters`,
+- `internal/metrics` is parsers only (`ParsePerf`, `ParseCounters`,
   `ParseCacheCounters`, `ParseSlots`). The `Scrape*Auth` wrappers,
   `inference.PollHealth`, the `inference.GenerationProbe` pass-through and
   `liveProps` are deleted, and every caller is migrated.
 
-- **`TestInferenceReachedOnlyThroughClient` replaces the struct-literal gate.**
+- `TestInferenceReachedOnlyThroughClient` replaces the struct-literal gate.
   It parses every non-test file under `cmd/villa` and `internal/` and reports
   a read of `InferenceSecret`, a call that yields a llama-server address or
   builds a client from one, and a llama-server route literal, each outside the
@@ -96,9 +96,9 @@ The gate is a syntax check, as strong as `TestSeamGrepGate`: it matches
 package-qualified calls by import path and fields and `Endpoint()` calls by
 name. Route literals match as a suffix of a whitespace-free literal after any
 query string, so `ep+"/tokenize"`, `"%s/props"` and `http://127.0.0.1:8080/props`
-are caught (#262), and the `:8080` literal is gated. `/health`, `/tokenize` and
+are caught (#262), and the gate covers the `:8080` literal. `/health`, `/tokenize` and
 `/v1` joined the route set. Prose (a string with a space) and import paths are
-skipped, which leaves a route buried in a sentence outside its sight. The widening
+skipped, so the gate does not see a route buried in a sentence. The widening
 needed allowlist entries for other services that share a route name or port
 (Open WebUI's `/health`, the dashboard's `/api/metrics`, Crush's `/v1/health`, the
 embedding sidecar); each carries its reason.

@@ -9,7 +9,7 @@ PDF, python-docx for a DOCX. A scanned PDF has no text layer, so pypdf returns
 nothing and Open WebUI refuses the upload with "The content provided is empty". The
 document never reaches the vector store, and a question about it is answered from
 nothing. Open WebUI can hand extraction to an external engine instead (#314), and the
-two candidates it names, Apache Tika and Docling, were measured on the dev host before
+candidates it names, Apache Tika and Docling, were measured on the dev host before
 one was chosen. ADR-0027 made a service's footprint one registry row; ADR-0028 settled
 that a service villa pins carries a measured constant in its own package and that an
 optional unit inside a subsystem carries its gate in the subsystem's unit registry.
@@ -17,8 +17,8 @@ This ADR applies both to the third such service.
 
 ## The measurement
 
-Three fixture documents, each carrying one invented fact that a question asks for:
-an image-only PDF of a letter (the scanned class), a three-page PDF price list of
+The fixture documents each carry one invented fact that a question asks for: an
+image-only PDF of a letter (the scanned class), a three-page PDF price list of
 sixty rows (the table class) and a DOCX handbook. Each engine was run end to end
 through a scratch Open WebUI at villa's pinned digest (v0.11.3), joined to
 `villa.network` to use the live `villa-embed` read-only, with the file uploaded, its
@@ -32,8 +32,8 @@ a second run of the OCR cells returned the same text.
 | table PDF, row intact in a retrieved chunk | hit | hit | miss (cells on separate lines; near hit) | miss (row extracted, not retrieved) |
 | DOCX | hit | hit | hit | hit |
 
-The scanned class is the one the default cannot do at all: pypdf has no OCR, so the
-zero is structural, not a close call. Tika 4.1.0 keeps a table's cells but puts each
+The default loaders cannot do the scanned class at all, because pypdf has no OCR.
+Tika 4.1.0 keeps a table's cells but puts each
 on its own line, and none of its output forms (`tika/json/text`, the `text/plain`
 Markdown form) keeps a row together for a PDF table. Docling kept the row in a
 Markdown table, but that chunk was not among the three retrieved, and it costs a
@@ -43,8 +43,8 @@ authenticated route of ADR-0014; it was not needed, so no such route was built.
 
 ## Decision
 
-- **The extractor is Apache Tika 3.3.1 with OCR, as `villa-extract`, inside the
-  memory subsystem behind a derived gate.** `subsystem.ExtractOn(cfg)` is
+- The extractor is Apache Tika 3.3.1 with OCR, as `villa-extract`, inside the
+  memory subsystem behind a derived gate. `subsystem.ExtractOn(cfg)` is
   `MemoryOn(cfg) && cfg.Extractor`, the reranker's shape. It shares memory's proof and
   its update restart set: `verify memory` does not reach the extractor through its
   smoke upload, which is a `.txt` that Open WebUI routes to its text loader and
@@ -59,7 +59,7 @@ authenticated route of ADR-0014; it was not needed, so no such route was built.
   `extractor = true` beside `memory_enabled`, and until it runs a memory-on config
   renders the stack it always had.
 
-- **The image is a new pins component, `extractor`, pinned by digest.**
+- The image is a new pins component, `extractor`, pinned by digest.
   `docker.io/apache/tika:3.3.1.0-full@sha256:d8e6ed96…` is a version tag (`3.3.1.0`),
   from the docker.io registry the table already allows. The `-full` variant carries
   tesseract, which is the whole gain. Nothing else in the stack serves this image, so
@@ -67,7 +67,7 @@ authenticated route of ADR-0014; it was not needed, so no such route was built.
   manifest does not name it yet, and a manifest that omits a component leaves the
   compiled-in pin in force (the ADR-0022 precedent).
 
-- **A pin bound to a unit follows the unit registry's gate.** The extractor is the
+- A pin bound to a unit follows the unit registry's gate. The extractor is the
   first pin whose subsystem renders its unit only on some configs, and a static
   per-subsystem pin list would have named it on every memory-on host: `update
   --check` would report it, `update memory` would pull it, and a capture would
@@ -79,7 +79,7 @@ authenticated route of ADR-0014; it was not needed, so no such route was built.
   through orchestrate's accessor, and a test refuses a unit its subsystem never
   declares.
 
-- **The footprint is 2 GiB, from a bound rather than a one-run peak.** The Tika
+- The footprint is 2 GiB, from a bound rather than a one-run peak. The Tika
   image sets no heap limit, and a JVM's default is a quarter of host memory, 32 GB on
   the dev host. The unit sets `JAVA_TOOL_OPTIONS=-Xmx1g`, which reaches both the
   parent server and the child JVM it forks for parsing. At that flag, measured on the
@@ -90,23 +90,23 @@ authenticated route of ADR-0014; it was not needed, so no such route was built.
   bound. `memory.ExtractFootprintBytes` holds it; `recommend.ReservationsFor` lists it
   as the `extractor` row after the reranker.
 
-- **Open WebUI gets the engine from the same gate.** With the extractor on, its unit
+- Open WebUI gets the engine from the same gate. With the extractor on, its unit
   gains `CONTENT_EXTRACTION_ENGINE=tika`, `TIKA_SERVER_URL=http://villa-extract:9998`
   and `TIKA_SERVER_VERSION=3`, after the reranker block. Its loader PUTs the file to
   `/tika/text` with the file's content type and reads `X-TIKA:content`; plain text
   files bypass the engine inside Open WebUI. The unit publishes no host port, mounts
   nothing, runs as the image's unprivileged user, and joins `villa.network` only.
 
-- **`villa eval` gains an `extract` grader kind.** A case names a fixture document
+- `villa eval` gains an `extract` grader kind. A case names a fixture document
   embedded in the suite, its content type and a pattern the extracted text must match;
   it is conducted through an extractor seam, never as a completion, and skipped with
-  "extractor off" when the gate is off. The three fixtures are the three measured
+  "extractor off" when the gate is off. The fixtures are the measured
   documents, and the table case's pattern asks for the part number and its price on
   one line, because row integrity is what separated the engines. The suite moves to
   version 3, and the suite hash now covers the fixtures, so an edited fixture fails
   the build like an edited case does.
 
-- **Install proves it with a document, not a banner.** The memory readiness probe
+- Install proves it with a document. The memory readiness probe
   PUTs a plain-text sentence to `/tika/text` and requires the sentence back; the
   status row reads `GET /tika`, which answers a banner when the server is up.
 

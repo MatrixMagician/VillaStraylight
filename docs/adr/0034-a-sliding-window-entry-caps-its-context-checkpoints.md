@@ -21,24 +21,24 @@ hold 100 GiB that nothing villa rendered or counted.
 
 ## Decision
 
-- **villa renders `--ctx-checkpoints 1` for a unit whose model carries a `swa`
-  block, and for no other unit.** The value is `inference.SWACtxCheckpoints`. The
+- villa renders `--ctx-checkpoints 1` for a unit whose model carries a `swa`
+  block, and for no other unit. The value is `inference.SWACtxCheckpoints`. The
   primary unit and each resident slot are marked by their own catalog entry
   (`stackapply` sets `SlidingWindow` from `SWA != nil`), so a Qwen unit renders no
   flag and stays byte-identical.
-- **The fit counts the cap.** `recommend` adds
+- The fit counts the cap. `recommend` adds
   `4 slots x SWACtxCheckpoints x min(ctx, window)` cells at the sliding layers'
   per-cell size to the entry's KV term, through the `kvCacheBytes` every reader
   uses, so chat, coder, swap sizing, resident admission, install and status see it.
   `--json` keeps its schema: `kv_cache_bytes` is the sum. On Gemma 4 31B the term is
   3.36 GB (3,355,443,200 bytes) at any ctx at or above the window.
-- **The render carries a bool, not a number.** `RunSpec`, `RenderInput` and
+- The render carries a bool, not a number. `RunSpec`, `RenderInput` and
   `ResidentUnit` carry `SlidingWindow bool`, and the seam renders the constant, so
   a caller cannot render a cap the fit did not count.
-- **1 is the smallest value that kept every turn's prefix under load.** The method
+- 1 is the smallest value that kept every turn's prefix under load. The method
   and the numbers follow.
 
-## How the value was chosen
+## Choosing the value
 
 A side llama-server on port 8081 from the pinned ROCm 10.0 image (b11430), the unit's
 device and flag shape, Gemma 4 31B at `-c 32768`, one `--ctx-checkpoints` value per
@@ -92,8 +92,8 @@ are the common case and the edit is the rare one, so the cap is 1.
 
 ## Consequences
 
-- A sliding-window entry's KV term has three parts: the global layers' cache at ctx,
-  the bounded sliding cache (ADR-0029), and the checkpoint cap. Every Qwen entry's
+- A sliding-window entry's KV term is the sum of the global layers' cache at ctx,
+  the bounded sliding cache (ADR-0029) and the checkpoint cap. Every Qwen entry's
   term is unchanged.
 - `TestContainerArgsLeaveSWASizingToDefaults` still keeps `-np`, `-ub`, `-kvu` and
   `--swa-full` out of every unit, so the 4 slots the term multiplies by stays the

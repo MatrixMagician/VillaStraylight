@@ -23,7 +23,7 @@ the orphan are the ones that apply through `internal/stackapply` (ADR-0013), plu
 
 ## Decision
 
-- **The removal set is a third partition of `orchestrate.Plan`.** `Plan.Removed`
+- The removal set is a third partition of `orchestrate.Plan`. `Plan.Removed`
   is every unit the subsystem unit registry declares (`subsystem.Every` x
   `Kind.EveryUnit`) that is on disk and that the render no longer produces, carrying
   its on-disk bytes as `Text`. `orchestrate.Orphans(rendered, read)` is the one pure
@@ -32,11 +32,11 @@ the orphan are the ones that apply through `internal/stackapply` (ADR-0013), plu
   `ReadUnit`. A unit outside the registry (the operator's own files, a resident
   slot's `villa-llama-<slug>.container`) is never in the set, so it is never
   touched.
-- **`orchestrate.RemoveUnits(plan, dir)` is the only unit-file remover the apply
-  path has.** It is traversal-guarded like `WriteUnits`, tolerates an absent file,
+- `orchestrate.RemoveUnits(plan, dir)` is the only unit-file remover the apply
+  path has. It is traversal-guarded like `WriteUnits`, tolerates an absent file,
   and is a separate function so `WriteUnits` keeps writing exactly `Changed`:
   install's own write path (ADR-0003, ADR-0013) calls `WriteUnits` and is unchanged.
-- **`stackapply.Apply` stops, removes and reloads inside the one apply.** After the
+- `stackapply.Apply` stops, removes and reloads inside the one apply. After the
   heal and the plan it stops each removed `.container` unit's service (recording
   which were running), writes `Changed`, removes `Removed`, and daemon-reloads once.
   It returns `Applied{Changed, Removed, Stopped}` instead of the written units, so a
@@ -44,50 +44,51 @@ the orphan are the ones that apply through `internal/stackapply` (ADR-0013), plu
   unit cannot be `disable`d (`systemctl --user is-enabled` reports `generated`):
   removing the file and reloading is its disable. `Deps` gains `Stop`, `IsActive`
   and `RemoveUnits`, bound once in `liveStackDeps`.
-- **The swap transaction frame captures and restores it.** `captureUnits` captures
+- The swap transaction frame captures and restores it. `captureUnits` captures
   the registry units on disk as well as the units the prior config renders, so the
   bytes of a unit the apply removes are in the capture even when the prior config
   did not render it. On a rollback, `Transact` restores the captured units, reloads,
   and restarts every service it restarted plus every service the apply stopped: a
   failed apply brings the unit file and its running state back. An apply whose only
   effect was a removal is still a `NoOp` to the frame: nothing it proves changed.
-- **Doctor names an orphan until it is removed.** A new finding, `orphan-units`
+- Doctor names an orphan until it is removed. A new finding, `orphan-units`
   (WARN, report schema v11), lists the registry units on disk that the loaded config
   no longer renders and tells the operator to run `villa up`. It is separate from
   `drift` because the remediation differs: a re-install writes changed units but
   never removes one.
-- **Uninstall tears down what the registry declares.** It reconciles the render
+- Uninstall tears down what the registry declares. It reconciles the render
   against the unit dir and adds `Plan.Removed` to the units it removes and their
   services to the ones it stops first. It also removes every declared state volume
-  (`subsystem.Stateful`), gated on or not (#342): a stack apply keeps that data
+  (`subsystem.Stateful`), whether its gate is on or not (#342): a stack apply keeps that data
   across a gate flip, and only uninstall deletes it.
-- **`villa-inferproxy.container` is declared under `Sandbox`.** It is the one unit
+- `villa-inferproxy.container` is declared under `Sandbox`. It is the one unit
   the workspace agent renders and manages (GHSA-gvp9, ADR-0011), so turning
-  `workspace_agent` off now removes it like any other gated unit. The sandbox
+  `workspace_agent` off now removes it like any other unit behind a gate. The sandbox
   network stays undeclared: a `.network` is not a service. `villa update` on the
   sandbox pin now captures and restarts the proxy with the subsystem, as every other
   subsystem's units already are.
-- **Resident units are not in the removal set.** `villa model resident rm` already
+- Resident units are not in the removal set. `villa model resident rm` already
   stops and removes the slot it orphans inside its own transaction, and a resident
   the config still lists is rendered, so it is never on the removal side. A resident
   removed by a hand edit of `config.toml` is left running, as before: the slot is a
   config entry the resident verbs own, and `model resident rm` refuses a slot the
   config does not list, so the fix for a hand edit is to restore the entry and run
   `villa model resident rm`.
-- **Install is unchanged.** Its gates never lower, so it never produces a removal
+- Install is unchanged. Its gates never lower, so it never produces a removal
   set of its own. A stale orphan a re-install meets is left for `villa up`, which
   doctor names.
-- **`orphan-units` replaces `IMG-DOC-stale`.** Image generation (#324, ADR-0032)
+- `orphan-units` replaces `IMG-DOC-stale`. Image generation (#324, ADR-0032)
   shipped a doctor WARN for `villa-image.service` running while the gate is off,
   with a four-step manual removal, because no apply removed a unit. The apply now
   does, so the image-only finding goes and `villa-image.container` is an orphan
   like any other registry unit.
-- **The registry is the one list a new unit joins.** Voice (#322, ADR-0030) is
+- The registry is the one list a new unit joins. Voice (#322, ADR-0030) is
   already in it. Every unit a later subsystem adds (image generation, document
   extraction) is declared in `unitTable` under its subsystem and has its gate turned
   on in the full-stack test fixture (`statefulFixtureInput`), where
   `TestSubsystemUnitsMatchTheRenderedUnits` fails the build on a rendered
-  `.container` the registry does not name. Being removable is then free.
+  `.container` the registry does not name. A unit declared there is removable with
+  no further work.
 
 ## Rejected
 
@@ -112,8 +113,8 @@ rollback brings back exactly those.
 registry: a hand-written unit under villa's naming would be deleted, and the
 resident verbs already own that removal with its rollback.
 
-**Fold the orphan into the `drift` finding.** One finding with two remediations
-is a branch inside a message; two findings read as the two facts they are.
+**Fold the orphan into the `drift` finding.** The two have different remediations,
+so one finding would have to branch inside its message.
 
 ## Consequences
 
@@ -137,7 +138,7 @@ is a branch inside a message; two findings read as the two facts they are.
   `Applied.Empty()` where they tested for a no-op.
 - The resident verbs' capture reads `Plan.Removed` into the prior units, so a
   removal that happens inside `model resident add|rm` rolls back with the rest.
-- What the operator could choose instead: a resident dropped by a hand edit could
+- The operator could choose otherwise: a resident dropped by a hand edit could
   join the removal set (then `model resident rm`'s own orphan path should go, so the
   removal has one home); install could remove too, at the cost of carrying the
   stopped services through its own `Mutations` and `Prior`.
