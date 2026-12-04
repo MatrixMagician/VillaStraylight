@@ -10,13 +10,13 @@ first-party code.
 ### The host and the fit
 
 **Host profile**:
-The typed picture of one machine — CPU, memory envelope, iGPU, kernel, ROCm
-readiness — produced by probing it.
+The typed picture of one machine (CPU, memory envelope, iGPU, kernel, ROCm
+readiness) produced by probing it.
 _Avoid_: system info, host facts, machine spec
 
 **Memory envelope**:
 The usable bytes a model, its KV cache, and headroom must all fit inside on this
-host. Always written in full — bare "memory" is the knowledge feature, not this.
+host. Always written in full: bare "memory" is the knowledge feature.
 _Avoid_: RAM, VRAM, available memory, memory (unqualified)
 
 **Typed Unknown**:
@@ -35,7 +35,8 @@ implied by the model name alone.
 _Avoid_: precision, format, bit depth
 
 **Catalog entry**:
-One model in the shipped catalog — the only place a model name may come from.
+One model in the shipped catalog, which is the only place a model name may come
+from.
 _Avoid_: model definition, catalog item, listing
 
 **Operator-supplied entry**:
@@ -48,7 +49,7 @@ _Avoid_: custom model, user model, local model
 ### The stack
 
 **The stack**:
-The set of running services — inference, chat, dashboard — plus the network and
+The set of running services (inference, chat, dashboard) plus the network and
 volume they share.
 _Avoid_: the app, the system, the services, the deployment
 
@@ -112,8 +113,8 @@ catalog entry carrying a measurement that licensed it.
 _Avoid_: spec decoding, lookahead, speculative sampling
 
 **Sidecar**:
-A companion GGUF pulled and verified with a model, not beside it. There are
-two, the vision projector and the draft, and each carries a provenance naming
+A companion GGUF pulled and verified with a model, not beside it. The vision
+projector and the draft are the sidecars, and each carries a provenance naming
 the on-hardware exercise that licensed it.
 _Avoid_: extra file, auxiliary model, addon, companion weights
 
@@ -157,8 +158,8 @@ evidence is a warning; contradicted evidence is a failure.
 _Avoid_: health check, liveness, GPU check
 
 **CPU fallback**:
-llama.cpp quietly running on the CPU instead. Always a failure — never reported
-as a working stack.
+llama.cpp silently running on the CPU instead. Always a failure, and never
+reported as a working stack.
 _Avoid_: degraded mode, soft fallback, CPU mode
 
 **Coding mode**:
@@ -205,8 +206,8 @@ surfaced and passable.
 _Avoid_: error/warning, fatal/nonfatal, critical/minor
 
 **Swap**:
-A transactional change to a running stack — of inference backend, model, coding
-mode, or speculation mode — that captures state first and restores it verbatim on
+A transactional change to a running stack (of inference backend, model, coding
+mode, or speculation mode) that captures state first and restores it verbatim on
 any failure.
 Distinct from an **update**, which moves pins rather than selections.
 _Avoid_: switch, change, migration
@@ -283,14 +284,14 @@ WebUI joins it and the routed `villa` network (ADR-0036).
 _Avoid_: aux network, internal network (that is the sandbox's), private network
 
 **Bounded outbound**:
-The proven limit on what the stack may reach off-box — image and model pulls,
+The proven limit on what the stack may reach off-box: image and model pulls,
 and nothing else.
 _Avoid_: network policy, egress rules, firewall
 
 ### Pins and updating
 
 **Pin**:
-The exact version of one component the stack runs — a digest, a version tag, or
+The exact version of one component the stack runs: a digest, a version tag, or
 a checksummed asset. Never a floating tag.
 _Avoid_: version, tag, image, release
 
@@ -305,18 +306,18 @@ the vetted pin on a fresh install; they diverge only when an update commits.
 _Avoid_: current version, installed pin, actual
 
 **Pin manifest**:
-The signed document that offers new pin values. It may supply values only —
+The signed document that offers new pin values. It may supply values only,
 never a new component, registry, pin shape, or URL.
 _Avoid_: update feed, release JSON, index
 
 **Subsystem**:
-The unit an update moves and proves as a whole — inference, chat, memory,
+The unit an update moves and proves as a whole: inference, chat, memory,
 search, agent. It is the verify verb's scope, so memory means Qdrant plus the
 embedder.
 _Avoid_: service, container, component (for this sense)
 
 **Owned persistent state**:
-The mutable data volume a subsystem's state actually lives in — chat's and
+The mutable data volume that holds a subsystem's state: chat's and
 memory's. For a subsystem that owns it, the image is not the state being
 changed. A read-only mount is never owned state.
 _Avoid_: data, storage, persistence, volume (unqualified)
@@ -328,7 +329,7 @@ is worse than none.
 _Avoid_: backup, dump, export, copy
 
 **Refusal**:
-Villa declining to act because it cannot vouch for the outcome — an
+Villa declining to act because it cannot vouch for the outcome: an
 already-unhealthy subsystem, data it could not snapshot. Distinct from a
 failure: nothing was changed and villa did not cause it.
 _Avoid_: error, abort, rejection (for this sense)
