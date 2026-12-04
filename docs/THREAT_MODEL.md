@@ -8,7 +8,7 @@ Each control names the file or test that holds it. "Measured" means a hardware
 run or a network capture showed the behaviour for the versions named, and no
 test holds it between runs.
 
-## Who is trusted
+## Trusted parties
 
 The operator is trusted. The operator is the one local user who runs `villa`,
 owns `config.toml`, registers each workspace and answers each approval. A process
@@ -19,22 +19,22 @@ The `villa` binary is trusted, with the vetted pins and the manifest verificatio
 key compiled into it. A pin manifest is no more trusted than the binary that
 verifies it.
 
-## What is not trusted
+## Untrusted inputs
 
-- **Fetched web content.** A page that web search loads can carry a prompt
+- Fetched web content. A page that web search loads can carry a prompt
   injection.
-- **Model output.** A tool call a task proposes, a document a task writes and
+- Model output. A tool call a task proposes, a document a task writes and
   the markdown the chat UI renders all come from the model. A clean grounding
   audit means the auditor found none, and the auditor is the same model.
-- **The contents of a sandbox.** The agent runs as root inside the task VM.
+- The contents of a sandbox. The agent runs as root inside the task VM.
   Everything the guest writes is untrusted, symlinks in the workspace included.
-- **Documents in a workspace.** A downloaded PDF or a cloned repository is input
+- Documents in a workspace. A downloaded PDF or a cloned repository is input
   the operator did not write.
-- **Pulled images.** A pin proves which bytes run. It does not prove the bytes
+- Pulled images. A pin proves which bytes run. It does not prove the bytes
   are safe.
-- **A launched coding agent's own network behaviour.** Crush, Claude Code and
+- A launched coding agent's own network behaviour. Crush, Claude Code and
   Qwen Code run on the host and decide what they contact.
-- **Other local accounts and web pages in the operator's browser.** Both can
+- Other local accounts and web pages in the operator's browser. Both can
   reach a loopback port.
 
 ## Boundaries and controls
@@ -67,7 +67,7 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
 
 ## Known gaps and accepted residuals
 
-1. **Crush checks for a release at every start** ([#389]). The pinned Crush
+1. Crush checks for a release at every start ([#389]). The pinned Crush
    contacts `api.github.com` on each launch, and v0.101.0 still has no switch for it.
    The request carries the client IP and the Crush version. That is inferred
    from the binary's symbol and the traffic shape, because the leg is TLS and
@@ -77,7 +77,7 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
    Crush: the release check was sent to the proxy and the model turn completed.
    That is a routing check for Crush, not a packet capture of all three agents,
    which [#389] still tracks. The default launch is unchanged.
-2. **A host-launched agent has a route off-box** ([ADR-0054], [#377]). Crush,
+2. A host-launched agent has a route off-box ([ADR-0054], [#377]). Crush,
    Claude Code and Qwen Code run on the host with the operator's network. The
    launch environment and the capture are evidence for the captured version only.
    An agent's own web tools are outbound by design. villa disables Crush's in
@@ -86,7 +86,7 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
    environment plus a fresh capture on every pinned-version bump. An agent
    version that ignores an opt-out is caught only at the next capture, and an
    agent started outside `villa code` gets no launch environment.
-3. **ROCm units run with `seccomp=unconfined`** ([#343]). ROCm is the only
+3. ROCm units run with `seccomp=unconfined` ([#343]). ROCm is the only
    inference backend (ADR-0048) and its flag is in
    `internal/inference/backend_rocm.go`. Nobody has measured whether it can go
    for the chat model. `villa-image` moved to ROCm
@@ -97,27 +97,27 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
    `villa-stt` (`STTGPUAccess`, #475). The former Vulkan chat unit did not carry
    it either: measured on the dev host on 2026-11-14, it served the live model
    with its projector and n-gram speculation without the flag.
-4. **The inference port is published on loopback** ([ADR-0043]). `villa-llama` and
+4. The inference port is published on loopback ([ADR-0043]). `villa-llama` and
    each resident slot join `villa-closed.network` only, and `villa-inferproxy` joins
    it and the sandbox network, so none has a route off-box
    (`TestInferenceUnitsJoinOnlyTheClosedNetwork`; proven on the live stack on
-   2026-11-14, [#364]). What remains is the publish itself: `127.0.0.1:8080` is
+   2026-11-14, [#364]). The residual is the publish: `127.0.0.1:8080` is
    reachable by any local process, and the inference key is the control there. The
    publish working from an internal-only network is measured on podman 5.8.7 and
    6.1.3, not guaranteed for every rootless network backend.
-5. **Markdown-image exfiltration is not closed** ([ADR-0002]). The model can emit
+5. Markdown-image exfiltration is not closed ([ADR-0002]). The model can emit
    a markdown image whose URL carries data, and the operator's browser fetches
    it, outside every container. `TestMarkdownImageResidualDocumented` keeps the
    note in `internal/websafe/doc.go`. [#360] leaves it out of scope, and no issue
    tracks closing it. With the tool server on, the recall tool gives an injected
    model a new way to read private text before it writes the image.
-6. **Deletion approval is a pattern, not a proof** ([Workspace-agent spec] §3.3,
+6. Deletion approval is a pattern, not a proof ([Workspace-agent spec] §3.3,
    §12). The rule matches `rm`, `rmdir`, `unlink`, `shred`, `trash`, `git clean`
    and `find -delete`. Under `--auto` a write is allowed and so is
    `python3 script.py` on a workspace path (`TestDecideExecuteAutoAllowlist`),
    so a script the task wrote can delete or overwrite files in the workspace
    without asking. The workspace bounds what it reaches.
-7. **A workspace file can carry a prompt injection** ([#404]). A task reads
+7. A workspace file can carry a prompt injection ([#404]). A task reads
    workspace files, and the approval answer does not change after it has read
    one. The per-source taint decided on 2026-11-14 ([ADR-0040]) covers web
    content only, and files do not taint. The mechanism exists: a tainted task
@@ -130,35 +130,35 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
    anything that later takes the report as input. The taint is a pattern, not a
    proof, the way the deletion rule is. The sandbox bounds the damage to one
    workspace.
-8. **Root inside the task VM** ([Workspace-agent spec] §3.4, §12). krun ignores
+8. Root inside the task VM ([Workspace-agent spec] §3.4, §12). krun ignores
    `--user`, so the guest runs as uid 0. The VM is the boundary.
-9. **A resident set puts the inference key in a unit file** ([ADR-0011]). With
+9. A resident set puts the inference key in a unit file ([ADR-0011]). With
    resident models, the Open WebUI unit carries the key in an `Environment=`
    line (`OPENAI_API_KEYS`, `internal/orchestrate/openwebui.go`), and unit files
    are written at 0644 (`unitFileMode`, `internal/orchestrate/reconcile.go`).
-10. **A tool call has no approval** ([ADR-0042]). Villa cannot make Open WebUI ask
+10. A tool call has no approval ([ADR-0042]). Villa cannot make Open WebUI ask
     before a call. A prompt-injected model can call either tool as often as the caps
     allow: four at once, a burst of thirty, then one every two seconds. The pinned
     Open WebUI has a per-call approval mode that a user chooses in a chat, and villa
     does not render or force it.
-11. **A web search query leaves the box, and the model writes it** ([ADR-0042]).
+11. A web search query leaves the box, and the model writes it ([ADR-0042]).
     SearXNG sends the query to the engines in `searxngEngines`. An injected model can
     put up to 512 runes of chat or recall text into each one, and nothing flags it.
     It reaches the search engines, not a host the attacker picks.
-12. **Web and recall tools can be on in the same chat** ([ADR-0042]). Villa cannot
+12. Web and recall tools can be on in the same chat ([ADR-0042]). Villa cannot
     stop it, and the pairing already exists without the tool server: the recall
     collection is attached to the served model, and native web search can be on in
     the same chat.
-13. **The recall unit can read every vector in Qdrant** ([ADR-0042]). Qdrant has no
+13. The recall unit can read every vector in Qdrant ([ADR-0042]). Qdrant has no
     API key, so the per-user scope is the unit's code, and every closed-network peer
     already has the same reach. The identity header and Qdrant's layout are Open
     WebUI's, read at the pinned image and not observed on a running container, so a
     pin bump can change either. `villa update chat` does not prove the tool server.
     Each failure constructed is closed: a 403, an empty result or a 502.
-14. **Native recall stays shared** ([ADR-0042]). On a box with two users that
+14. Native recall stays shared ([ADR-0042]). On a box with two users that
     acknowledged shared recall, the tool is per user and the attached collection is
     not. The tool is narrower than the path it sits beside and does not narrow it.
-15. **A research report is model output over untrusted input** ([#408],
+15. A research report is model output over untrusted input ([#408],
     [ADR-0045]). `villa research` reads pages the operator did not choose and a
     model writes the report from them. villa flags and defangs what it can see
     in the body (a URL, `www.` address, `//host`, tag, link, image or definition,
@@ -171,7 +171,7 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
     fetched text with the same blind spot as every audit here: the auditor is
     the model that wrote the report. A Markdown sanitiser was tried first and
     rejected after review found three bypasses; the reasoning is in the ADR.
-16. **A research task's queries leave the machine** ([ADR-0045]). Its queries go
+16. A research task's queries leave the machine ([ADR-0045]). Its queries go
     through SearXNG to the engines in the rendered `settings.yml`, exactly as
     chat web search's do, up to three queries a round and four rounds. The
     model also writes the follow-up queries from page text, so a page can

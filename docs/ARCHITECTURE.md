@@ -2,11 +2,11 @@
 
 ## System overview
 
-VillaStraylight is a single static Go CLI, `villa` (`cmd/villa`), that acts as the
+VillaStraylight is a single static Go CLI, `villa` (`cmd/villa`), that is the
 **control plane** for a strictly-local AI stack on an AMD Strix Halo (gfx1151) /
 Fedora host. It detects the host hardware, recommends a memory-fitting
-model/quant/context from a versioned catalog, gates installs behind a host-readiness
-preflight, renders rootless **Podman Quadlet** units from a single config source of
+model/quant/context from a versioned catalog, runs a host-readiness preflight before
+an install, renders rootless **Podman Quadlet** units from a single config source of
 truth, and orchestrates two integrated OSS containers, **llama.cpp `llama-server`**
 (OpenAI-compatible inference on **ROCm 10.0**, the only inference backend,
 ADR-0048) and **Open WebUI** (chat), plus a native, loopback-only Go **control
@@ -36,17 +36,17 @@ it as `rocm` and records it in `VillaConfig.RemovedBackend`, and a save keeps wr
 the removed name until a swap transaction commits the migration (see
 [Data flow](#data-flow)).
 
-A defining cross-cutting contract is **typed-Unknown**: every detected signal is a
+**Typed-Unknown** is a contract every package shares: every detected signal is a
 `detect.Bytes`/`detect.Bool`/`detect.Int`/`detect.Str` carrying a `Known` flag and
 provenance, so "could not measure" is always distinct from a legitimate zero. This
 propagates into the PASS / WARN / FAIL verdict vocabulary shared by `preflight`,
 `inference`, `status`, `backendswap`, and `bench`: an unevaluable check degrades to
-WARN rather than a false pass or a false hard-block. A defining v1.1 guarantee is that
-this verdict is **backend-neutral**: offload-assert keys on the active backend's
-`ResidencyProof()` markers, so CPU fallback is positively classified FAIL regardless of
+WARN rather than a false pass or a false hard-block. Since v1.1 this verdict is also
+**backend-neutral**: offload-assert keys on the active backend's
+`ResidencyProof()` markers, so CPU fallback is classified FAIL regardless of
 backend, never a false-green.
 
-As of **v1.8**, a pin is likewise two values rather than one. Every component the
+As of **v1.8**, a pin is two values. Every component the
 stack runs is pinned by digest, and those pins used to be compile-time constants, so
 "what villa vetted" and "what this host runs" could not differ and could not be
 distinguished. They are now separate: the **vetted** pin is compiled into `pins.Table`
@@ -57,10 +57,10 @@ after it changes it. The same typed-Unknown discipline governs its report: a che
 that could not be conducted is a `Reject`, which is a different claim from "you are up
 to date" and is never rendered as one.
 
-As of **v1.11**, the stack does work on files, not only answers. A **task** is one
+As of **v1.11**, the stack also does work on files. A **task** is one
 instruction run against one registered **workspace** inside a per-task libkrun
 microVM (`podman --runtime=krun`) that mounts that folder read-write and joins an
-internal network reaching the served model and nothing else. Six packages carry
+internal network reaching the served model and nothing else. These packages carry
 it, all pure-core: `workspace` (the grant list and its refusals), `approval` (the
 Action × Mode table, the deletion pattern, the auto-mode allowlist), `taskstore`
 (the record, its state machine, the log), `crushapi` (the Crush server client and
@@ -173,7 +173,7 @@ graph TD
     systemd -.-> dashsvc["villa dashboard service"]
 ```
 
-Note on the GPU backend seam: backend resolution is funneled through the single
+Backend resolution goes through the single
 `inference.BackendFor(name)` resolver (`internal/inference/backend.go`), which is
 fail-closed; every other site depends on the `Backend` interface, never on the concrete
 `backendROCm`. The only files permitted to hold imperative backend
@@ -239,7 +239,7 @@ emits through its `Emit` seam.
    Model weights are deliberately NOT captured, so a failed install leaves them and a
    retry does not re-download tens of gigabytes.
 4. **Ensure model + persist config**: the recommended GGUF is auto-pulled if absent
-   via `internal/download` (HEAD-verify → resumable `.part` → per-shard SHA256 →
+   via `internal/download` (HEAD-verify -> resumable `.part` -> per-shard SHA256 ->
    atomic rename), then the chosen `model/quant/ctx/backend` plus the
    dashboard/chat defaults are written to `config.toml` via the 0600 traversal-guarded
    `config.SaveVilla`, **before** any unit work, so config is the single source of
@@ -262,7 +262,7 @@ emits through its `Emit` seam.
    file before it renders (ADR-0042).
 6. **Reconcile**: `orchestrate.Reconcile(units, unitDir)` (pure) does a sha256
    render-vs-disk diff, classifying each unit Changed or Unchanged. An empty Changed
-   slice is a true no-op, the idempotency core.
+   slice is a true no-op, which is what makes the apply idempotent.
 7. **Write + start**: `orchestrate.WriteUnits` writes each changed unit atomically
    (sibling temp + fsync + `os.Rename`, refusing any path outside the unit dir), then
    the `orchestrate.Systemd` seam runs `systemctl --user daemon-reload`, starts
@@ -270,7 +270,7 @@ emits through its `Emit` seam.
    unit is reconciled separately into `~/.config/systemd/user`, enabled for
    boot-survival, and started.
 8. **Readiness poll + proofs**: the command layer polls the loopback inference
-   endpoint's `/health` (503 = still loading → keep polling; timeout → WARN, never a
+   endpoint's `/health` (503 = still loading -> keep polling; timeout -> WARN, never a
    confident FAIL), then runs the enabled subsystems' readiness proofs, then prints
    the inference endpoint, the chat URL, and the dashboard URL.
 9. **Rollback on failure**: any failure after the capture, INCLUDING a failed proof,
@@ -278,17 +278,17 @@ emits through its `Emit` seam.
    restored or removed, and the config is restored or removed. On a clean host it
    restores to nothing; on a re-install the prior stack is restored, so a failed
    upgrade leaves the working install running. A rollback step that itself fails is
-   reported honestly as incomplete rather than claimed as a clean restoration.
+   reported as incomplete, never as a clean restoration.
 
 The day-to-day verbs (`up`/`down`/`restart`/`logs` in `cmd/villa/lifecycle.go`), like
 every other verb that regenerates units, apply the stack through `internal/stackapply`
-(ADR-0013) over the same Render→Reconcile→WriteUnits/RemoveUnits→Systemd core, so
+(ADR-0013) over the same Render->Reconcile->WriteUnits/RemoveUnits->Systemd core, so
 hand-editing `config.toml` and re-running `up`/`restart` converges exactly the changed units. `villa status`
 (`internal/status`) and the dashboard (`internal/dashboard`) fold the **same** status
 read-model, never a fork, to report per-service active state, mapped `/health`, and
 the running-server GPU-offload verdict (keyed on the active backend's residency markers),
 with a worst-wins overall PASS/WARN/FAIL. A status run takes one host profile and
-gates every subsystem section on the config it loaded, so the long-lived dashboard
+decides every subsystem section from the config it loaded, so the long-lived dashboard
 answers each poll from that poll's config and api key (ADR-0016). `villa doctor`
 (`internal/doctor`) reuses the run's host profile and decides from the config the verb
 loaded (ADR-0017): which subsystems' findings exist, the unit drift plan, the SBX-02
@@ -296,17 +296,17 @@ sandbox network scan, the container networks against the rendered units
 (ADR-0036), tools-mode drift and agent drift are all answered in the module, over raw
 reads (a unit file's bytes, whether the unit dir exists, a hash, the crush config
 bytes, the rendered units, `podman ps` and `podman network ls`). `liveDoctorDeps` binds those reads, the four
-proofs that drive real workloads and the preflight gates, and gates nothing.
+proofs that drive real workloads and the preflight gates, and decides nothing.
 
-A second flow is the **swap transaction**. Since ADR-0015 every swap
+Since ADR-0015 every swap
 (`speculation set`, `tools-mode`, `coding-mode`, and `model swap`
-from the CLI or the dashboard) runs in ONE frame,
+from the CLI or the dashboard) runs in ONE frame, the **swap transaction**
 `stackapply.Transact` (`internal/stackapply/transact.go`). The swap
 cores (`backendswap`, `codingmode`, `modelswap`) supply only a change: the no-op test,
 the guards, and the config fields they write. The frame owns the rest:
 
 1. **Lock**: the stack lock (ADR-0010) is taken before the config is read and held
-   until the frame returns: blocking for the CLI, `TryAcquire` → 409 for the dashboard.
+   until the frame returns: blocking for the CLI, `TryAcquire` -> 409 for the dashboard.
 2. **Change**: the swap refuses (fit, unknown model), is a no-op, or
    names the target config, with zero mutation on a refusal.
 3. **Capture**: the prior config and the verbatim bytes of every unit the prior
@@ -314,7 +314,7 @@ the guards, and the config fields they write. The frame owns the rest:
 4. **Mutate**: persist the target, apply it through the stack-apply module, and
    restart every changed service that is running, plus villa-llama, which the proof
    needs serving.
-5. **Prove**: the cutover is gated on an injected `Prove` verdict: a real
+5. **Prove**: the cutover depends on an injected `Prove` verdict: a real
    generation-probe **and** a positive residency proof over the now-running server
    (`inference.Client`'s `PollHealth` + `GenerationProbe` + `RunningOffloadVerdict`),
    against the served target the render used (`stackapply.ServedTarget`, #261).
@@ -350,12 +350,12 @@ the transactional callers collapse both to non-pass.
 
 The **honest benchmark** (`villa bench`, `cmd/villa/bench.go`) is the pure
 `bench.Run(ctx, Deps, Spec)` core (`internal/bench/bench.go`). It measures the
-running backend and never restarts or switches anything. Each measured run is gated
-on a residency proof (`RunningOffloadVerdict`), so only runs that executed on
+running backend and never restarts or switches anything. Each measured run must
+pass a residency proof (`RunningOffloadVerdict`), so only runs that executed on
 the GPU count toward the median/stddev `Stats`.
 
-The **capability check** (`villa eval [--record]`, `cmd/villa/eval.go`; ADR-0018) asks
-the question bench never does: does the served model still answer *well*? The pure
+The **capability check** (`villa eval [--record]`, `cmd/villa/eval.go`; ADR-0018)
+checks what bench does not: whether the served model still answers *well*. The pure
 `internal/eval` core holds the embedded suite of capability cases (`cases.json`, its
 sha256 pinned beside `SuiteVersion`) and a grader table keyed by kind (`exact`,
 `regex`, `json`, `tool`, `no_tool`). Every case is sent greedily (temperature 0,
@@ -400,7 +400,7 @@ dashboard service drives rather than reads:
    non-terminal record `interrupted`, once and idempotently, and never re-queues.
 
 The **research task** (`villa research`, `cmd/villa/research.go`, ADR-0045) is the
-second kind of job the same runner hosts, with the same record, state machine and
+other kind of job the same runner hosts, with the same record, state machine and
 `taskstore.Exit`, and no sandbox:
 
 1. **Submit**: `villa research` refuses in the terminal what it can prove wrong (web
@@ -434,7 +434,7 @@ second kind of job the same runner hosts, with the same record, state machine an
   returns typed BLOCK/WARN-tier PASS/WARN/FAIL results with remediation + provenance.
 - **`inference.BackendFor`** (`internal/inference/backend.go`), the single,
   fail-closed polymorphism point mapping the config `backend` string to a `Backend`.
-  `""`/`"rocm"`/`"rocm-10.0"` → `backendROCm`; any other value is an error, never a
+  `""`/`"rocm"`/`"rocm-10.0"` -> `backendROCm`; any other value is an error, never a
   silent default. Every backend call site routes through here.
 - **`inference.Backend`** and **`inference.Runner`** (`internal/inference/inference.go`)
   are the backend-neutral seam. `Backend` (`Name`/`Image`/`ContainerArgs`/`ResidencyProof`)
@@ -483,13 +483,13 @@ second kind of job the same runner hosts, with the same record, state machine an
 - **`preflight.RunROCm` / `RunROCmWithPolicy`** (`internal/preflight/checks_rocm.go`),
   the ROCm bring-up gate (gfx1151 confirm, kernel/firmware floors,
   `HSA_OVERRIDE_GFX_VERSION` viability), driven by policy data in the `go:embed`-ed
-  `rocm-policy.json` (`internal/preflight/floors.go`) so deny-lists are data, not code.
+  `rocm-policy.json` (`internal/preflight/floors.go`), so a deny-list changes without a code change.
 - **`detect.computeROCmReadiness` / `ROCmReadiness`** (`internal/detect/readiness_rocm.go`)
   is the pure, typed-Unknown ROCm-viability summary (gfx id, kernel/firmware baselines,
   override viability) surfaced by `detect` and the backend-set preflight.
 - **`modelswap.Run`** (`internal/modelswap/modelswap.go`), the guarded swap core where
-  ordering is the security contract: resolve-through-catalog → fit-guard refuse →
-  auto-pull → persist config → reconcile/write → restart only the inference service.
+  ordering is the security contract: resolve-through-catalog -> fit-guard refuse ->
+  auto-pull -> persist config -> reconcile/write -> restart only the inference service.
 - **`residentset.Admit`** + `Slot` / `Set` / `Plan` / `Policy` / `Refusal`
   (`internal/residentset/admit.go`), the admission control for holding several models
   resident at once instead of restarting the inference unit to swap one for another
@@ -526,20 +526,20 @@ second kind of job the same runner hosts, with the same record, state machine an
   model's `admit` verdict (`residentset.Admit` against the live resident set, schema 2
   in the `X-Villa-Schema` header, as the body is a bare array), and a remove of a unit
   that is mid-request answers 409 `busy` until the UI repeats it with `force`.
-  Two of its reads answer the panels the v1.13 UI added. `GET /api/pins` folds
+  `GET /api/pins` and `GET /api/journal` answer the panels the v1.13 UI added. `GET /api/pins` folds
   `pinresolve.Resolver.All()` into the vetted-versus-effective table, and carries no
   availability flag because the compiled-in table cannot be absent: an unreadable
   `pinstate` store resolves every row to its vetted pin with `from_store` false, which
   is an answer rather than a failure. `GET /api/journal` tails villa's user units
-  through `orchestrate.Systemd.JournalTail` — one `journalctl --user -u villa-* -o json`
-  exec, so journald does the merge — and reduces it with the pure `ParseJournalJSON`.
+  through `orchestrate.Systemd.JournalTail` (one `journalctl --user -u villa-* -o json`
+  exec, so journald does the merge) and reduces it with the pure `ParseJournalJSON`.
   Both are strictly on-command reads behind the same-origin guard; neither polls, and
   neither reaches the network. `GET /api/doctor` feeds the Needs attention panel: it
   runs `doctor.Aggregate` with `Deps.SkipDrivers`, so none of the five proofs that
   generate load and not SBX-01's microVM boot runs, keeps the non-PASS findings, and
   caches the answer for a minute. It starts, stops and writes nothing.
 - **`pins.Table`** and **`pinstate.State`** (`internal/pins/pins.go`,
-  `internal/pinstate/store.go`), the two halves of what a pin is. The VETTED pin is
+  `internal/pinstate/store.go`), the vetted and effective halves of a pin. The VETTED pin is
   compiled in and is a build-time fact that cannot be absent; the EFFECTIVE pin is on
   the host and is a runtime fact that routinely is. They live in separate packages
   because they FAIL differently, and merging them would blur a thing that cannot fail
@@ -553,24 +553,24 @@ second kind of job the same runner hosts, with the same record, state machine an
   constant, and a test fails the build if a cmd verb calls `orchestrate.Render`
   directly.
 - **`manifest.Manifest`** + **`manifestverify.Verify`** (`internal/manifest`,
-  `internal/manifestverify`), the signed pin-manifest wire format and the four gates it
+  `internal/manifestverify`), the signed pin-manifest wire format and the gates it
   must clear: ed25519 signature over the **verbatim** bytes, a serial at or above the
   anti-downgrade floor, an unexpired `valid_until`, and an allowlist that lets a
   manifest supply new *values* only. It can never introduce a component, a registry
-  host, a pin shape, or a URL template. A signature proves authorship, not currency,
-  which is why expiry and serial are separate checks rather than implied by it.
+  host, a pin shape, or a URL template. A signature proves authorship and says nothing
+  about currency, so expiry and serial are separate checks.
 - **`updatecheck.Run`** + **`updatefetch.Fetch`** (`internal/updatecheck/check.go`,
   `internal/updatefetch/fetch.go`), the read-only report and the one outbound request
-  a check makes. The report's load-bearing value is `Reject`: "villa could not check"
-  is a different claim from "you are up to date", and only one of them was observed.
+  a check makes. The report's `Reject` value keeps two claims apart: "villa could not
+  check" is a different claim from "you are up to date", and only one of them was observed.
 - **`updateflow.Run`** + `Deps` / `Target` / `Capture` / `Outcome`
   (`internal/updateflow/updateflow.go`), the pure, Deps-injected per-subsystem
-  transaction. It clones `backendswap`'s frame and adds the two things updating needs
-  that a swap did not: it proves the CURRENT state first, so a pre-existing failure is
+  transaction. It clones `backendswap`'s frame and adds what updating needs
+  and a swap did not: it proves the CURRENT state first, so a pre-existing failure is
   a refusal rather than an update failure villa did not cause; and for a subsystem that
   owns persistent state (`subsystem.OwnsPersistentState`) the mutation becomes a stopped
-  window, stop → snapshot → mutate → start, whose rollback restores the data as well
-  as the pin. The stop is load-bearing: a volume exported from under a running service
+  window, stop -> snapshot -> mutate -> start, whose rollback restores the data as well
+  as the pin. The stop is required: a volume exported from under a running service
   is a torn copy.
 - **`prune.Decide`** and **`snapshotprune.Decide`** (`internal/prune/prune.go`,
   `internal/snapshotprune/snapshotprune.go`), the only code in this project that
@@ -581,8 +581,8 @@ second kind of job the same runner hosts, with the same record, state machine an
   place fail-soft is correct, because cleanup runs after the update has already
   succeeded.
 - **`workspace.Register` / `Remove` / `Registered`** + `Refusal`
-  (`internal/workspace/workspace.go`), the grant list. `Register` is where
-  fail-closed lives: it refuses a relative path, one it cannot resolve and contain,
+  (`internal/workspace/workspace.go`), the grant list. `Register` fails
+  closed: it refuses a relative path, one it cannot resolve and contain,
   the home directory or anything outside it, villa's own XDG roots, a nested grant
   in either direction, and a missing or non-directory path, each as a typed
   `Refusal` with a remediation. `Registered` resolves an argument the same way and
@@ -612,8 +612,8 @@ second kind of job the same runner hosts, with the same record, state machine an
   claim as supported by a quoted source or `UNSUPPORTED`. The auditor is the model
   that wrote the document; a clean report is "the auditor found none".
 - **`backendswap.RunTools`** (`internal/backendswap`), the `villa tools-mode
-  enter|exit` transaction: the same capture → persist → re-render → restart → prove
-  → rollback frame over a boolean axis, the fit guard seeing
+  enter|exit` transaction: the same capture -> persist -> re-render -> restart -> prove
+  -> rollback frame over a boolean axis, the fit guard seeing
   the context floor tools mode serves, and the proof including one real
   read-then-edit tool call on the way in.
 - **`taskrun.Runner`** + `Deps` / `Bridge` / `Narration` (`internal/taskrun`), the
