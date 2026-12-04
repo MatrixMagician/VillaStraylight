@@ -10,7 +10,7 @@ run made no off-box connection of any kind and its only DNS lookup was `villa-ll
 it, Qwen Code tries to reach an Alibaba Cloud RUM host on start-up and every few seconds
 after. The five document tasks all completed, at parity with Crush on correctness.
 
-Two conditions before any code: (1) an interactive-mode capture, because only headless was
+Conditions before any code: (1) an interactive-mode capture, because only headless was
 traced; (2) villa must own the config, not the user's `~/.qwen`.
 
 ## Egress (the blocker)
@@ -28,7 +28,7 @@ fixed filter. T5-only smoke result from the broken filter is discarded.
 
 - The RUM lookup starts in the first second of a session and repeats about once a minute.
   That is the documented usage-statistics endpoint, on a build whose provider was my own
-  local server, so "your own API key" really is not an exemption.
+  local server, so "your own API key" is not an exemption.
 - **No TCP followed the default-mode lookup, and that is this network's doing, not Qwen
   Code's.** The host resolver answers that name with `0.0.0.0` / `::`. So the capture proves
   the attempt, not the payload, and says nothing about what a resolving network would carry.
@@ -54,7 +54,7 @@ wall-time gap is indicative only.
 The arithmetic slip in T2's totals table is the same class of miss as Crush's, and the
 grounding audit (`internal/grounding`) is the control for it, not the agent choice.
 
-## What this does not settle
+## Not settled
 
 - **Tool-call success rate and malformed calls were not measured.** `-p` text output carries
   no tool trace; the proxy for it is that all ten runs completed with the right file changes.
@@ -92,7 +92,7 @@ the payload: the leg is TLS). The capture's own positive control is the default 
 which shows all three paths below. `results/interactive/turns.txt`: all ten sessions
 answered both turns and exited cleanly.
 
-### Three egress paths, three switches
+### Egress paths and their switches
 
 | Path | What it does | Suppressed by |
 |---|---|---|
@@ -115,17 +115,17 @@ Only the model server's DNS appears in the last two rows (12 packets, all `proto
 
 ### Findings that change the design
 
-1. **The documented opt-out is not enough.** The docs say disabling usage statistics also
+1. The documented opt-out is not enough. The docs say disabling usage statistics also
    stops the models.dev refresh. Measured: it does not (row 4). Neither does the documented
    `model.catalogRefresh=false` setting in user scope (row 6). Only the env var does.
-2. **A project-level settings file re-enables the telemetry.** With the user-level opt-out
+2. A project-level settings file re-enables the telemetry. With the user-level opt-out
    in place, a `.qwen/settings.json` inside the workspace containing
    `privacy.usageStatisticsEnabled: true` brought back the RUM connection (128 packets to the
    sink). With the usage env var also set, the same session made none. The docs mark
    `usageStatisticsEnabled` as not workspace-restricted, which is this. A cloned repository
-   can therefore switch the telemetry on, so **the env var is mandatory, not optional**.
-3. **The env var beats a user-level `true`** (row 5), which is the precedence the docs state.
-4. **`qwen serve`** under the lockdown env, 40 s idle: zero packets off the model server. It
+   can therefore switch the telemetry on, so **the env var is mandatory**.
+3. The env var beats a user-level `true` (row 5), which is the precedence the docs state.
+4. `qwen serve` under the lockdown env, 40 s idle: zero packets off the model server. It
    binds 127.0.0.1:4170 inside the container with no auth, as documented. Nothing in a
    `villa code` launch starts it.
 
@@ -187,7 +187,7 @@ it (the documentation ties that variable to first-launch marketplace registratio
 TLS and was not decoded. It does not repeat on a settled home, which is the home
 `villa code --agent claude` runs on.
 
-### What this settles, and what it does not
+### Settled and not settled
 
 - Both contracts are tighter than the Qwen Code one: a repository-level settings file did not
   loosen either. The environment-variable-first rule from #373 was not contradicted.
@@ -208,16 +208,16 @@ TLS and was not decoded. It does not repeat on a settled home, which is the home
 
 ## Acceptance capture for `villa code --agent qwen` (#375)
 
-Run 2026-11-03 on the build from PR #391. Two parts, so that neither relies on a hand-assembled contract.
+Run 2026-11-03 on the build from PR #391. It has an emit part and a run part, so that neither relies on a hand-assembled contract.
 
-**What villa emits.** The real static `villa` binary, a temporary `XDG_CONFIG_HOME` with coding mode on, and a
+**Villa's emitted contract.** The real static `villa` binary, a temporary `XDG_CONFIG_HOME` with coding mode on, and a
 fake `qwen` on `PATH` that dumps what it was given (`results/interactive/accept/`). `villa code --agent qwen
 -- --resume x` exited 0 and the fake saw: `QWEN_HOME=<config>/villa/qwen`, `QWEN_USAGE_STATISTICS_ENABLED=false`,
 `QWEN_CODE_MODELS_DEV_REFRESH=off`, `DO_NOT_TRACK=1` and `OPENAI_API_KEY` set; the directory mode 700 and
 `settings.json` mode 600; the secret absent from the file; the extra arguments forwarded verbatim; the user's own
 `~/.qwen` untouched.
 
-**What real Qwen Code does with it.** The emitted `settings.json` and environment fed to the #373 harness
+**Real Qwen Code under that contract.** The emitted `settings.json` and environment fed to the #373 harness
 (`interactive.py villa-contract`, `run-accept.sh`), real Qwen Code 0.26.6, the container's `~/.qwen` empty, so
 the provider config can only have come from `QWEN_HOME`. Model requests per session counted from the server log.
 
@@ -254,7 +254,7 @@ A routing check outside the harness, with the proxy variables pointed at a loggi
 `NO_PROXY=127.0.0.1` (the exact shipped form): Crush completed a model turn and the only request
 that reached the proxy was `CONNECT api.github.com:443`.
 
-### What the Claude Code row does and does not show
+### Reading the Claude Code row
 
 Nothing left the box in 185 s. But no turn completed, so it is not evidence that Claude Code works
 under `--offline`. The cause is not the proxy set: in non-interactive mode

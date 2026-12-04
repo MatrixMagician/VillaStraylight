@@ -1,6 +1,6 @@
 # Prototype: can the local model do Cowork-class document work?
 
-**PROTOTYPE — throwaway.** Lives on branch `prototype/cowork`; nothing here ships.
+**PROTOTYPE, throwaway.** Lives on branch `prototype/cowork`; nothing here ships.
 
 ## Question
 
@@ -12,7 +12,7 @@ work through that path well enough to build a product surface on?
 
 ## Shape
 
-Not a UI or state-machine prototype: an on-hardware capability experiment. The live stack is
+This is an on-hardware capability experiment, with no UI or state machine. The live stack is
 untouched (the read-only protocol: a second `llama-server` on :8081 with the unit's own args
 plus `--jinja`). Claude Code runs headlessly (`claude -p`) with the exact env
 `internal/agent/claude.go` sets, port aside.
