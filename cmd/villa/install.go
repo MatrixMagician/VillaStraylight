@@ -72,6 +72,7 @@ func newInstall() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.Voice, "voice", false, "install the voice addon: render whisper speech-to-text and Kokoro text-to-speech, wire Open WebUI's voice input and read-aloud, and prove a spoken round trip (opt-in; default off)")
 	cmd.Flags().BoolVar(&opts.Image, "image", false, "install local image generation: reserve the image model's footprint before the chat fit, pull its three weight files, render the villa-image sd-server unit on ROCm, wire Open WebUI's image generation to it, and prove offload with a real generation (opt-in; default off)")
 	cmd.Flags().BoolVar(&opts.ToolServer, "tool-server", false, "publish villa's own web search and recall search to Open WebUI as model-callable tools: persist the gate, serve the chat unit for tool calling, render villa-tools-web and villa-tools-recall on their own networks, wire their connections and wait for each to answer. Needs web search, memory or both (opt-in; default off)")
+	cmd.Flags().BoolVar(&opts.Gateway, "gateway", false, "render villa-gateway: one loopback /v1 endpoint (gateway_port, default 8079) that routes by the request's model to the primary and every resident model. It takes its own bearer, generated into gateway_secret and a 0600 file, and the real inference key never leaves the unit. Persist the gate, render the unit on the closed network and wait for it to answer (opt-in; default off)")
 	return cmd
 }
 
@@ -289,6 +290,7 @@ func liveInstallDeps(ctx context.Context) (install.Deps, error) {
 		WriteInferenceSecretEnv: orchestrate.WriteInferenceSecretEnv,
 		WriteToolEnv:            orchestrate.WriteToolEnvFile,
 		WriteRecallScope:        liveHealRecallScope,
+		WriteGatewayEnv:         orchestrate.WriteGatewayEnvFile,
 
 		Endpoint:        func() string { return endpoint },
 		PollReady:       liveReadinessPoll,
@@ -323,6 +325,9 @@ func liveInstallDeps(ctx context.Context) (install.Deps, error) {
 		},
 		ProveToolServer: func(ctx context.Context, cfg config.VillaConfig) install.Proof {
 			return waitToolServer(ctx, cfg, liveToolServerProbes(), toolServerPollInterval, toolServerReadyTimeout)
+		},
+		ProveGateway: func(ctx context.Context, _ config.VillaConfig) install.Proof {
+			return waitGateway(ctx, liveGatewayProbe, gatewayPollInterval, gatewayReadyTimeout)
 		},
 		ProveImage: func(ctx context.Context, cfg config.VillaConfig) install.Proof {
 			return proofFromVerdict(liveImageProof(ctx, cfg))

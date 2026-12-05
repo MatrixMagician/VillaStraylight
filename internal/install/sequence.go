@@ -129,6 +129,8 @@ type Units struct {
 	// ToolsWeb and ToolsRecall are the tool server's two units (ADR-0042).
 	ToolsWeb    string
 	ToolsRecall string
+	// Gateway is villa-gateway (ADR-0049).
+	Gateway string
 }
 
 // BuildSequence derives the mutate-and-start sequence for a run.
@@ -162,6 +164,12 @@ func BuildSequence(gates Gates, u Units, secretNeeded bool) Sequence {
 	// list) land before the chat UI starts, for the same reason: the chat unit names one.
 	if gates.ToolServer {
 		steps = append(steps, Step{Kind: StepWriteSecretFile, Secret: "tool-bearers"})
+	}
+
+	// The gateway's own bearer file lands before any start, for the same reason: its
+	// unit names it, and systemd refuses to start a unit whose EnvironmentFile is missing.
+	if gates.Gateway {
+		steps = append(steps, Step{Kind: StepWriteSecretFile, Secret: "gateway-bearer"})
 	}
 
 	// Inference before the chat UI, so the UI comes up against a live backend.
@@ -219,6 +227,15 @@ func BuildSequence(gates Gates, u Units, secretNeeded bool) Sequence {
 		if proved != "" {
 			steps = append(steps, Step{Kind: StepProve, Service: proved})
 		}
+	}
+
+	// The gateway (ADR-0049) renders after the tool units and routes to inference, which
+	// is already up, so it starts here and one liveness wait follows.
+	if gates.Gateway {
+		steps = append(steps,
+			Step{Kind: StepStart, Service: u.Gateway, RequiresUnit: u.Gateway},
+			Step{Kind: StepProve, Service: u.Gateway},
+		)
 	}
 
 	// The image server last, gated on its own unit: its 9 GB eager load starts

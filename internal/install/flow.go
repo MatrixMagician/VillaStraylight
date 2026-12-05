@@ -180,6 +180,9 @@ type Deps struct {
 	// while the tool server is on.
 	WriteToolEnv     func(name, text string) error
 	WriteRecallScope func() error
+	// WriteGatewayEnv writes villa-gateway's 0600 bearer file (ADR-0049); called only
+	// while the gateway is on.
+	WriteGatewayEnv func(name, text string) error
 
 	Endpoint  func() string
 	PollReady func(ctx context.Context, endpoint string) Proof
@@ -193,6 +196,9 @@ type Deps struct {
 	// ProveToolServer waits for each rendered tool unit to answer /healthz in its own
 	// network. A FAIL refuses and rolls back. The contract proof is `villa verify tools`.
 	ProveToolServer func(context.Context, config.VillaConfig) Proof
+	// ProveGateway waits for villa-gateway to answer on villa-closed. A FAIL refuses and
+	// rolls back. That a model routes is measured on hardware, not here.
+	ProveGateway func(context.Context, config.VillaConfig) Proof
 	// ProveImage is the image offload proof mapped onto Proof verbatim: a FAIL (a CPU
 	// or partial-RAM placement) refuses and rolls back; a WARN is reported.
 	ProveImage func(context.Context, config.VillaConfig) Proof
@@ -234,9 +240,10 @@ func DefaultUnits() Units {
 	_, voice := subsystem.Voice.EveryUnit()
 	_, img := subsystem.Image.EveryUnit()
 	_, tools := subsystem.ToolServer.EveryUnit()
+	_, gateway := subsystem.Gateway.EveryUnit()
 	return Units{
 		Inference: inf[0], ChatUI: chat[0], Qdrant: mem[0], Embed: mem[1], Rerank: mem[2], Extract: mem[3], Searxng: web[0], Websafe: web[1],
-		Stt: voice[0], Tts: voice[1], Image: img[0], ToolsWeb: tools[0], ToolsRecall: tools[1],
+		Stt: voice[0], Tts: voice[1], Image: img[0], ToolsWeb: tools[0], ToolsRecall: tools[1], Gateway: gateway[0],
 	}
 }
 
@@ -390,6 +397,17 @@ func Run(ctx context.Context, d Deps, opts Opts) Result {
 		}
 	}
 
+	// The gateway's bearer, the same way: its own value, never the inference key,
+	// generated in memory before the render, persisted by the one SaveConfig, and
+	// reused when present (ADR-0049).
+	if gates.Gateway && cfg.GatewaySecret == "" {
+		secret, serr := config.GenerateGatewaySecret()
+		if serr != nil {
+			return block("install: generate gateway secret: %v\n", serr)
+		}
+		cfg.GatewaySecret = secret
+	}
+
 	// The assembled config is the whole render input (ADR-0013): with coding mode on
 	// it serves the staged coder, derived the same way every other verb renders.
 	rendered, err := d.Render(cfg)
@@ -520,7 +538,7 @@ func Run(ctx context.Context, d Deps, opts Opts) Result {
 	// rendered plan, so a rollback never stops a service that was running before.
 	priorRunning := map[string]bool{}
 	if d.IsActive != nil {
-		for _, svc := range []string{units.Inference, units.ChatUI, units.Qdrant, units.Embed, units.Rerank, units.Extract, units.Searxng, units.Websafe, units.Stt, units.Tts, units.Image, units.ToolsWeb, units.ToolsRecall, orchestrate.DashboardServiceName} {
+		for _, svc := range []string{units.Inference, units.ChatUI, units.Qdrant, units.Embed, units.Rerank, units.Extract, units.Searxng, units.Websafe, units.Stt, units.Tts, units.Image, units.ToolsWeb, units.ToolsRecall, units.Gateway, orchestrate.DashboardServiceName} {
 			if state, aerr := d.IsActive(svc); aerr == nil && state == "active" {
 				priorRunning[svc] = true
 			}
@@ -611,6 +629,18 @@ func Run(ctx context.Context, d Deps, opts Opts) Result {
 			if werr := d.WriteRecallScope(); werr != nil {
 				return refuse("install: write recall scope failed: %v\n", werr)
 			}
+		}
+	}
+
+	// (7e) The gateway's 0600 file, on BOTH paths for the same self-heal, before any unit
+	// is started: the unit names it (ADR-0049).
+	if gates.Gateway {
+		f, _, ferr := orchestrate.RenderGatewayEnvFile(cfg)
+		if ferr != nil {
+			return refuse("install: render gateway env file failed: %v\n", ferr)
+		}
+		if werr := d.WriteGatewayEnv(f.Name, f.Text); werr != nil {
+			return refuse("install: write gateway env %s failed: %v\n", f.Name, werr)
 		}
 	}
 
@@ -800,6 +830,18 @@ func Run(ctx context.Context, d Deps, opts Opts) Result {
 		}
 	}
 
+	// (9d3) The gateway, after the tool units and gated on its unit being in the
+	// written plan, never on the flag alone.
+	if gates.Gateway {
+		if !UnitPresent(unitPlan, orchestrate.GatewayContainerUnitName()) {
+			return refuse("install: INTERNAL ERROR: the gateway is enabled but its unit (%s) is absent from the rendered plan, so install refuses to start a service systemd has never seen. This is a render/reconcile bug; please re-run `villa install`, and if it persists, file an issue.\n",
+				orchestrate.GatewayContainerUnitName())
+		}
+		if err := start(units.Gateway); err != nil {
+			return refuse("install: start %s failed: %v\n", units.Gateway, err)
+		}
+	}
+
 	// (9e) The image server, after the voice units and gated on its unit
 	// being in the written plan, never on the flag alone.
 	if gates.Image {
@@ -845,6 +887,13 @@ func Run(ctx context.Context, d Deps, opts Opts) Result {
 			return refuse("install: tool server not ready: %s\n", proof.Detail)
 		}
 		say("tool server ready: %s\n", proof.Detail)
+	}
+	if gates.Gateway {
+		proof := d.ProveGateway(ctx, cfg)
+		if proof.Status == preflight.StatusFail {
+			return refuse("install: gateway not ready: %s\n", proof.Detail)
+		}
+		say("gateway ready: %s\n", proof.Detail)
 	}
 	if gates.Image {
 		proof := d.ProveImage(ctx, cfg)
