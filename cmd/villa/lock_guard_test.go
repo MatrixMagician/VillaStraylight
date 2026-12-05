@@ -293,6 +293,8 @@ var lockRules = map[string]lockRule{
 	"liveMeasure":       {readOnly: true},
 	"liveRailUnits":     {readOnly: true},
 	"liveResidencyDeps": {readOnly: true},
+	// The proof's GTT floor reads which resident slots are up (ADR-0050).
+	"serviceUp": {readOnly: true},
 	"liveStatusDeps":    {readOnly: true},
 	"liveUpdateDeps":    {readOnly: true},
 	// The image proof reads villa-image's invocation journal (#312); its callers

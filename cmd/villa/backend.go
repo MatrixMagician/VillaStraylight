@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/backendswap"
+	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
@@ -201,7 +202,7 @@ func liveProve(ctx context.Context, target string) prove.Verdict {
 		return prove.Verdict{Status: prove.StatusFail, Detail: "load config: " + err.Error()}
 	}
 
-	proven, err := proveTarget(cfg, backend, detect.Probe())
+	proven, err := proveTarget(cfg, backend, detect.Probe(), serviceUp)
 	if err != nil {
 		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
 	}
@@ -216,11 +217,10 @@ func liveProve(ctx context.Context, target string) prove.Verdict {
 // served target the render used (stackapply.ServedTarget, #261): the coder at the
 // agent ctx in swap-residency coding mode, the chat model otherwise. It returns the
 // model id, its catalog-resolved GGUF file (the /props drift overlay compares
-// against the FILE, never the id), the context, the weight footprint the GTT floor
-// is computed from, and whether a draft sidecar loads. The draft's weight counts
-// exactly when the render serves one. host sizes the footprint the way the
-// recommendation does.
-func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.HostProfile) (residency.Target, error) {
+// against the FILE, never the id), the context, the GTT floor (loadedWeightBytes),
+// and whether a draft sidecar loads. host sizes the footprint the way the
+// recommendation does; up says which resident slots are loaded.
+func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.HostProfile, up func(service string) bool) (residency.Target, error) {
 	served, ctx := stackapply.ServedTarget(cfg)
 	cat, _, err := loadCatalog()
 	if err != nil {
@@ -230,21 +230,53 @@ func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.
 	if !ok {
 		return residency.Target{}, fmt.Errorf("resolve model file: model %q is not in the catalog — cannot resolve its weight file", served)
 	}
-	draft := liveDraftExpected(cfg)
-	spec := config.SpeculationOff
-	if draft {
-		spec = config.SpeculationDraft
+	floor, err := loadedWeightBytes(cfg, cat, host, up)
+	if err != nil {
+		return residency.Target{}, err
 	}
-	rec := recommend.Pick(host, cat, recommend.Overrides{Model: served, Speculation: spec}, nil)
 	return residency.Target{
 		Service:       installServiceName,
 		ModelID:       served,
 		ModelFile:     m.PrimaryFile(),
 		ContextLen:    ctx,
-		WeightBytes:   rec.WeightBytes + rec.DraftBytes,
+		WeightBytes:   floor,
 		Markers:       backend.ResidencyProof(),
-		DraftExpected: draft,
+		DraftExpected: liveDraftExpected(cfg),
 	}, nil
+}
+
+// loadedWeightBytes is the GTT floor every proof of cfg's stack compares against
+// (ADR-0050). GTT-used is one counter for the whole GPU, so the floor is the weights
+// of every server that is loaded: the served model, its draft exactly when the render
+// serves one, and each resident slot that is up. A floor of one model's weights would
+// be met by the other servers' memory while the proven one ran on the CPU.
+func loadedWeightBytes(cfg config.VillaConfig, cat catalog.Catalog, host detect.HostProfile, up func(service string) bool) (uint64, error) {
+	served, _ := stackapply.ServedTarget(cfg)
+	spec := config.SpeculationOff
+	if liveDraftExpected(cfg) {
+		spec = config.SpeculationDraft
+	}
+	rec := recommend.Pick(host, cat, recommend.Overrides{Model: served, Speculation: spec}, nil)
+	total := rec.WeightBytes + rec.DraftBytes
+	for _, r := range cfg.Resident {
+		service, err := residentServiceName(r.Model, false)
+		if err != nil {
+			return 0, err
+		}
+		if !up(service) {
+			continue
+		}
+		total += recommend.Pick(host, cat, recommend.Overrides{Model: r.Model, Ctx: r.Ctx, Speculation: config.SpeculationOff}, nil).WeightBytes
+	}
+	return total, nil
+}
+
+// serviceUp reports whether a service is up. An unreadable state counts as down: a
+// slot whose weights are not counted can only make a floor easier to meet, never
+// fail a proof that should pass.
+func serviceUp(service string) bool {
+	state, err := orchestrate.NewSystemd().IsActive(service)
+	return err == nil && (state == "active" || state == "activating" || state == "reloading")
 }
 
 // liveProveSlot is the cutover gate for one resident slot the transaction started or
@@ -257,7 +289,7 @@ func liveProveSlot(ctx context.Context, cfg config.VillaConfig, slot config.Resi
 	if err != nil {
 		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
 	}
-	proven, err := slotTarget(cfg, slot, backend, detect.Probe())
+	proven, err := slotTarget(cfg, slot, backend, detect.Probe(), serviceUp)
 	if err != nil {
 		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
 	}
@@ -265,9 +297,9 @@ func liveProveSlot(ctx context.Context, cfg config.VillaConfig, slot config.Resi
 }
 
 // slotTarget resolves what a slot's proof drives: its service, model id and catalog
-// file, the ctx its unit serves, and its weight footprint. A resident unit serves no
-// draft and no projector, so neither is counted.
-func slotTarget(cfg config.VillaConfig, slot config.ResidentModel, backend inference.Backend, host detect.HostProfile) (residency.Target, error) {
+// file, the ctx its unit serves, and the same GTT floor as the primary's proof
+// (loadedWeightBytes). A resident unit serves no draft and no projector.
+func slotTarget(cfg config.VillaConfig, slot config.ResidentModel, backend inference.Backend, host detect.HostProfile, up func(service string) bool) (residency.Target, error) {
 	cat, _, err := loadCatalog()
 	if err != nil {
 		return residency.Target{}, fmt.Errorf("resolve model file: load model catalog: %w", err)
@@ -280,13 +312,16 @@ func slotTarget(cfg config.VillaConfig, slot config.ResidentModel, backend infer
 	if err != nil {
 		return residency.Target{}, err
 	}
-	rec := recommend.Pick(host, cat, recommend.Overrides{Model: slot.Model, Ctx: slot.Ctx, Speculation: config.SpeculationOff}, nil)
+	floor, err := loadedWeightBytes(cfg, cat, host, up)
+	if err != nil {
+		return residency.Target{}, err
+	}
 	return residency.Target{
 		Service:     service,
 		ModelID:     slot.Model,
 		ModelFile:   m.PrimaryFile(),
 		ContextLen:  slot.Ctx,
-		WeightBytes: rec.WeightBytes,
+		WeightBytes: floor,
 		Markers:     backend.ResidencyProof(),
 	}, nil
 }

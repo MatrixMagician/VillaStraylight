@@ -174,7 +174,7 @@ func TestProveTargetIsTheServedCoder(t *testing.T) {
 	}
 	m, _ := cat.FindByID(coder)
 
-	got, err := proveTarget(cfg, inference.ROCmBackendForTest(), fixtureProfile())
+	got, err := proveTarget(cfg, inference.ROCmBackendForTest(), fixtureProfile(), func(string) bool { return true })
 	if err != nil {
 		t.Fatalf("proveTarget: %v", err)
 	}
@@ -185,5 +185,43 @@ func TestProveTargetIsTheServedCoder(t *testing.T) {
 	if got.WeightBytes != weight(coder) {
 		t.Errorf("proof weight footprint = %d, want the served coder's %d (the chat model's is %d)",
 			got.WeightBytes, weight(coder), weight(chat))
+	}
+}
+
+// TestProofFloorIsEveryLoadedServersWeights guards ADR-0050's floor: GTT-used is one
+// counter for the whole GPU, so with resident slots loaded a floor of one model's
+// weights is met by the other servers' memory even when the proven one fell back to
+// the CPU. Every proof (the primary's and each slot's) compares GTT-used against the
+// weights of every server that is up; a slot that is down adds nothing.
+func TestProofFloorIsEveryLoadedServersWeights(t *testing.T) {
+	const chat, up, down = "qwen3.6-35b-a3b", "qwen3-coder-30b-a3b", "qwen3.5-2b"
+	cat, _, err := catalog.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	weight := func(id string) uint64 {
+		return recommend.Pick(fixtureProfile(), cat, recommend.Overrides{Model: id, Speculation: config.SpeculationOff}, nil).WeightBytes
+	}
+	upSlot := config.ResidentModel{Model: up, Ctx: 16384, Port: 8081}
+	cfg := config.VillaConfig{Model: chat, Ctx: 32768, Backend: "rocm", Resident: []config.ResidentModel{
+		upSlot, {Model: down, Ctx: 8192, Port: 8082},
+	}}
+	isUp := func(svc string) bool { return svc != "villa-llama-qwen3-5-2b.service" }
+	want := weight(chat) + weight(up)
+
+	primary, err := proveTarget(cfg, inference.ROCmBackendForTest(), fixtureProfile(), isUp)
+	if err != nil {
+		t.Fatalf("proveTarget: %v", err)
+	}
+	slot, err := slotTarget(cfg, upSlot, inference.ROCmBackendForTest(), fixtureProfile(), isUp)
+	if err != nil {
+		t.Fatalf("slotTarget: %v", err)
+	}
+	if primary.WeightBytes != want || slot.WeightBytes != want {
+		t.Errorf("floors = primary %d, slot %d; want both %d (the primary's and the up slot's weights, not the down slot's %d)",
+			primary.WeightBytes, slot.WeightBytes, want, weight(down))
+	}
+	if slot.Service != "villa-llama-qwen3-coder-30b-a3b.service" || slot.ModelID != up || slot.ContextLen != 16384 {
+		t.Errorf("slot target = %+v, want the slot's own service, model and ctx", slot)
 	}
 }
