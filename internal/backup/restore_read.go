@@ -107,7 +107,7 @@ func (c *archiveCollector) addManifest(idx int, data []byte) error {
 // read: fail-closed BLOCK on an unreadable/incompatible schema, mirroring
 // usage.Load's fail-closed-on-future discipline.
 func checkManifestSchema(m Manifest) error {
-	if m.SchemaVersion <= 0 || m.SchemaVersion > backupSchemaVersion {
+	if !schemaAccepted(m.SchemaVersion, backupSchemaVersion) {
 		return fmt.Errorf("manifest schema_version %d is unreadable or newer than this villa supports (%d)",
 			m.SchemaVersion, backupSchemaVersion)
 	}

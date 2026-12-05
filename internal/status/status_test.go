@@ -1577,3 +1577,50 @@ func TestRunToleratesAnUnwiredProbe(t *testing.T) {
 		t.Errorf("ROCmReadiness = %q, want %q for an unprobed host", r.ROCmReadiness, ROCmUnknown)
 	}
 }
+
+// residentRow finds the resident slot's row in a freshly-run report.
+func residentRow(t *testing.T, d Deps) ServiceStatus {
+	t.Helper()
+	unit, err := orchestrate.ResidentUnitName("coder-x")
+	if err != nil {
+		t.Fatalf("ResidentUnitName: %v", err)
+	}
+	for _, s := range Run(d).Services {
+		if s.Service == unit+".service" {
+			return s
+		}
+	}
+	t.Fatalf("status report has no row for %s", unit)
+	return ServiceStatus{}
+}
+
+// TestRunResidentSlotRowIsProbed guards the promise that a loaded resident slot has a
+// real health probe on its own port: the row carries what ResidentHealth answers for
+// THAT slot (ready, loading, down), and the slot's configured port reaches the probe.
+// A slot with no probe used to read unknown, which made doctor WARN on a healthy stack.
+func TestRunResidentSlotRowIsProbed(t *testing.T) {
+	for _, want := range []HealthState{HealthReady, HealthLoading, HealthDown, HealthUnknown} {
+		d := residentDeps(t, residentCfg())
+		var gotPort int
+		d.ResidentHealth = func(_ config.VillaConfig, r config.ResidentModel) HealthState {
+			gotPort = r.Port
+			return want
+		}
+		if got := residentRow(t, d).Health; got != want {
+			t.Errorf("resident slot health = %q, want %q", got, want)
+		}
+		if gotPort != 8081 {
+			t.Errorf("probe was given port %d, want the slot's 8081", gotPort)
+		}
+	}
+}
+
+// TestRunResidentSlotWithoutProbeIsUnknown guards the typed-Unknown rule: an unwired
+// ResidentHealth seam reports unknown, never a fabricated ready.
+func TestRunResidentSlotWithoutProbeIsUnknown(t *testing.T) {
+	d := residentDeps(t, residentCfg())
+	d.ResidentHealth = nil
+	if got := residentRow(t, d).Health; got != HealthUnknown {
+		t.Errorf("unprobed resident slot health = %q, want unknown", got)
+	}
+}

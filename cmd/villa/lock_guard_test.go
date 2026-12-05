@@ -241,11 +241,9 @@ var lockRules = map[string]lockRule{
 	"liveTxDeps": {why: "the frame locks: stackapply.Transact takes TxDeps.Lock first"},
 
 	// The apply verbs take the lock in their cobra caller, before their first config read.
-	"applyStack":          {lockers: []string{"runUp", "runRestart"}, direct: true},
-	"applyResidentChange": {lockers: []string{"runResidentAdd", "runResidentRm"}, direct: true},
-	"liveResidentDeps":    {lockers: []string{"runResidentAdd", "runResidentRm"}}, // runResidentLs only reads
-	"liveRestoreDeps":     {lockers: []string{"runRestore"}},
-	"liveInstallDeps":     {lockers: []string{"runInstall"}}, // install's own transaction (ADR-0003)
+	"applyStack":      {lockers: []string{"runUp", "runRestart"}, direct: true},
+	"liveRestoreDeps": {lockers: []string{"runRestore"}},
+	"liveInstallDeps": {lockers: []string{"runInstall"}}, // install's own transaction (ADR-0003)
 
 	// `villa update apply`: apply holds the lock across every per-subsystem
 	// transaction, including the proofs it runs.
@@ -295,6 +293,11 @@ var lockRules = map[string]lockRule{
 	"liveResidencyDeps": {readOnly: true},
 	"liveStatusDeps":    {readOnly: true},
 	"liveUpdateDeps":    {readOnly: true},
+	// The proof's GTT floor reads which resident slots are up (ADR-0050).
+	"serviceUp": {readOnly: true},
+	// The resident verbs mutate through the frame (liveTxDeps, ADR-0050); their own
+	// deps read unit state for `resident ls` and the chat-UI reconcile.
+	"liveResidentDeps": {readOnly: true},
 	// The image proof reads villa-image's invocation journal (#312); its callers
 	// (install, doctor, update) hold or need no lock of their own here.
 	"liveImageProof": {readOnly: true},

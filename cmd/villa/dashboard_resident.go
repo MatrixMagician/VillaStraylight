@@ -18,9 +18,9 @@ import (
 )
 
 // residentSeams returns Config.ResidentAdd and Config.ResidentRemove over build, which
-// yields the deps for one change. The stack lock is NOT taken here: the dashboard's
-// handler holds it (non-blocking, ADR-0010) around the call, exactly as it does for a
-// model switch, so a blocking acquire would only deadlock behind it.
+// yields the deps for one change. The frame takes the stack lock non-blocking here
+// (tryStackLock, ADR-0010), as a dashboard model switch does, so a change while a CLI
+// verb holds it is a conflict rather than a request left hanging.
 func residentSeams(build func() *residentDeps) (
 	add func(id string) dashboard.ResidentResult,
 	remove func(id string, force bool) dashboard.ResidentResult,
@@ -31,11 +31,13 @@ func residentSeams(build func() *residentDeps) (
 	}
 	add = func(id string) dashboard.ResidentResult {
 		d := build()
+		d.Tx.Lock = tryStackLock
 		return run(func(out, errOut io.Writer) residentResult { return d.add(out, errOut, id) })
 	}
 	remove = func(id string, force bool) dashboard.ResidentResult {
 		d := build()
-		d.force = force
+		d.Tx.Lock = tryStackLock
+		d.Tx.Force = force
 		return run(func(out, errOut io.Writer) residentResult { return d.remove(out, errOut, id) })
 	}
 	return add, remove
@@ -61,6 +63,8 @@ func residentOutcome(r residentResult, stderr string) dashboard.ResidentResult {
 		res.Outcome = dashboard.OutcomeBusy
 		res.Active = r.busy.Active
 		res.Reason = r.busy.Refusal(false)
+	case resConflict:
+		res.Outcome = dashboard.OutcomeConflict
 	default:
 		res.Outcome = dashboard.OutcomeFailed
 		if res.Reason == "" {

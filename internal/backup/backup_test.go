@@ -586,12 +586,12 @@ func TestBackupSearxngSettings(t *testing.T) {
 		if !csum[EntrySearxngSettings] {
 			t.Fatalf("settings.yml entry has no checksum: %+v", m.Entries)
 		}
-		// The manifest stamps its OWN backupSchemaVersion (6), never a caller value.
+		// The manifest stamps its OWN backupSchemaVersion (7), never a caller value.
 		if m.SchemaVersion != backupSchemaVersion {
 			t.Fatalf("manifest must stamp schema %d, got %d", backupSchemaVersion, m.SchemaVersion)
 		}
-		if backupSchemaVersion != 6 {
-			t.Fatalf("the catalog-local.json backup contract (ADR-0020, ADR-0041) is schema 6, got %d", backupSchemaVersion)
+		if backupSchemaVersion != 7 {
+			t.Fatalf("the layouts.json backup contract (ADR-0020, ADR-0050) is schema 7, got %d", backupSchemaVersion)
 		}
 	})
 

@@ -14,8 +14,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,8 +25,10 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
 	"github.com/MatrixMagician/VillaStraylight/internal/openwebui"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
+	"github.com/MatrixMagician/VillaStraylight/internal/prove"
 	"github.com/MatrixMagician/VillaStraylight/internal/recommend"
 	"github.com/MatrixMagician/VillaStraylight/internal/stackapply"
+	"github.com/MatrixMagician/VillaStraylight/internal/stacklock"
 )
 
 // residentRecorder captures every effect a fake residentDeps performs, so a test can
@@ -37,10 +37,11 @@ type residentRecorder struct {
 	saved     []config.VillaConfig
 	written   [][]string
 	removed   []string
-	started   []string
 	stopped   []string
 	restarted []string
 	pulled    []string
+	proved    []string
+	restored  map[string]string
 	reloads   int
 }
 
@@ -48,8 +49,7 @@ type residentRecorder struct {
 // behind every "zero side effects" promise below.
 func (r *residentRecorder) mutated() bool {
 	return len(r.saved) > 0 || len(r.written) > 0 || len(r.removed) > 0 ||
-		len(r.started) > 0 || len(r.stopped) > 0 || len(r.restarted) > 0 ||
-		len(r.pulled) > 0 || r.reloads > 0
+		len(r.stopped) > 0 || len(r.restarted) > 0 || len(r.pulled) > 0 || r.reloads > 0
 }
 
 // residentFixture is the tunable fake host a test builds its deps from.
@@ -74,8 +74,8 @@ type residentFixture struct {
 	// Failure injection.
 	saveErr    error
 	writeErr   error
-	startErr   error
-	rollbackWr error
+	startErr   error // the first start of a resident slot fails
+	rollbackWr error // the rollback's restore of the captured units fails
 }
 
 const (
@@ -110,17 +110,144 @@ func newResidentFixture() *residentFixture {
 	return f
 }
 
-// deps wires the fixture into a residentDeps plus the recorder that watches it.
+// deps wires the fixture into a residentDeps plus the recorder that watches it. The
+// frame is the real stackapply.Transact over a fake host: its Apply is the real
+// stackapply.Apply over the fake render and reconcile, so a test sees what the verb
+// and the frame do together.
 func (f *residentFixture) deps() (*residentDeps, *residentRecorder) {
 	rec := &residentRecorder{}
-	d := &residentDeps{
-		loadConfig: func() (config.VillaConfig, error) { return f.cfg, nil },
-		saveConfig: func(c config.VillaConfig) error {
-			if f.saveErr != nil {
-				return f.saveErr
+	isActive := func(service string) (string, error) {
+		if f.active[service] {
+			return "active", nil
+		}
+		return "inactive", nil
+	}
+	stack := stackapply.Deps{
+		Catalog: func() (catalog.Catalog, error) {
+			var cat catalog.Catalog
+			for _, m := range f.models {
+				cat.Models = append(cat.Models, m)
 			}
-			rec.saved = append(rec.saved, c)
+			return cat, nil
+		},
+		ModelsDir:     func() string { return "/models" },
+		HostVillaPath: func() string { return "/bin/villa" },
+		Render:        func(orchestrate.RenderInput) ([]orchestrate.Unit, error) { return f.rendered, nil },
+		UnitDir:       func() (string, error) { return "/unit/dir", nil },
+		Reconcile: func(units []orchestrate.Unit, _ string) (orchestrate.Plan, error) {
+			plan := orchestrate.Plan{Removed: f.orphans}
+			for _, u := range units {
+				if contains(f.changed, u.Name) {
+					plan.Changed = append(plan.Changed, u)
+					continue
+				}
+				plan.Unchanged = append(plan.Unchanged, u)
+			}
+			return plan, nil
+		},
+		WriteUnits: func(plan orchestrate.Plan, _ string) error {
+			if f.writeErr != nil {
+				return f.writeErr
+			}
+			var names []string
+			for _, u := range plan.Changed {
+				names = append(names, u.Name)
+			}
+			rec.written = append(rec.written, names)
 			return nil
+		},
+		RemoveUnits: func(plan orchestrate.Plan, _ string) error {
+			for _, u := range plan.Removed {
+				rec.removed = append(rec.removed, u.Name)
+			}
+			return nil
+		},
+		DaemonReload: func() error {
+			rec.reloads++
+			return nil
+		},
+		IsActive: isActive,
+		Stop: func(service string) error {
+			rec.stopped = append(rec.stopped, service)
+			return nil
+		},
+		// The fixture config carries a secret, so the heal never saves; it still
+		// rewrites the env file, which has no recorder here.
+		SaveConfig: func(config.VillaConfig) error {
+			return errors.New("the fixture config carries a secret; the heal must not save")
+		},
+		WriteInferenceSecretEnv: func(string, string) error { return nil },
+	}
+	startFailed := false
+	d := &residentDeps{
+		Tx: stackapply.TxDeps{
+			Lock:       func() (*stacklock.Lock, error) { return nil, nil },
+			LoadConfig: func() (config.VillaConfig, error) { return f.cfg, nil },
+			SaveConfig: func(c config.VillaConfig) error {
+				if f.saveErr != nil {
+					return f.saveErr
+				}
+				rec.saved = append(rec.saved, c)
+				return nil
+			},
+			Capture: func(c config.VillaConfig) (map[string]string, error) {
+				plan, err := stackapply.Plan(stack, c)
+				if err != nil {
+					return nil, err
+				}
+				captured := map[string]string{}
+				for _, units := range [][]orchestrate.Unit{plan.Changed, plan.Unchanged, plan.Removed} {
+					for _, u := range units {
+						if text, ok := f.diskUnits[u.Name]; ok {
+							captured[u.Name] = text
+						}
+					}
+				}
+				for _, r := range c.Resident {
+					name, _ := orchestrate.ResidentUnitName(r.Model)
+					if text, ok := f.diskUnits[name+".container"]; ok {
+						captured[name+".container"] = text
+					}
+				}
+				return captured, nil
+			},
+			Apply: func(c config.VillaConfig) (stackapply.Applied, error) { return stackapply.Apply(stack, c) },
+			Restore: func(units map[string]string) error {
+				if f.rollbackWr != nil {
+					return f.rollbackWr
+				}
+				rec.restored = units
+				return nil
+			},
+			DaemonReload: stack.DaemonReload,
+			IsActive:     isActive,
+			Restart: func(service string) error {
+				rec.restarted = append(rec.restarted, service)
+				if f.startErr != nil && !startFailed && strings.HasPrefix(service, "villa-llama-") {
+					startFailed = true
+					return f.startErr
+				}
+				return nil
+			},
+			Stop: stack.Stop,
+			RemoveUnit: func(name string) error {
+				rec.removed = append(rec.removed, name)
+				return nil
+			},
+			Prove: func(context.Context, string) prove.Verdict {
+				rec.proved = append(rec.proved, installServiceName)
+				return prove.Verdict{Status: prove.StatusPass}
+			},
+			ProveSlot: func(_ context.Context, _ config.VillaConfig, s config.ResidentModel) prove.Verdict {
+				rec.proved = append(rec.proved, s.Model)
+				return prove.Verdict{Status: prove.StatusPass}
+			},
+			Service: installServiceName,
+			BusySlot: func(_ config.VillaConfig, slot config.ResidentModel) busyguard.Verdict {
+				v := f.busyVerdict
+				v.Model = slot.Model
+				return v
+			},
 		},
 		resolveCatalog: func(id string) (catalog.Model, bool) {
 			m, ok := f.models[id]
@@ -129,109 +256,13 @@ func (f *residentFixture) deps() (*residentDeps, *residentRecorder) {
 		fit: func(m catalog.Model, _ int) recommend.Recommendation {
 			return f.fits[m.ID]
 		},
-		primaryPort: func() int { return 8080 },
-		busy: func(_ config.VillaConfig, slot config.ResidentModel) busyguard.Verdict {
-			v := f.busyVerdict
-			v.Model = slot.Model
-			return v
-		},
+		primaryPort:  func() int { return 8080 },
 		isDownloaded: func(catalog.Model) bool { return true },
 		pull: func(m catalog.Model) error {
 			rec.pulled = append(rec.pulled, m.ID)
 			return nil
 		},
-		stack: stackapply.Deps{
-			Catalog: func() (catalog.Catalog, error) {
-				var cat catalog.Catalog
-				for _, m := range f.models {
-					cat.Models = append(cat.Models, m)
-				}
-				return cat, nil
-			},
-			ModelsDir:     func() string { return "/models" },
-			HostVillaPath: func() string { return "/bin/villa" },
-			Render:        func(orchestrate.RenderInput) ([]orchestrate.Unit, error) { return f.rendered, nil },
-			UnitDir:       func() (string, error) { return "/unit/dir", nil },
-			Reconcile: func(units []orchestrate.Unit, _ string) (orchestrate.Plan, error) {
-				plan := orchestrate.Plan{Removed: f.orphans}
-				for _, u := range units {
-					if contains(f.changed, u.Name) {
-						plan.Changed = append(plan.Changed, u)
-						continue
-					}
-					plan.Unchanged = append(plan.Unchanged, u)
-				}
-				return plan, nil
-			},
-			WriteUnits: func(plan orchestrate.Plan, _ string) error {
-				if f.writeErr != nil {
-					return f.writeErr
-				}
-				var names []string
-				for _, u := range plan.Changed {
-					names = append(names, u.Name)
-				}
-				rec.written = append(rec.written, names)
-				return nil
-			},
-			RemoveUnits: func(plan orchestrate.Plan, _ string) error {
-				for _, u := range plan.Removed {
-					rec.removed = append(rec.removed, u.Name)
-				}
-				return nil
-			},
-			DaemonReload: func() error {
-				rec.reloads++
-				return nil
-			},
-			// The fixture config carries a secret, so the heal never saves; it still
-			// rewrites the env file, which has no recorder here.
-			SaveConfig: func(config.VillaConfig) error {
-				return errors.New("the fixture config carries a secret; the heal must not save")
-			},
-			WriteInferenceSecretEnv: func(string, string) error { return nil },
-		},
-		readUnit: func(_, name string) (string, bool) {
-			text, ok := f.diskUnits[name]
-			return text, ok
-		},
-		removeUnit: func(_, name string) error {
-			rec.removed = append(rec.removed, name)
-			return nil
-		},
-		daemonReload: func() error {
-			rec.reloads++
-			return nil
-		},
-		start: func(service string) error {
-			if f.startErr != nil {
-				return f.startErr
-			}
-			rec.started = append(rec.started, service)
-			return nil
-		},
-		stop: func(service string) error {
-			rec.stopped = append(rec.stopped, service)
-			return nil
-		},
-		restart: func(service string) error {
-			rec.restarted = append(rec.restarted, service)
-			return nil
-		},
-		isActive: func(service string) (string, error) {
-			if f.active[service] {
-				return "active", nil
-			}
-			return "inactive", nil
-		},
-	}
-	d.stack.Stop = d.stop
-	d.stack.IsActive = d.isActive
-	// A rollback restores unit text through writeUnitText, which is a real filesystem
-	// call. The tests that exercise rollback point the unit dir at a temp dir so that
-	// write lands somewhere harmless, or inject rollbackWr to make it fail.
-	if f.rollbackWr != nil {
-		d.removeUnit = func(_, _ string) error { return f.rollbackWr }
+		isActive: isActive,
 	}
 	return d, rec
 }
@@ -345,7 +376,8 @@ func TestResidentAddCountsEachServersPromptCache(t *testing.T) {
 
 // TestResidentAddPersistsConfigBeforeUnitsAndStartsTheSlot: the happy path persists
 // the slot with its allocated port, writes the regenerated units, reloads, starts the
-// new service, and restarts the chat UI whose endpoint env changed.
+// new service, restarts the chat UI whose endpoint env changed, and proves the slot
+// it started (ADR-0050).
 func TestResidentAddPersistsConfigBeforeUnitsAndStartsTheSlot(t *testing.T) {
 	f := newResidentFixture()
 	unitName, err := orchestrate.ResidentUnitName(testCandidate)
@@ -371,11 +403,14 @@ func TestResidentAddPersistsConfigBeforeUnitsAndStartsTheSlot(t *testing.T) {
 	if len(rec.written) != 1 {
 		t.Errorf("wrote units %d times, want 1", len(rec.written))
 	}
-	if !contains(rec.started, unitName+".service") {
-		t.Errorf("started = %v, want the new resident service", rec.started)
+	if !contains(rec.restarted, unitName+".service") {
+		t.Errorf("restarted = %v, want the new resident service started", rec.restarted)
 	}
 	if !contains(rec.restarted, openWebUIServiceName) {
 		t.Errorf("restarted = %v, want the chat UI whose endpoint env changed", rec.restarted)
+	}
+	if !contains(rec.proved, testCandidate) {
+		t.Errorf("proved = %v, want the started slot proven", rec.proved)
 	}
 	if !strings.Contains(out.String(), "is resident on 127.0.0.1:8081") {
 		t.Errorf("stdout = %q, want the slot's endpoint reported", out.String())
@@ -508,10 +543,6 @@ func TestResidentAddRollsConfigBackWhenAStepAfterTheSaveFails(t *testing.T) {
 	f := newResidentFixture()
 	f.writeErr = errors.New("disk full")
 	d, rec := f.deps()
-	// The unit dir must be a real directory: the rollback restores captured unit text
-	// through writeUnitText, which writes for real.
-	dir := t.TempDir()
-	d.stack.UnitDir = func() (string, error) { return dir, nil }
 	cmd, _, errOut := newResidentCmd()
 
 	if code := runResidentAdd(cmd, testCandidate, d); code != exitBlocked {
@@ -523,8 +554,9 @@ func TestResidentAddRollsConfigBackWhenAStepAfterTheSaveFails(t *testing.T) {
 	if len(rec.saved[1].Resident) != 0 {
 		t.Errorf("restored config = %+v, want the prior config with no resident slot", rec.saved[1])
 	}
-	if !strings.Contains(errOut.String(), "rolled back to the prior state") {
-		t.Errorf("stderr = %q, want a clean-rollback report", errOut.String())
+	if got := errOut.String(); !strings.Contains(got, "rolled back") || !strings.Contains(got, "disk full") ||
+		strings.Contains(got, "did not fully complete") {
+		t.Errorf("stderr = %q, want a clean-rollback report naming the failure", got)
 	}
 }
 
@@ -538,8 +570,6 @@ func TestResidentAddRollbackRestoresARemovedRegistryUnit(t *testing.T) {
 	f.active["villa-searxng.service"] = true
 	f.startErr = errors.New("no such image")
 	d, rec := f.deps()
-	dir := t.TempDir()
-	d.stack.UnitDir = func() (string, error) { return dir, nil }
 	cmd, _, errOut := newResidentCmd()
 
 	if code := runResidentAdd(cmd, testCandidate, d); code != exitBlocked {
@@ -548,58 +578,53 @@ func TestResidentAddRollbackRestoresARemovedRegistryUnit(t *testing.T) {
 	if !contains(rec.stopped, "villa-searxng.service") || !contains(rec.removed, "villa-searxng.container") {
 		t.Fatalf("stopped %v removed %v, want the gated-off unit stopped and removed", rec.stopped, rec.removed)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "villa-searxng.container"))
-	if err != nil || string(got) != "STALE" {
-		t.Errorf("restored villa-searxng.container = %q (%v), want its captured bytes", got, err)
+	if got := rec.restored["villa-searxng.container"]; got != "STALE" {
+		t.Errorf("restored villa-searxng.container = %q, want its captured bytes", got)
 	}
 	if !contains(rec.restarted, "villa-searxng.service") {
 		t.Errorf("restarted %v, want the stopped villa-searxng.service started again", rec.restarted)
 	}
-	if !strings.Contains(errOut.String(), "rolled back to the prior state") {
-		t.Errorf("stderr = %q, want a clean-rollback report", errOut.String())
+	if got := errOut.String(); !strings.Contains(got, "rolled back") || strings.Contains(got, "did not fully complete") {
+		t.Errorf("stderr = %q, want a clean-rollback report", got)
 	}
 }
 
 // TestResidentAddReportsAnIncompleteRollbackHonestly: when a restore step itself fails,
-// the operator is told the stack is in an indeterminate state rather than that it was
-// cleanly rolled back.
+// the operator is told the restore did not complete rather than that it was cleanly
+// rolled back.
 func TestResidentAddReportsAnIncompleteRollbackHonestly(t *testing.T) {
 	f := newResidentFixture()
 	unitName, err := orchestrate.ResidentUnitName(testCandidate)
 	if err != nil {
 		t.Fatalf("ResidentUnitName: %v", err)
 	}
-	// The resident unit is written by this run and absent from disk beforehand, so the
-	// rollback must REMOVE it — and the removal is what fails.
 	f.rendered = append(f.rendered, orchestrate.Unit{Name: unitName + ".container", Text: "resident"})
 	f.changed = append(f.changed, unitName+".container")
 	f.startErr = errors.New("unit failed to start")
 	f.rollbackWr = errors.New("permission denied")
 
-	d, _ := f.deps()
-	dir := t.TempDir()
-	d.stack.UnitDir = func() (string, error) { return dir, nil }
+	d, rec := f.deps()
 	cmd, _, errOut := newResidentCmd()
 
 	if code := runResidentAdd(cmd, testCandidate, d); code != exitBlocked {
 		t.Fatalf("exit = %d, want %d", code, exitBlocked)
 	}
 	got := errOut.String()
-	if !strings.Contains(got, "did not fully complete") {
-		t.Errorf("stderr = %q, want the rollback reported as incomplete", got)
+	for _, want := range []string{"did not fully complete", "permission denied", "villa status"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stderr = %q, want the incomplete rollback reported (%q)", got, want)
+		}
 	}
-	if !strings.Contains(got, "indeterminate state") {
-		t.Errorf("stderr = %q, want the operator warned the stack is indeterminate", got)
-	}
-	if strings.Contains(got, "rolled back to the prior state") {
-		t.Errorf("stderr = %q, must never claim a clean rollback after a failed restore", got)
+	// The slot this run added is still stopped and its unit removed: the rest of the
+	// rollback runs even when the restore of the captured units failed.
+	if !contains(rec.stopped, unitName+".service") || !contains(rec.removed, unitName+".container") {
+		t.Errorf("stopped %v removed %v, want the added slot stopped and its unit removed", rec.stopped, rec.removed)
 	}
 }
 
-// TestResidentAddDoesNotRollBackWhenTheConfigSaveItselfFails: the save is the FIRST
-// mutation, so a failure there leaves nothing to undo and must not report a rollback
-// the run never performed.
-func TestResidentAddDoesNotRollBackWhenTheConfigSaveItselfFails(t *testing.T) {
+// TestResidentAddReportsAFailedConfigSave: the frame persists the target first, and a
+// save that fails rolls back before any unit is written or any service touched.
+func TestResidentAddReportsAFailedConfigSave(t *testing.T) {
 	f := newResidentFixture()
 	f.saveErr = errors.New("read-only filesystem")
 	d, rec := f.deps()
@@ -608,14 +633,11 @@ func TestResidentAddDoesNotRollBackWhenTheConfigSaveItselfFails(t *testing.T) {
 	if code := runResidentAdd(cmd, testCandidate, d); code != exitBlocked {
 		t.Fatalf("exit = %d, want %d", code, exitBlocked)
 	}
-	if !strings.Contains(errOut.String(), "persist config") {
-		t.Errorf("stderr = %q, want the persist failure surfaced", errOut.String())
+	if got := errOut.String(); !strings.Contains(got, `failed at "save"`) || !strings.Contains(got, "read-only filesystem") {
+		t.Errorf("stderr = %q, want the save failure surfaced", got)
 	}
-	if strings.Contains(errOut.String(), "rolled back") {
-		t.Errorf("stderr = %q, must not claim a rollback when nothing was mutated", errOut.String())
-	}
-	if rec.mutated() {
-		t.Errorf("a failed config save mutated the host: %+v", rec)
+	if len(rec.written) > 0 || len(rec.restarted) > 0 || len(rec.stopped) > 0 || len(rec.pulled) > 0 {
+		t.Errorf("a failed config save touched a unit or a service: %+v", rec)
 	}
 }
 
@@ -800,8 +822,8 @@ func TestResidentAddSurvivesAChatEndpointReconcileFailure(t *testing.T) {
 	if len(rec.saved) != 1 || len(rec.saved[0].Resident) != 1 {
 		t.Errorf("config was rolled back by a non-transactional step: %+v", rec.saved)
 	}
-	if !contains(rec.started, unitName+".service") {
-		t.Errorf("started = %v, want the slot to still be running", rec.started)
+	if !contains(rec.restarted, unitName+".service") {
+		t.Errorf("restarted = %v, want the slot started and still running", rec.restarted)
 	}
 	if !strings.Contains(errOut.String(), "chat UI") {
 		t.Errorf("stderr = %q, want it to name the chat UI lag and the repair", errOut.String())
