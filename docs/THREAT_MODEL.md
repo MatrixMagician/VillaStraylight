@@ -49,9 +49,11 @@ verifies it.
 | Doctor's `networks` finding | `villa doctor` compares each running container's networks and each network's `Internal` flag with the rendered units. A mismatch is a BLOCK FAIL, and a read that fails is a WARN. It runs on command, not continuously. | [ADR-0036] | `networks` in `internal/doctor/decide.go`; `internal/doctor/networks_test.go` |
 | Tool server | Two fixed units serve read-only tools to Open WebUI, one per privilege: `villa-tools-web` (routed) searches the web and `villa-tools-recall` (closed) searches the caller's own transcripts. No unit joins both networks, none publishes a port, and each requires its own bearer, compared in constant time, on every route but `/healthz`. No tool takes a URL, every route is a `GET`, and every returned text is guarded, fenced and flagged. Recall is scoped by `X-Villa-User-Id`, which Open WebUI fills from the session through the connection's header template, to the file ids in a scope file villa writes from `recall-state.json`; a call with no identity is a 403 and a missing scope a 503. The bearers sit in 0600 env files, never a 0644 unit, and the registration is the rendered environment, with no admin-API write. | [ADR-0042] | `TestToolBearerRequiredOnEveryRouteButHealthz`, `TestToolServerServesOnlyGET`, `TestWebSearchTakesNoURL`, `TestWebSearchFetchesThroughTheSSRFGuard`, `TestRecallRefusesWithoutIdentity`, `TestRecallQueryIsScopedToTheCallersFiles`, `TestRecallDropsHitsOutsideTheCallersFiles`, `TestEveryResultIsFencedAndFlagged`, `TestRateCap` in `internal/toolserver/`; `TestToolSecretNeverInAUnit`, `TestToolUnitsPublishNoPort`, `TestToolsOpenWebUIEnvIsValidJSON`, `TestToolRecallConnectionCarriesIdentityHeader`, `TestToolWebConnectionCarriesNoIdentityHeader`, `TestToolServerGateOffRemovesUnits` |
 | `villa-inferproxy` | A sandbox reaches inference only through the proxy. The proxy forwards `POST /v1/chat/completions` and `GET /v1/models`, caps the request body, injects the key, and answers every other route with 403. `villa-llama` does not join the sandbox network. | [ADR-0011] | `TestRunInferproxyRefusesDisallowedRoute`, `TestInferproxyCapsRequestBody`, `TestRenderInferproxyJoinsBothNetworks`; doctor `SBX-02` in `TestSandboxNetworkFindingMatrix` |
-| Sandbox | One libkrun microVM per task: a read-only root, one workspace mounted read-write, the sandbox network only, no GPU device and no models volume. | No ADR. [Workspace-agent spec] §3.4. | `TestRenderSandboxRunArgs`, `TestSandboxRunMountsNoDeviceAndNoModels`; preflight `PRE-09` in `internal/preflight/checks_sandbox.go` |
+| `villa-gateway` | Off unless the operator turns it on (`gateway`, written by `villa install --gateway`). The unit publishes one loopback port, `127.0.0.1:8079` by default, and joins the closed network and nothing else. Every request needs the gateway's own bearer (`gateway_secret`), compared in constant time and checked before the route or the body is read. A request without it is a 401. With it a client gets two routes: `POST /v1/chat/completions` for a model in the table rendered from config, and `GET /v1/models`, answered from that table. Any other route is a 403, a body over 4 MiB a 413, and an id the table lacks a 404, never a fallback to another model. The bearer is not the inference key, and the inference key is not accepted as the bearer. It does not open `/slots`, `/props` or `/metrics`, and it is refused on an inference unit's own port. The gateway drops the inbound bearer and injects the inference key on the upstream leg. A 502 names the requested model and not the upstream. The bearer reaches the unit through a 0600 env file, never a 0644 unit. `villa code --model` gives Crush the gateway bearer in a `crush.json` of villa's own that holds no inference key. Residuals are gaps 17 and 18. | [ADR-0049] | `TestGatewayRequiresItsOwnBearer`, `TestGatewayRefusesRoutesOutsideTheAllowlist`, `TestGatewayUnknownModelIs404ListingTheIds`, `TestGatewayCapsRequestBody`, `TestGatewayForwardsByModelWithTheRealKey`, `TestGatewayBadGatewayBodyHidesTheUpstream` in `cmd/villa/gateway_test.go`; `TestGatewayDecideKeepsTheTwoRouteAllowlist`, `TestGatewayDecideRefusesWhatItCannotRoute`; `TestGatewayJoinsOnlyTheClosedNetworkAndPublishesOneLoopbackPort`, `TestGatewayHoldsNoSecretInTheUnit`, `TestWriteGatewayEnvFileToIs0600`; `TestRenderGatewayPointsCrushAtTheGateway`, `TestCodeModelNeverTouchesTheGlobalCrushJSON`. Measured on the dev host on 2026-12-05 ([#526]): the 401, 403, 413 and 404 cases, the gateway bearer refused on ports 8080 and 8081, and the LAN address refusing the connection. |
+| Sandbox | One libkrun microVM per task: a read-only root, one workspace mounted read-write, the sandbox network only, no GPU device and no models volume. With an approved skill staged, the task's staged skills directory is one more mount, read-only (see Approved skills). | No ADR. [Workspace-agent spec] §3.4. | `TestRenderSandboxRunArgs`, `TestSandboxRunMountsNoDeviceAndNoModels`; preflight `PRE-09` in `internal/preflight/checks_sandbox.go` |
 | Workspace | `villa workspace add` refuses the home directory, a path outside it, villa's config and data roots, a nested workspace, a sensitive directory and a folder that contains the running `villa` binary. | No ADR. [Workspace-agent spec] §3.1. GHSA-3q4q, GHSA-45r5. | `internal/workspace/workspace.go`; `TestRegisterRefusals`, `TestRegisterRefusesSensitiveDirectories`, `TestRegisterRefusesContainingTheRunningExecutable` |
 | Approval | A pure Action × Mode table answers each tool call of a task. An unknown action asks. Deletion asks in every mode. The deletion rule is a command pattern, not a proof. | No ADR. [Workspace-agent spec] §3.3. GHSA-fpjc, GHSA-mmp6. | `internal/approval/approval.go`; `TestDecideTable`, `TestDecideUnknownActionAsks`, `TestDecideAutoModeNeverBypassesDeletion`, `TestDeletionAsksInAutoMode`, `TestSessionAllowNeverAutoGrantsADeletion` |
+| Approved skills | A task sees a skill only if the operator approved its bytes. Crush's three embedded skills are disabled, and a workspace that holds a project skill directory is refused. `villa skill approve <name>` records a sha256 of the tree under `$XDG_CONFIG_HOME/villa/skills/<name>/` (each file's path, executable bit and bytes) and refuses a symlink or other non-regular file, a missing `SKILL.md`, a name Crush would reject and the three embedded names. At launch villa copies each approved skill beside the task record, hashes the copy and mounts read-only at `/skills` only a copy that matches, so the hash covers the bytes the task can read and a later edit of the source does not reach a running task. A changed skill is left out, named in the task log and a `villa doctor` WARN. A lost or corrupt `skills.json` approves nothing, and a name in it that is not a valid skill name is skipped before it reaches a path. The task record lists what was mounted, with the hash villa read. The observations and the grounding audit read a `/skills` path from the staged copy, never from the workspace. An approved skill does not taint the task. Residuals are in gap 19. | [ADR-0051], [ADR-0040] | `TestHashTreeIsStableAndSensitive`, `TestHashTreeRefusesAnythingButRegularFiles`, `TestCheckRefusesWhatCrushWouldRejectOrHide`, `TestStateRoundTripsAndFailsClosed`, `TestStageCopiesAnApprovedSkillAndHashesTheCopy`, `TestStageSkipsAChangedSkillAndNamesIt`, `TestStageNeverTouchesAnInvalidNameFromTheDocument` in `internal/skill/`; `TestRenderSandboxRunMountsStagedSkillsReadOnly`, `TestApprovedSkillsAreStagedMountedAndRecorded`, `TestAGuestPathIsReadFromTheRootItIsMountedFrom`, `TestChangedSkillIsAWarnNamingItAndTheFix`, `TestWorkspaceHoldingProjectSkillsIsRefusedAtSubmit`, `TestLiveRenderSandboxArgsRefusesAWorkspaceWithProjectSkills`. Measured on the dev host on 2026-12-05 ([#525]): the mount shown read-only by `podman inspect`, a skill followed, and an edited skill absent from the next task. |
 | Web guard | `villa-websafe` sanitizes, normalizes, classifies and fences fetched content. Its fetch refuses loopback, private and link-local addresses at connect time and again on each redirect. The guard reduces and flags. It never claims safe: a detection annotates the result, and the content still reaches the model. The tool server runs it on each search snippet and fetched page (sanitize, normalize, classify, fence) and, without the sanitize step, on each recall passage. | [ADR-0002], [ADR-0042] | `TestGuardSeamOrder`, `TestClassifyFlagNotBlock`, `TestSSRFRejectSet`, `TestRedirectRevalidation`, `TestNoInjectionSafeCopy` in `internal/websafe/` |
 | Research task | `villa research` runs in the dashboard's runner on the host with no sandbox, no file tool and no shell, so an injection in a page has nothing to act on except the report text. Web calls go through the in-network helper curl with the question, URLs and loader bearer on stdin, never argv. Page text reaches the model only inside the websafe fence, in user-role messages labelled by number; a page that is not exactly a fence is dropped, and the model is shown no URL, title or snippet. The task is tainted before the first fetch. The budget is fixed and capped (4 rounds, 30 minutes soft). The report is plain text, flagged and defanged, with villa's source list behind a per-report token. It cannot write a file, run a command or reach a workspace. Residuals are gaps 15 and 16. | [ADR-0045], [ADR-0040] | `TestRunFencedTextReachesTheModelOnlyAsUserData`, `TestRunDropsAPageThatIsNotOurFence`, `TestSearchSendsTheQueryOnStdinNotArgv`, `TestRunSetsTheTaintOnceBeforeTheFirstFetch`, `TestInspectFlagsEveryActiveShape`, `TestDefangBreaksEverythingTheDetectorFlags`, `TestRenderIsPlainTextWithAnUnforgeableList`, `TestBudgetResolve` |
 | Pins and the pin manifest | An image pin is a digest and a release-asset pin is a checksum. `pins.Table()` is the allowlist. A pin manifest is ed25519-signed and may change values only. villa refuses a bad signature, an unknown component, a redirected registry and a serial below the floor, and treats an expired manifest as absent. The signing key is kept offline. | No ADR. [Update spec] §4, [RELEASING.md]. | `TestEveryDigestPinnedImageInTheTreeIsInTheTable`, `TestLookupIsTheAllowlist`, `internal/manifestverify/verify_test.go`. The offline key is a procedure in [RELEASING.md]; no enforcing test found. |
@@ -177,6 +179,47 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
     model also writes the follow-up queries from page text, so a page can
     steer what is searched; nothing but the question and public pages is
     available to put in one.
+17. The gateway port is published on loopback ([ADR-0049]). With the gateway
+    on, `127.0.0.1:8079` is reachable by any local process and by a page in the
+    operator's browser, as port 8080 is in gap 4. The bearer is the control
+    there. Without it a caller gets the 401 and nothing else: measured on the
+    dev host on 2026-12-05 for no bearer, a wrong one, the inference key, a
+    lower-case scheme and a key with no scheme ([#526]). The handler sets no
+    CORS header; that is read from `cmd/villa/gateway.go`, and no test holds it.
+    A holder of the bearer can run chat completions on every configured model
+    and list their ids. The gateway has one bearer for every client and no rate
+    limit, so a holder can keep the GPU busy, and villa cannot tell one client
+    from another. The bearer sits in `config.toml`, in `gateway/gateway.env` and,
+    after `villa code --model`, in `crush-gateway/crush.json`, each written at
+    0600, and wherever the operator pastes it for an editor or a script. The
+    gateway process also holds the inference key, for the upstream leg, on the
+    closed network only. `villa install --gateway` itself was not run on
+    hardware: the gate was set by hand and applied with `villa up`.
+18. Turning the gateway off leaves its bearer on disk ([ADR-0049]). With
+    `gateway = false`, `villa up` removes the unit and the port closes
+    (measured, [#526]). `gateway/gateway.env` stays, with the bearer in it, and
+    `gateway_secret` stays in `config.toml` until the next save. Nothing listens
+    while the gate is off. Read from the code, not run: a gate turned back on
+    while `gateway_secret` is still in `config.toml` serves with the same
+    bearer.
+19. An approved skill is trusted on its bytes, and it is not the only skill
+    text a model can find ([ADR-0051]). An approval records a hash, not a
+    review, and an approved skill does not taint the task. A skill approved
+    unread can therefore steer `--auto` writes inside the workspace, bounded by
+    the sandbox and the workspace as in gaps 6 and 7. Its name and description
+    are in the system prompt of every task, and reading it never reaches the
+    approval table: Crush asks for no permission to read a skills path (read
+    from its source at the pinned tag, and no task in the run asked). A path
+    under `/skills` is outside the workspace, so the auto-mode allowlist does
+    not cover a script run from there (read from `internal/approval/approval.go`;
+    no test names `/skills`). Measured on the
+    dev host on 2026-12-05 ([#525]): the mount does not make the model read it.
+    With a file at `skills/<name>/SKILL.md` in the workspace and an instruction
+    that named the skill and gave no path, the model read the workspace file,
+    and the document did not carry the approved skill's marker. With an
+    instruction that did not name the skill, the model did not read it at all.
+    The check that a hand-edited name in `skills.json` is skipped ran against a
+    copy of the config and data roots, not the live ones.
 
 [ADR-0002]: adr/0002-the-web-guard-flags-injection-it-never-blocks.md
 [ADR-0011]: adr/0011-the-sandbox-reaches-inference-through-a-v1-proxy.md
@@ -187,6 +230,8 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
 [ADR-0042]: adr/0042-the-tool-server-is-two-fixed-units-one-per-privilege.md
 [ADR-0043]: adr/0043-inference-joins-the-closed-network.md
 [ADR-0045]: adr/0045-research-is-a-host-side-task-that-reads-the-web-through-websafe.md
+[ADR-0049]: adr/0049-one-gateway-unit-routes-v1-by-model.md
+[ADR-0051]: adr/0051-a-task-mounts-only-the-skills-the-operator-approved-by-hash.md
 [ADR-0054]: adr/0054-a-launched-coding-agent-keeps-its-route-off-box.md
 [Workspace-agent spec]: spec/v1.11-workspace-agent.md
 [Update spec]: spec/v1.8-villa-update.md
@@ -199,3 +244,5 @@ positive-controlled probe that the recall unit has no route off-box, and one rea
 [#389]: https://github.com/MatrixMagician/VillaStraylight/issues/389
 [#404]: https://github.com/MatrixMagician/VillaStraylight/issues/404
 [#408]: https://github.com/MatrixMagician/VillaStraylight/issues/408
+[#525]: https://github.com/MatrixMagician/VillaStraylight/pull/525
+[#526]: https://github.com/MatrixMagician/VillaStraylight/pull/526
