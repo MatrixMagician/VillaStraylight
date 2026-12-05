@@ -131,7 +131,7 @@ writers that check the set fits:
 ```bash
 villa model resident ls              # primary + every slot, with port, unit and state
 villa model resident ls --json       # machine-readable, schema-versioned
-villa model resident add <model-id>  # fit-guard, allocate a port, auto-pull, start
+villa model resident add <model-id>  # fit-guard, allocate a port, auto-pull, start, prove
 villa model resident rm <model-id>   # drop the slot, regenerate, stop the orphan
 ```
 
@@ -145,10 +145,46 @@ is reused before the range grows.
 `rm` refuses the primary: it is not a resident slot, and changing it is
 `villa model swap <name>`.
 
-Both are transactional in the sense the rest of the stack is (ADR-0003): the prior
+Both run in the swap transaction every swap runs in (ADR-0015, ADR-0050): the prior
 config and unit files are captured before the first mutation and restored verbatim on
 any later failure, and a restore that could not itself complete is reported as
-incomplete rather than as a clean rollback.
+incomplete rather than as a clean rollback. Like every swap, each restarts the primary
+(`villa-llama`) and proves it resident on the GPU; `add` also proves the slot it
+started. A unit the change would stop or restart that is mid-request refuses the
+change; `--force` cuts the request instead.
+
+#### Saved layouts
+
+A layout is a named snapshot of the six fields that say which models are loaded:
+`model`, `quant`, `ctx`, `speculation`, `vision` and the whole `resident` list, each
+slot with its port (ADR-0050). It owns nothing else: not `tools_mode`, coding mode,
+`backend`, a port villa serves on or a secret.
+
+```bash
+villa layout save <name>    # record the live six fields (replaces a layout of that name)
+villa layout ls             # every layout; the live one marked active
+villa layout apply <name>   # switch in one transaction: fit, pull, restart, prove or roll back
+```
+
+The layouts live in `layouts.json` under the data root (`$XDG_DATA_HOME/villa/`),
+not in `config.toml`. A name is lowercase letters, digits and single hyphens. `save`
+reads the config under the stack lock, so a swap in flight is never recorded half done.
+
+`apply` refuses, with nothing written, a layout that does not fit as a whole: the
+primary is sized at its saved ctx, speculation and vision (under the live tools mode,
+which raises the ctx to the entry's `agent_ctx`, so a layout can fit with tools mode
+off and be refused with it on, and the refusal says so), then each slot is admitted
+in saved order. It also refuses a layout naming a model the catalog no longer carries,
+and refuses while coding mode is on (run `villa coding-mode exit` first). It never
+adjusts a saved value: a layout that fit when it was saved and no longer fits is
+refused, not shrunk. Otherwise it pulls missing weights, writes the six fields, stops
+the slots the layout drops, starts the ones it adds, restarts the primary, proves the
+primary and every slot it started, and rolls the whole layout back on any failure.
+
+`ls` marks a layout `active` when its six fields equal the live config's (an unset
+`speculation` equals `off`), and `unresolvable` when it names a model the catalog
+lacks. `villa backup` archives `layouts.json`; a restore replaces it whole, so a
+layout saved after the backup is lost.
 
 > A hand-edited `resident` block is untrusted input and fails closed. Two slots
 > sharing a host port, a slot claiming the primary's port, two slots slugging to the
@@ -413,7 +449,8 @@ villa config set model=qwen3.6-35b-a3b
 - `backend`: ROCm 10.0 is the only inference backend (ADR-0048), so there is no
   value to choose.
 - The `resident` array: a slot carries a port and a memory cost, so it is written
-  only by `villa model resident add` / `rm`, which check the fit first.
+  only by `villa model resident add` / `rm` and `villa layout apply`, which check the
+  fit first.
 - `speculation`: turning it on is a cutover, so it is written by
   `villa speculation set` (see [Speculation](#speculation)).
 - The workspace agent's keys: `tools_mode` is a cutover (`villa tools-mode enter` /

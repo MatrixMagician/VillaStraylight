@@ -110,15 +110,18 @@ func TestManifestV2MemoryEntryConsts(t *testing.T) {
 	}
 }
 
-// TestManifestSchemaVersionIsV6 asserts the manifest's own schema version is 6
-// (the #407 append-only bump: v6 adds the OPTIONAL catalog-local.json entry; a v5
-// villa would verify and then silently drop the unknown member, so it must fail
-// closed on a v6 backup, while v5 and older backups stay restorable because the gate
-// is m.SchemaVersion <= backupSchemaVersion). The earlier optional entries stay
-// present, v5's eval-baselines.json among them (#275).
-func TestManifestSchemaVersionIsV6(t *testing.T) {
-	if backupSchemaVersion != 6 {
-		t.Fatalf("backupSchemaVersion = %d, want 6 (#407 catalog-local.json entry)", backupSchemaVersion)
+// TestManifestSchemaVersionIsV7 asserts the manifest's own schema version is 7
+// (the #463 append-only bump: v7 adds the OPTIONAL layouts.json entry; a v6 villa
+// would verify and then silently drop the unknown member, so it must fail closed on
+// a v7 backup, while v6 and older backups stay restorable because the gate is
+// m.SchemaVersion <= backupSchemaVersion). The earlier optional entries stay present,
+// v6's catalog-local.json (#407) and v5's eval-baselines.json (#275) among them.
+func TestManifestSchemaVersionIsV7(t *testing.T) {
+	if backupSchemaVersion != 7 {
+		t.Fatalf("backupSchemaVersion = %d, want 7 (#463 layouts.json entry)", backupSchemaVersion)
+	}
+	if EntryLayouts != "layouts.json" {
+		t.Fatalf("EntryLayouts = %q, want layouts.json", EntryLayouts)
 	}
 	if EntryCatalogLocal != "catalog-local.json" {
 		t.Fatalf("EntryCatalogLocal = %q, want catalog-local.json", EntryCatalogLocal)

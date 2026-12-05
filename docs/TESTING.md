@@ -302,6 +302,17 @@ Invariants asserted this way:
   name is the exception: the frame saves `backend = "rocm"` and runs the proof even
   with no unit changed (`TestTransactAppliesARemovedBackendUnderTheProof`), and a
   failed proof keeps the old name (`TestTransactRemovedBackendRollbackKeepsTheOldName`).
+  The resident delta (ADR-0050, `internal/stackapply/transact_resident_test.go`): an
+  added slot is started and proven (`TestTransactStartsAndProvesAnAddedSlot`), a
+  dropped slot is stopped and its unit removed (`TestTransactStopsADroppedSlotAndRemovesItsUnit`),
+  a rollback removes the added unit, restores the dropped one and restarts what ran
+  (`TestTransactRollbackUndoesTheResidentDelta`), and a busy dropped slot refuses with
+  nothing written (`TestTransactRefusesABusyDroppedSlotWithNothingWritten`). The
+  resident verbs' own suite (`cmd/villa/model_resident_test.go`) runs on the real
+  `Transact` and the real `stackapply.Apply` over a fake host, and `villa layout
+  apply`'s Change is tested against a fake frame in `internal/layout/apply_test.go`,
+  down to a failed proof restoring all six fields and every unit byte for byte
+  (`TestApplyRollsBackEverySixFieldsAndEveryUnit`).
 - Block-before-side-effects (`cmd/villa/lifecycle_test.go`,
   `internal/install/flow_test.go`): when an upstream step fails (e.g. the model
   file cannot be resolved from the catalog), the flow must return the blocked

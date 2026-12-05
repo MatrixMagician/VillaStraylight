@@ -69,7 +69,19 @@ import (
 //     without the catalog, and the restored config would name a model no catalog
 //     carries. v5 and older backups stay restorable, and a backup of a host with no
 //     catalog-local.json records no entry.
-const backupSchemaVersion = 6
+//   - v7 (#463, ADR-0050): adds the OPTIONAL layouts.json entry (EntryLayouts, the
+//     saved model layouts `villa layout save` writes under the data root). No new
+//     manifest field: the file carries its own schema_version, which layout.Load
+//     checks. The bump is REQUIRED for the reason v5 gives: a v6 villa would verify
+//     the member and then drop it, reporting a restore that lost every layout as a
+//     success. v6 and older backups stay restorable, and a backup of a host that never
+//     saved a layout records no entry.
+const backupSchemaVersion = 7
+
+// schemaAccepted is the manifest schema gate, newest being the newest schema the
+// reading villa knows: an unreadable (<= 0) or newer schema is refused, every older
+// one is accepted. Backup's skew check and Restore's read share it.
+func schemaAccepted(v, newest int) bool { return v > 0 && v <= newest }
 
 // Archive entry names (the deterministic outer-tar layout). manifest.json
 // is FIRST so a reader parses the manifest before validating the rest. The bench
@@ -117,6 +129,12 @@ const (
 	// config, so a catalog_path elsewhere on disk stays the operator's to back up.
 	// Restore replaces the file verbatim, before the stack is restarted.
 	EntryCatalogLocal = "catalog-local.json"
+	// EntryLayouts is the OPTIONAL saved model layouts (ADR-0050): layouts.json under
+	// the villa data root, written by `villa layout save`. It is ungated and archived
+	// whenever the file exists. Restore replaces it verbatim, so a layout saved after
+	// the backup is lost; the restored config.toml's own model fields come from
+	// config.toml, not from here.
+	EntryLayouts = "layouts.json"
 )
 
 // EntryChecksum is one archive member's name and its lowercase-hex SHA-256

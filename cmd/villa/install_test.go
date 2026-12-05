@@ -125,7 +125,7 @@ func TestInstallRegistered(t *testing.T) {
 }
 
 // TestWriteUnitTextIsAtomic is #238 part 2: writeUnitText (the rollback restore
-// shared by install's Rollback and model_resident's applyResidentChange) must go
+// used by install's Rollback) must go
 // through pathsafe.WriteFileAtomic like every other state write, not a plain
 // os.WriteFile whose crash mid-write leaves a truncated Quadlet unit. It writes
 // byte-identical content and leaves no "*.tmp" remnant behind.

@@ -3,7 +3,7 @@ package dashboard
 // api_resident_test.go guards the dashboard's two resident-set mutations (#466):
 // POST /api/models/resident and POST /api/models/resident/{id}/remove. The handlers
 // add no admission or busy logic of their own, so these tests pin what they DO own:
-// the guard, the stack lock, the status mapping and that a refusal reaches the
+// the guard, swapMu, the status mapping and that a refusal reaches the
 // operator intact.
 
 import (
@@ -12,8 +12,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/MatrixMagician/VillaStraylight/internal/stacklock"
 )
 
 // residentServer builds a server whose resident seams record their calls.
@@ -57,6 +55,8 @@ func TestResidentAddMapsEachOutcomeToItsStatus(t *testing.T) {
 		{"unknown id", ResidentResult{Outcome: OutcomeUnknown, Reason: "unknown model"}, http.StatusNotFound},
 		{"refused", ResidentResult{Outcome: OutcomeRefused, Model: "m", Reason: "exceeds envelope"}, http.StatusUnprocessableEntity},
 		{"failed", ResidentResult{Outcome: OutcomeFailed, Model: "m", Reason: "start failed"}, http.StatusInternalServerError},
+		// The seam's frame could not take the stack lock: a CLI verb holds it.
+		{"conflict", ResidentResult{Outcome: OutcomeConflict, Model: "m", Reason: "another stack change is in progress"}, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got string
@@ -195,52 +195,6 @@ func TestResidentRoutesAnswer503WhenNotWired(t *testing.T) {
 			t.Errorf("%s: code = %d, want 503", tc.path, rec.Code)
 		}
 	}
-}
-
-// TestResidentChangeRefusesWhileTheStackLockIsHeld: the handlers take the stack lock
-// (ADR-0010) non-blocking, so a CLI verb mid-mutation yields a 409 and the seam never
-// runs.
-func TestResidentChangeRefusesWhileTheStackLockIsHeld(t *testing.T) {
-	called := false
-	srv := residentServer(t,
-		func(string) ResidentResult { called = true; return ResidentResult{} },
-		func(string, bool) ResidentResult { called = true; return ResidentResult{} })
-
-	path, err := stackLockPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	held, err := stacklock.TryAcquire(path)
-	if err != nil {
-		t.Fatalf("hold the lock: %v", err)
-	}
-	defer func() { _ = held.Release() }()
-
-	for _, tc := range []struct{ path, body string }{
-		{"/api/models/resident", `{"model":"m"}`},
-		{"/api/models/resident/m/remove", `{}`},
-	} {
-		rec := serve(srv, residentPost(tc.path, tc.body))
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"outcome":"conflict"`) {
-			t.Errorf("%s: code=%d body=%s", tc.path, rec.Code, rec.Body.String())
-		}
-	}
-	if called {
-		t.Error("a change ran while another process held the stack lock")
-	}
-}
-
-// TestResidentChangeReleasesTheStackLock: the lock is free again once a change ends,
-// whatever its outcome, so one refusal does not wedge the next request.
-func TestResidentChangeReleasesTheStackLock(t *testing.T) {
-	srv := residentServer(t, func(string) ResidentResult { return ResidentResult{Outcome: OutcomeRefused} }, nil)
-	serve(srv, residentPost("/api/models/resident", `{"model":"m"}`))
-	path, _ := stackLockPath()
-	l, err := stacklock.TryAcquire(path)
-	if err != nil {
-		t.Fatalf("the lock was still held after the request: %v", err)
-	}
-	_ = l.Release()
 }
 
 // TestModelsListCarriesTheAdmitVerdictAndSchema: GET /api/models gains the per-model

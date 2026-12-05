@@ -7,6 +7,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/dashboard"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/recommend"
+	"github.com/MatrixMagician/VillaStraylight/internal/stacklock"
 )
 
 const gibBytes = uint64(1) << 30
@@ -40,8 +43,8 @@ func TestDashboardResidentAddIsTheCLIsAdd(t *testing.T) {
 	if len(rec.saved) != 1 || len(rec.saved[0].Resident) != 1 || rec.saved[0].Resident[0].Model != testCandidate {
 		t.Errorf("persisted = %+v, want the one new slot", rec.saved)
 	}
-	if !contains(rec.started, mustUnit(t, testCandidate)+".service") {
-		t.Errorf("started = %v, want the new slot's unit", rec.started)
+	if !contains(rec.restarted, mustUnit(t, testCandidate)+".service") {
+		t.Errorf("restarted = %v, want the new slot started", rec.restarted)
 	}
 }
 
@@ -232,6 +235,38 @@ func TestResidentPreviewAgreesWithTheAddItPreviews(t *testing.T) {
 		default:
 			t.Errorf("weight %d: preview = %+v", weight, pv)
 		}
+	}
+}
+
+// TestDashboardResidentChangeIsAConflictWhileTheStackLockIsHeld: the dashboard's frame
+// takes the stack lock non-blocking (ADR-0010), so a change while a CLI verb holds it
+// answers conflict and writes nothing, and the lock is free again for the next one.
+func TestDashboardResidentChangeIsAConflictWhileTheStackLockIsHeld(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "villa"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held, err := stacklock.Acquire(filepath.Join(dir, "villa", stacklock.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := residentWithSlot(t, busyguard.Verdict{})
+	add, rm, rec := f.seams()
+	if res := add("third-model"); res.Outcome != dashboard.OutcomeConflict {
+		t.Errorf("add while the lock is held = %+v, want conflict", res)
+	}
+	if res := rm(testCandidate, false); res.Outcome != dashboard.OutcomeConflict {
+		t.Errorf("remove while the lock is held = %+v, want conflict", res)
+	}
+	if rec.mutated() {
+		t.Errorf("a change ran while another process held the stack lock: %+v", rec)
+	}
+	if err := held.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if res := rm(testCandidate, false); res.Outcome != dashboard.OutcomeRemoved {
+		t.Errorf("remove once the lock is free = %+v, want removed", res)
 	}
 }
 

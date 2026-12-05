@@ -40,7 +40,7 @@ func catalogInput(t *testing.T, arch, prior []byte) (*recDeps, RestoreInput) {
 }
 
 // TestBackupArchivesTheManagedCatalog: an offered catalog-local.json is the LAST
-// member (registry order), checksummed, under manifest schema 6; an absent file is
+// member (registry order), checksummed, under the current manifest schema; an absent file is
 // skipped like any optional entry, so a host that never added a model archives
 // exactly what it did before.
 func TestBackupArchivesTheManagedCatalog(t *testing.T) {
@@ -60,8 +60,8 @@ func TestBackupArchivesTheManagedCatalog(t *testing.T) {
 		t.Fatalf("catalog-local.json must be the last member (registry order), got %v", names)
 	}
 	m := manifestFromArchive(t, out.Bytes())
-	if m.SchemaVersion != 6 {
-		t.Fatalf("manifest schema = %d, want 6", m.SchemaVersion)
+	if m.SchemaVersion != backupSchemaVersion {
+		t.Fatalf("manifest schema = %d, want %d", m.SchemaVersion, backupSchemaVersion)
 	}
 	var recorded bool
 	for _, e := range m.Entries {
