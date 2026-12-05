@@ -589,6 +589,13 @@ type Deps struct {
 	// Unknown, rather than a nil field silently producing a row that looks answered.
 	Services []Service
 
+	// ResidentHealth probes one resident slot on its own loopback port (ADR-0050:
+	// layouts make slots first-class). A slot is not in Services, because the slot set
+	// is config, not a fixed list; the rendered-rows fold matches each rendered slot
+	// unit to its cfg.Resident entry and asks this seam. A nil seam reports
+	// HealthUnknown, the typed Unknown, never a fabricated ready.
+	ResidentHealth func(cfg config.VillaConfig, r config.ResidentModel) HealthState
+
 	// ReadRecallState is the READ-ONLY recall-state.json seam, wired in
 	// liveStatusDeps over recall.Load (fail-closed). It returns a pointer to the
 	// loaded (possibly zero/empty) State, or nil when the store is unreadable
@@ -882,6 +889,9 @@ func Run(d Deps) Report {
 			// nothing: reporting Unknown is honest, and omitting the row would hide a
 			// running service from the operator.
 			svc = Service{Unit: unit, Kind: Managed}
+			if r, isSlot := residentFor(cfg, unit); isSlot && d.ResidentHealth != nil {
+				svc.Probe = func(c config.VillaConfig) HealthState { return d.ResidentHealth(c, r) }
+			}
 		}
 		report.Services = append(report.Services, row(svc))
 	}
@@ -898,6 +908,17 @@ func Run(d Deps) Report {
 
 	report.Overall = Aggregate(report).String()
 	return report
+}
+
+// residentFor returns the cfg.Resident entry a rendered resident unit serves.
+func residentFor(cfg config.VillaConfig, unit string) (config.ResidentModel, bool) {
+	for _, r := range cfg.Resident {
+		name, err := orchestrate.ResidentUnitName(r.Model)
+		if err == nil && name+".service" == unit {
+			return r, true
+		}
+	}
+	return config.ResidentModel{}, false
 }
 
 // memoryInfo assembles the Report's Memory section from the configured embedding

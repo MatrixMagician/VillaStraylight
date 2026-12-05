@@ -308,7 +308,8 @@ func liveStatusDeps() (*status.Deps, error) {
 		// Every managed service gets its OWN probe. Borrowing the inference
 		// endpoint's health probe for a managed service was a real false-green: a
 		// healthy chat model made a down vector store read as ready.
-		Services: liveStatusServices(),
+		Services:       liveStatusServices(),
+		ResidentHealth: liveResidentHealth,
 		// Live tok/s: the SAME /metrics + /slots reads the dashboard's Performance
 		// panel uses — no new scraper. nil on a failed/absent /metrics scrape or an
 		// idle server, so the figure is omitted (typed-Unknown), NEVER a fabricated 0.
@@ -758,7 +759,19 @@ func liveDashboardHealth(cfg config.VillaConfig) status.HealthState {
 // not ready — Unknown, never down), any other code → down, no answer →
 // unansweredHealth. The client bounds the time and the body.
 func liveHealthProbe(cfg config.VillaConfig) status.HealthState {
-	code, err := inferenceClient(cfg).Health(context.Background())
+	return clientHealth(inferenceClient(cfg))
+}
+
+// liveResidentHealth is liveHealthProbe for one resident slot, on the slot's own
+// loopback port through the one inference client (ADR-0014, ADR-0050). It maps the
+// same way: a slot asked on its own port that does not answer is down.
+func liveResidentHealth(cfg config.VillaConfig, r config.ResidentModel) status.HealthState {
+	return clientHealth(residentClient(cfg, r))
+}
+
+// clientHealth maps one GET /health to a status.HealthState.
+func clientHealth(c inference.Client) status.HealthState {
+	code, err := c.Health(context.Background())
 	if err != nil {
 		return unansweredHealth[installServiceName]
 	}
