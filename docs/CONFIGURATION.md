@@ -86,6 +86,9 @@ chat_port = 3000
 | `tool_server` | bool | _(absent -> false)_ | The tool server's gate (`subsystem.ToolServer`, ADR-0042). Written by `villa install --tool-server`, which also raises `tools_mode`; nothing on the command line turns it off, and it is never self-healed. With it on, the render appends `villa-tools-web` (when web search is on) and `villa-tools-recall` (when memory is on), and Open WebUI registers each as a model-callable tool. See [The tool server](#the-tool-server). |
 | `tool_web_secret` | string | _(generated with the gate)_ | The bearer `villa-tools-web` requires of Open WebUI, generated once by `villa install --tool-server` or the next stack apply and reused verbatim after. It reaches the unit and Open WebUI only through 0600 files under `~/.config/villa/tools/`, never a 0644 unit. Omitted from the file while `tool_server` is off; never logged. |
 | `tool_recall_secret` | string | _(generated with the gate)_ | The same, for `villa-tools-recall`. It is a separate value from `tool_web_secret`, so the unit that parses untrusted pages never holds the key to the recall index. |
+| `gateway` | bool | _(absent -> false)_ | The gateway's gate (`subsystem.Gateway`, ADR-0049). Written by `villa install --gateway`; nothing on the command line turns it off, and it is never self-healed. With it on, the render appends `villa-gateway`, the one loopback `/v1` endpoint that routes by the request's `model` to the primary and every resident model. See [The gateway](#the-gateway). |
+| `gateway_secret` | string | _(generated with the gate)_ | The gateway's own bearer, generated once by `villa install --gateway` or the next stack apply and reused verbatim after. It is a separate value from `inference_secret`: the inference key opens `/slots`, `/props` and `/metrics` on every unit's published port, and a client villa did not launch should hold a key that opens two routes. It reaches the unit only through `~/.config/villa/gateway/gateway.env` (0600), never a 0644 unit. Omitted from the file while `gateway` is off; never logged. |
+| `gateway_port` | int | _(absent -> 8079)_ | The host loopback port the gateway publishes on, 1-65535. The default sits below the first resident slot's port (8081), so the slot allocator cannot reach it; a hand-edited value in the slots' range is skipped by `villa model resident add`, and a config that gives a slot or the primary the same port is refused at render. Omitted from the file while `gateway` is off. |
 
 ### The resident set
 
@@ -379,6 +382,61 @@ was not shown, and the two-account run is by hand (see
 finding is a PASS for a fresh PASS, a BLOCK-class FAIL for a fresh FAIL, and a WARN for a
 fresh REJECT or a stale, absent or unreadable record (24 hours is fresh).
 
+### The gateway
+
+`villa install --gateway` renders one more unit, `villa-gateway` (#462, ADR-0049): a single
+loopback `/v1` endpoint for a client that is not Open WebUI, an editor or a script, that would
+otherwise have to be pointed at one model's port. It needs nothing else on.
+
+| Key | Type | Default | Written by | Read by |
+|-----|------|---------|------------|---------|
+| `gateway` | bool | `false` | `villa install --gateway` | the render, the stack apply's heal, `villa status` (the `villa-gateway.service` row), `villa doctor` (`networks`; `orphan-units` when off until `villa up` removes the unit), `villa code --model` |
+| `gateway_secret` | string | generated | `villa install --gateway`, or the next stack apply | the heal, which writes `gateway.env` |
+| `gateway_port` | int | `8079` | by hand | the render, the resident verbs' port allocator |
+
+The unit answers `POST /v1/chat/completions` and `GET /v1/models` and nothing else, the two
+routes `villa-inferproxy` forwards, and every request needs `Authorization: Bearer
+<gateway_secret>`. A request without it is a `401` before anything else is decided. With it:
+
+- The chat completion goes to the unit that serves the request's `model`. Each id is
+  answered in two spellings, the catalog id and the `villa-` prefixed one `villa code` sends,
+  and nothing is stripped or guessed at request time. An id the table does not hold, or no
+  `model` at all, is a `404` whose body lists the configured ids. There is no fallback to the
+  primary.
+- The model list is answered from the table with no upstream call.
+- Any other route is a `403`, a body over 4 MiB a `413`, and a model whose unit is stopped a
+  `502`: the table says what is configured, not what is running.
+- The real `LLAMA_API_KEY` is injected on the upstream leg and the inbound bearer is dropped,
+  so the inference key never leaves the unit.
+
+The table is rendered into the unit as one `--route <id>=<unit>` argument per model: the
+served model (the coder model in swap-residency coding mode, otherwise the chat model) to
+`villa-llama`, then each `[[resident]]` entry to its own unit, so `villa model resident add`
+and `rm` rewrite the unit and restart the gateway when it is running (as they restart Open
+WebUI), and a model swap that changes the served model does too. A request streaming through
+the gateway is cut at that moment. A model id with a character outside `[A-Za-z0-9._-]`, or
+one two entries would answer to, is refused at render.
+
+The unit runs the host `villa` binary, bind-mounted read-only, in the distroless image
+`villa-websafe` already pins, as `villa gateway-serve` (a hidden verb), so it adds no image or
+pin. It joins `villa-closed.network` and nothing else and publishes one loopback port
+(`127.0.0.1:<gateway_port>`, onto its container port 8094). A task in the workspace agent
+stays on `villa-inferproxy` and the primary; Open WebUI keeps its own endpoint list.
+
+To turn the gateway off, set `gateway = false` and run `villa up`; the apply stops and
+removes the unit. `gateway.env` is left in place, with no secret in any rendered unit.
+
+`villa code --model <id>` launches Crush against the gateway instead of `villa-llama`
+directly, on that model. The id is the catalog id of the served model or a resident one, bare
+or `villa-` prefixed. It is Crush-only, and a model the gateway does not route is refused with
+the ids that work. The gateway's `crush.json` is a file of its own,
+`~/.config/villa/crush-gateway/crush.json`, which Crush reads through `CRUSH_GLOBAL_CONFIG`,
+so your own `~/.config/crush/crush.json` is neither read nor written by it. Following
+the rule that governs your own `crush.json` (ADR-0019), villa rewrites that file only when the
+sole differences are values it derives from `config.toml` (the bearer, the URL, the model list
+and selection, `request_timeout`), after keeping `crush.json.bak`; any other edit is reported
+as drift and never written over.
+
 ### Inspecting and editing the config
 
 `villa config show` and `villa config set` read and write `config.toml` safely:
@@ -593,6 +651,15 @@ network each, one `EnvironmentFile=` and no `PublishPort=`; the recall unit adds
 both bearers, so it lives in the 0600 file only. If no other group already rendered it, the
 trailing `ENABLE_PERSISTENT_CONFIG=False` is rendered, because the connection list is a
 persistent config value that Open WebUI would otherwise seed once and then ignore.
+
+**Gateway (`gateway = true`).** `villa-gateway` runs
+`/usr/local/bin/villa gateway-serve --host 0.0.0.0 --port 8094 --route <id>=<unit> ...` (one
+`--route` per model, the served model first) from the `villa-websafe` base image with the host
+binary mounted `:ro,z`, `Network=villa-closed.network` and one
+`PublishPort=127.0.0.1:<gateway_port>:8094`. It reads two `EnvironmentFile=` entries: the
+inference unit's own (`LLAMA_API_KEY`, for the upstream leg) and
+`~/.config/villa/gateway/gateway.env` (`VILLA_GATEWAY_KEY`, the bearer it requires). Neither
+value is in the 0644 unit.
 
 **Voice (`voice_enabled = true`).** `villa-stt` runs `whisper-server` v1.9.6 built on
 ROCm 10.0 by villa (`localhost/villa-stt:v1.9.6@sha256:…`, `build/whisper`, ADR-0052;

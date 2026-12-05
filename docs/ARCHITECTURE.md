@@ -144,6 +144,8 @@ graph TD
     taskrun -.podman run --runtime=krun.-> sandbox["villa-task-&lt;id&gt; microVM<br/>villa sandbox-bridge → crush server"]
     sandbox -.villa-sandbox network.-> inferproxy["villa-inferproxy<br/>forwards 2 routes only, injects the real<br/>LLAMA_API_KEY bearer (GHSA-gvp9, ADR-0011)"]
     inferproxy -.villa-closed.network.-> llama
+    gateway["villa-gateway<br/>routes /v1 by the request's model, own bearer,<br/>loopback publish (ADR-0049)"] -.villa-closed.network.-> llama
+    gateway -.villa-closed.network, per resident model.-> resident["villa-llama-&lt;slug&gt;"]
     stackapply["internal/stackapply<br/>the one stack apply (ADR-0013)"] --> catalog
     stackapply -.catalog.Image → ImageServe.-> orchestrate
     orchestrate -.image.container.tmpl, ImageServerArgs + ImageGPUAccess from the seam.-> image["villa-image<br/>sd-server (stable-diffusion.cpp, ROCm 10.0, villa-built)<br/>eager-loaded, proven by inference.ImageOffloadVerdict (ADR-0032, ADR-0052)"]
@@ -259,7 +261,12 @@ emits through its `Emit` seam.
    0600 env file for their bearer; Open WebUI's one extra `EnvironmentFile=` carries
    both bearers in the `TOOL_SERVER_CONNECTIONS` line it registers them from. The stack
    apply's heal generates the bearers and writes those files and the recall scope
-   file before it renders (ADR-0042).
+   file before it renders (ADR-0042). With `gateway` on, `villa-gateway` renders after
+   the tool units: one loopback `/v1` endpoint that routes by the request's `model` to
+   the primary (the served model) and each resident slot, from a table rendered into
+   its `Exec=`. It joins the closed network only, takes its own bearer
+   (`gateway_secret`, never the inference key) from a 0600 env file and injects the real
+   key upstream; the resident verbs restart it when the table changes (ADR-0049).
 6. **Reconcile**: `orchestrate.Reconcile(units, unitDir)` (pure) does a sha256
    render-vs-disk diff, classifying each unit Changed or Unchanged. An empty Changed
    slice is a true no-op, which is what makes the apply idempotent.
