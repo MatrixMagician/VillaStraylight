@@ -2,6 +2,7 @@ package stackapply
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -123,6 +124,40 @@ func TestTransactRollbackUndoesTheResidentDelta(t *testing.T) {
 		"restart:"+smallSvc, "restart:villa-llama.service")
 	if last := f.saved[len(f.saved)-1]; !reflect.DeepEqual(last, f.prior) {
 		t.Errorf("rollback must re-save the prior config, saved %+v", last)
+	}
+}
+
+// TestTransactRollbackClearsTheFailedStateOfAnAddedSlot: a slot the cutover started and
+// the rollback removed leaves a not-found unit that systemd still lists as failed (a
+// start that died on a taken port, say), so the rollback resets that service after the
+// reload. A slot that was never started has no state to clear, and a reset that fails
+// is cosmetic: it never turns a clean rollback into an incomplete one.
+func TestTransactRollbackClearsTheFailedStateOfAnAddedSlot(t *testing.T) {
+	f := newTxFake()
+	f.changed = []string{"villa-llama.container", bigUnit}
+	f.states = map[string]string{bigSvc: "inactive"}
+	d := residentDeps(f, map[string]string{"big": prove.StatusFail})
+	d.ResetFailed = func(svc string) error {
+		f.calls = append(f.calls, "reset-failed:"+svc)
+		return errors.New("systemctl exploded")
+	}
+	o := Transact(d, withResident(slotBig))
+	if !o.RolledBack || strings.Contains(o.Reason, "did not fully complete") {
+		t.Fatalf("Outcome = %+v, want a clean rollback even when the reset fails", o)
+	}
+	iRemove, iReload, iReset := -1, -1, -1
+	for i, c := range f.calls {
+		switch c {
+		case "remove:" + bigUnit:
+			iRemove = i
+		case "reset-failed:" + bigSvc:
+			iReset = i
+		case "reload":
+			iReload = i
+		}
+	}
+	if iReset < 0 || iReset < iRemove || iReset < iReload {
+		t.Errorf("reset-failed must follow the unit removal and the reload, calls %v", f.calls)
 	}
 }
 

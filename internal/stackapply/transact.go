@@ -72,6 +72,11 @@ type TxDeps struct {
 	Stop func(service string) error
 	// RemoveUnit removes one unit file by name; an absent file is not an error.
 	RemoveUnit func(name string) error
+	// ResetFailed clears a service's failed state (`systemctl --user reset-failed`).
+	// A rollback calls it for each added slot it started and removed, because systemd
+	// keeps listing the removed unit as `not-found failed` until it next starts. The
+	// reset is cosmetic: an error is dropped, and nil skips it.
+	ResetFailed func(service string) error
 	// Busy reads the served unit's /slots (through the inference client, ADR-0014) for
 	// the config the transaction is about to change, and says whether it is
 	// mid-request (#461). nil skips the guard.
@@ -198,6 +203,13 @@ func Transact(d TxDeps, change Change) Outcome {
 		}
 		if err := d.DaemonReload(); err != nil {
 			fails = append(fails, "DaemonReload failed: "+err.Error())
+		}
+		if d.ResetFailed != nil {
+			for _, s := range delta.added {
+				if slices.Contains(restarted, s.service) {
+					_ = d.ResetFailed(s.service)
+				}
+			}
 		}
 		for _, svc := range restarted {
 			if delta.adds(svc) {
