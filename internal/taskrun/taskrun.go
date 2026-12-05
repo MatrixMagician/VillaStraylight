@@ -58,8 +58,13 @@ type Deps struct {
 	// KillByName kills a container recovery found still running.
 	KillByName func(name string) error
 	// RenderArgs renders the podman arguments for one task (orchestrate.RenderSandboxRun
-	// behind the pin resolver).
-	RenderArgs func(cfg config.VillaConfig, workspace, id string) ([]string, error)
+	// behind the pin resolver). skillsDir is the staged directory of approved skills
+	// StageSkills returned, empty when there is none.
+	RenderArgs func(cfg config.VillaConfig, workspace, id, skillsDir string) ([]string, error)
+	// StageSkills stages the skills the operator approved for one task (ADR-0051):
+	// each is copied beside the task record and mounted only if the copy hashes to
+	// the approval. Nil stages nothing. An error refuses the task.
+	StageSkills func(taskID string) (SkillStaging, error)
 	// Registered resolves a workspace path against the config's grant list.
 	Registered func(cfg config.VillaConfig, path string) (string, bool)
 	ToolsOn    func(cfg config.VillaConfig) bool
@@ -83,6 +88,18 @@ type Deps struct {
 	Token func() (string, error)
 	Now   func() time.Time
 	Rand  io.Reader
+}
+
+// SkillStaging is what StageSkills made of the approved skills for one task.
+type SkillStaging struct {
+	// Dir is the absolute staged directory to mount read-only, empty when no
+	// skill was mounted.
+	Dir string
+	// Mounted is what the task is given, with the hash read over the staged bytes.
+	Mounted []taskstore.SkillRef
+	// Skipped is one line per approved skill the task was not given, name first,
+	// then why. Each is narrated into the task log.
+	Skipped []string
 }
 
 // WebDeps is what a research task reaches the world through. cmd/villa binds each
@@ -329,6 +346,13 @@ func (r *Runner) admit(t taskstore.Task, refusal, warn string, now time.Time) (t
 func (r *Runner) Taint(id string, source approval.Taint) error {
 	_, _, err := r.d.Store.SetTaint(id, source, r.d.Now())
 	return err
+}
+
+func (r *Runner) stageSkills(id string) (SkillStaging, error) {
+	if r.d.StageSkills == nil {
+		return SkillStaging{}, nil
+	}
+	return r.d.StageSkills(id)
 }
 
 func (r *Runner) projectSkills(ws string) []string {

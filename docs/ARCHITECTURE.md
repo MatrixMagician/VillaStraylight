@@ -395,7 +395,10 @@ dashboard service drives rather than reads:
 2. **Refuse or queue**: the runner refuses, as a record in state `refused`, an
    unregistered workspace, tools mode off, or a confident `PRE-09` FAIL; otherwise
    the task is `queued`. One task runs at a time, globally.
-3. **Run**: the runner renders the sandbox arguments through
+3. **Run**: the runner first stages the skills the operator approved
+   (`villa skill approve`, ADR-0051): each is copied beside the task record, the
+   copy is hashed against `skills.json`, and only a match is mounted read-only at
+   `/skills`; a skill that changed is left out and named in the log. Then it renders the sandbox arguments through
    `orchestrate.RenderSandboxRun` (the effective sandbox image resolved through
    `pinresolve`, the running `villa` binary and the pinned Crush bind-mounted
    read-only), launches `podman run --runtime=krun`, and waits for the bridge's

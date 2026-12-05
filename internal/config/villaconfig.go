@@ -539,6 +539,17 @@ func Path() (string, error) {
 	return filepath.Join(dir, "config.toml"), nil
 }
 
+// SkillsDir is the directory approved skills live in, $XDG_CONFIG_HOME/villa/skills
+// (ADR-0051). Each skill is one subdirectory holding a SKILL.md. Only a workspace
+// task reads it; `villa code` keeps Crush's own host directories.
+func SkillsDir() (string, error) {
+	dir, err := villaConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "skills"), nil
+}
+
 // LocalCatalogFile is the file name of the external catalog villa itself manages
 // (ADR-0041): `villa catalog add` creates it when no catalog_path names one.
 const LocalCatalogFile = "catalog-local.json"

@@ -53,12 +53,14 @@ const auditTimeout = 5 * time.Minute
 // inference client the dashboard already scrapes through (ADR-0014), so the audit
 // talks to the exact server the status row reports on, with its key.
 func liveTaskRunDeps(ctx context.Context, inf inference.Client) taskrun.Deps {
+	store := taskstore.New(pathsafe.DataRoot())
 	return taskrun.Deps{
-		Store:      taskstore.New(pathsafe.DataRoot()),
-		LoadConfig: config.LoadVilla,
-		Launch:     liveLaunchSandbox,
-		KillByName: func(name string) error { return liveKillContainer(ctx, name) },
-		RenderArgs: liveRenderSandboxArgs,
+		Store:       store,
+		LoadConfig:  config.LoadVilla,
+		Launch:      liveLaunchSandbox,
+		KillByName:  func(name string) error { return liveKillContainer(ctx, name) },
+		RenderArgs:  liveRenderSandboxArgs,
+		StageSkills: liveStageSkills(store),
 		Registered: func(cfg config.VillaConfig, path string) (string, bool) {
 			return workspace.Registered(cfg, path, liveWorkspaceDeps())
 		},
@@ -107,7 +109,7 @@ func liveSandboxImage() string {
 // registration, and config.toml is hand-editable. This is the actual
 // launch — Submit's Registered lookup at task-creation time only confirms
 // list membership.
-func liveRenderSandboxArgs(cfg config.VillaConfig, ws, id string) ([]string, error) {
+func liveRenderSandboxArgs(cfg config.VillaConfig, ws, id, skillsDir string) ([]string, error) {
 	if err := workspace.CheckGrant(ws, liveWorkspaceDeps()); err != nil {
 		return nil, err
 	}
@@ -128,6 +130,7 @@ func liveRenderSandboxArgs(cfg config.VillaConfig, ws, id string) ([]string, err
 		TaskID:        id,
 		HostVillaPath: self,
 		CrushPath:     agentBinPath(),
+		SkillsDir:     skillsDir,
 	})
 }
 

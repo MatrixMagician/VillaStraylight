@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "name": "fresh",
+      "verdict": "unapproved"
+    },
+    {
+      "name": "jq",
+      "verdict": "refused",
+      "reason": "skill name \"jq\" is one of Crush's embedded skills, which every task hides; pick another name"
+    },
+    {
+      "name": "notes",
+      "verdict": "approved"
+    },
+    {
+      "name": "other",
+      "verdict": "changed"
+    }
+  ]
+}
