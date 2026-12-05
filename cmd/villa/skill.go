@@ -108,6 +108,16 @@ func liveOpenSkillAt(dir string) func(string) (fs.FS, error) {
 	}
 }
 
+// liveDoctorSkills is doctor's ApprovedSkills seam: the same fold `villa skill ls`
+// prints, over the real skills directory and skills.json.
+func liveDoctorSkills() ([]skill.Status, error) {
+	st, err := liveLoadSkills()
+	if err != nil {
+		return nil, fmt.Errorf("read skills.json: %w", err)
+	}
+	return skill.Statuses(liveSkillListDeps(), st)
+}
+
 // newSkill builds the `villa skill` noun.
 func newSkill() *cobra.Command {
 	c := &cobra.Command{
