@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # One gateway unit routes /v1 by model
@@ -89,7 +89,7 @@ each unit's loopback port.
   process with task running, and every dashboard restart (`make dev-deploy`, an
   update) would cut them.
 
-## Recommended decision
+## Decision
 
 Option B, with these terms.
 
@@ -155,7 +155,7 @@ Option B, with these terms.
   reads the rendered units (ADR-0036).
 - The published loopback port is reachable by any local process. The bearer is the
   control, as the inference key is on port 8080 (ADR-0043, residuals).
-- CONTEXT.md gains the term "gateway" on acceptance.
+- CONTEXT.md gains the term "gateway".
 
 ## Acceptance plan
 
@@ -176,9 +176,17 @@ Test-first, each test red before its code.
    the gateway, an unknown id answered with the 404, and `villa doctor` green. The run
    is recorded in the pull request.
 
-## Open question for the operator
+## Questions settled
 
-Should the gateway take its own bearer, as recommended, or the inference key? The
-inference key needs no new secret, no new environment file and no second healed
-value in `crush.json`. It also gives every gateway client the full surface of every
-inference unit on loopback.
+**The gateway's bearer.** The proposal asked whether the gateway takes its own bearer
+or the inference key. The operator answered on 2026-12-05.
+
+- Its own bearer, `gateway_secret` (chosen). It costs a new secret, a new 0600
+  environment file and a second healed value in `crush.json`. A gateway client then
+  holds a key that opens the gateway's two routes and nothing else.
+- The inference key. It needs no new secret, no new environment file and no second
+  healed value in `crush.json`. Rejected: it gives every gateway client the full
+  surface of every inference unit on loopback, `/slots`, `/props` and `/metrics`
+  included.
+
+Accepted on 2026-12-05 by operator approval.

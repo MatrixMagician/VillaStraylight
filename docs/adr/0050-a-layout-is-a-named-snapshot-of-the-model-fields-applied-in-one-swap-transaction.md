@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A layout is a named snapshot of the model fields, applied in one swap transaction
@@ -78,7 +78,7 @@ leaves the absent ones.
   and restore a secret that has since been regenerated.
 - It makes a layout a second backup, and `villa backup` already owns that (ADR-0020).
 
-## Recommended decision
+## Decision
 
 Option A, with these terms.
 
@@ -149,7 +149,7 @@ CONTEXT.md already defines "the stack" as the set of running services and "stack
 apply" as turning a config into Quadlet units. `villa stack apply <name>` would give
 that term a second meaning. The issue's own subtitle says "a whole model layout", so
 the verbs are `villa layout save`, `villa layout apply` and `villa layout ls`, and
-CONTEXT.md gains "layout" on acceptance.
+CONTEXT.md gains the term "layout".
 
 ## Consequences
 
@@ -198,9 +198,23 @@ Test-first, each test red before its code.
    them and back, with `villa doctor` green after each. The run is recorded in the
    pull request.
 
-## Open questions for the operator
+## Questions settled
 
-1. Should a layout own tools mode or coding mode? The recommendation is neither.
-   Owning tools mode would let one command move between a chat arrangement and an
-   agent arrangement, at the cost of a second proof inside the same transaction.
-2. Is `villa layout` acceptable in place of the issue's `villa stack`?
+The operator answered both questions on 2026-12-05.
+
+**1. Whether a layout owns tools mode or coding mode.** It owns neither. A layout is
+the six fields and nothing else.
+
+- Neither (chosen). Tools mode and coding mode keep their own verbs and their own
+  proofs, and `layout apply` refuses while coding mode is on.
+- A layout owns tools mode. One command would move between a chat arrangement and an
+  agent arrangement. Rejected: it puts a second proof inside the same transaction,
+  and a layout that turned tools mode off would break `villa work`.
+- A layout owns coding mode. Rejected: coding mode writes the coder fields and
+  `crush.json` through its own swap.
+
+**2. The verb name.** The verbs are `villa layout save`, `villa layout apply` and
+`villa layout ls`. The issue's `villa stack` is rejected for the reason given under
+Naming: "the stack" and "stack apply" already have a meaning in CONTEXT.md.
+
+Accepted on 2026-12-05 by operator approval.

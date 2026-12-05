@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A task mounts only the skills the operator approved by hash
@@ -100,7 +100,7 @@ A new source `skill`, set before the first turn.
   returned. ADR-0040 requires the taint to land before the content reaches the model.
   The names and descriptions are in the system prompt from the first turn in any case.
 
-## Recommended decision
+## Decision
 
 Option A and option T1, with these terms.
 
@@ -154,12 +154,9 @@ Option A and option T1, with these terms.
   task was given.
 - `skills.json` and the skills directory are not backup entries. After a restore the
   operator copies the skills back and approves them again.
-- If the operator chooses T2 instead, three things change: `approval.TaintSkill` joins
-  the closed set as an amendment to ADR-0040, the runner sets it before the bridge
-  starts, and `villa work` gains `--skill <name>` so only a task that names a skill
-  pays for it.
-- CONTEXT.md gains "approved skill" on acceptance, and section 3.3 of
-  `docs/spec/v1.11-workspace-agent.md` gains a second amendment.
+- CONTEXT.md gains the term "approved skill". Section 3.3 of
+  `docs/spec/v1.11-workspace-agent.md` gains a second amendment when the mount is
+  built, as its first amendment landed with #441.
 
 ## Acceptance plan
 
@@ -186,8 +183,21 @@ Test-first, each test red before its code.
    one where the skill was edited after approval and is absent from the task. Both are
    recorded in the pull request.
 
-## Open question for the operator
+## Questions settled
 
-Does an approved skill taint the task? The recommendation is no, because ADR-0040
-taints only sources outside the operator's control. Item 3 of the issue says yes. The
-Consequences section lists what changes under yes.
+**Whether an approved skill taints the task.** Item 3 of the issue says it does. The
+operator answered on 2026-12-05 that it does not.
+
+- T1, an approved skill does not taint (chosen). ADR-0040 taints only a source
+  outside the operator's control, and the operator placed the skill and approved its
+  exact bytes. ADR-0040 is not amended.
+- T2, a task with any skill mounted is tainted from launch. Rejected. It would have
+  changed three things: `approval.TaintSkill` would join the closed set as an
+  amendment to ADR-0040, the runner would set it before the bridge starts, and
+  `villa work` would gain `--skill <name>` so that only a task that names a skill
+  pays for it.
+- T3, a task is tainted when a skill is loaded. Rejected: Crush marks the load after
+  the text is returned, and ADR-0040 requires the taint to land before the content
+  reaches the model.
+
+Accepted on 2026-12-05 by operator approval.
