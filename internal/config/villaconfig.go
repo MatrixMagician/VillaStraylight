@@ -119,6 +119,22 @@ const (
 	ToolsRecallAddr = "villa-tools-recall"
 	// ToolsRecallPort is the in-network port villa-tools-recall listens on.
 	ToolsRecallPort = 8093
+
+	// GatewayAddr is the container-DNS name of villa-gateway, the model-routing /v1
+	// gateway (#462, ADR-0049). It joins villa-closed.network only.
+	GatewayAddr = "villa-gateway"
+	// GatewayContainerPort is the in-network port villa-gateway listens on, the one
+	// its loopback publish maps to.
+	GatewayContainerPort = 8094
+	// DefaultGatewayPort is the host loopback port villa-gateway publishes on when
+	// gateway_port is unset. It sits below the resident slots' first port (8081 and up,
+	// the primary on 8080), so the slot allocator cannot reach it.
+	DefaultGatewayPort = 8079
+
+	// ModelIDPrefix namespaces a model id villa hands a client so it cannot collide
+	// with a Catwalk built-in (Crush #2649). `villa code` renders it into crush.json,
+	// and villa-gateway answers to each model id both bare and with it.
+	ModelIDPrefix = "villa-"
 )
 
 // VillaConfig is the persisted recommend selection that later phases (Phase 3
@@ -369,6 +385,56 @@ type VillaConfig struct {
 	// ToolWebSecret so the unit that parses untrusted pages never holds the key to
 	// the recall index. Same handling as ToolWebSecret.
 	ToolRecallSecret string `toml:"tool_recall_secret,omitempty"`
+
+	// --- Gateway fields (#462, ADR-0049) ---
+	// Tail-appended and append-only like every optional block above.
+
+	// Gateway gates villa-gateway (subsystem.Gateway): one loopback /v1 endpoint that
+	// routes by the request's model to the primary and every resident slot. Default
+	// false, written by `villa install --gateway`; a deliberate bool, never self-healed.
+	Gateway bool `toml:"gateway,omitempty"`
+	// GatewaySecret is the gateway's own bearer, generated once via
+	// GenerateGatewaySecret. It is separate from InferenceSecret on purpose: the
+	// inference key opens /slots, /props and /metrics on every unit's published port,
+	// and a client villa did not launch should hold a key that opens two routes. It
+	// reaches the unit only through a 0600 env file. Zeroed by marshalVilla while
+	// Gateway is off, not self-healed, never logged.
+	GatewaySecret string `toml:"gateway_secret,omitempty"`
+	// GatewayPort is the host loopback port villa-gateway publishes on; zero is
+	// DefaultGatewayPort (read it through GatewayHostPort). It carries ,omitzero
+	// because BurntSushi/toml drops a zero int only under that tag.
+	GatewayPort int `toml:"gateway_port,omitzero"`
+}
+
+// GatewayHostPort is the host loopback port villa-gateway publishes on: gateway_port,
+// or DefaultGatewayPort when it is unset.
+func (c VillaConfig) GatewayHostPort() int {
+	if c.GatewayPort == 0 {
+		return DefaultGatewayPort
+	}
+	return c.GatewayPort
+}
+
+// ServedModel is the catalog id villa-llama actually serves: the coder model when one
+// is set (swap-residency coding mode), otherwise the chat model (CONTEXT.md, Served
+// model). A coder id is zeroed on disk while coding mode is off, so a non-empty one
+// means coding mode.
+func (c VillaConfig) ServedModel() string {
+	if c.CoderModel != "" {
+		return c.CoderModel
+	}
+	return c.Model
+}
+
+// GatewayModels is the model id of every row villa-gateway routes, in table order: the
+// served model, then each resident slot as configured.
+func (c VillaConfig) GatewayModels() []string {
+	ids := make([]string, 0, 1+len(c.Resident))
+	ids = append(ids, c.ServedModel())
+	for _, r := range c.Resident {
+		ids = append(ids, r.Model)
+	}
+	return ids
 }
 
 // ResidentModel is one secondary model held resident alongside VillaConfig.Model.
@@ -420,6 +486,9 @@ var removedBackends = []string{"rocm-7.2.4", "rocm-6.4.4", "rocm-6.4.4-rocwmma",
 func validateVilla(cfg VillaConfig) error {
 	if !ValidSpeculation(cfg.Speculation) {
 		return fmt.Errorf("config: speculation %q is not a known mode (off, ngram, draft, or unset)", cfg.Speculation)
+	}
+	if cfg.GatewayPort < 0 || cfg.GatewayPort > 65535 {
+		return fmt.Errorf("config: gateway_port %d is not a port (1-65535, or unset for %d)", cfg.GatewayPort, DefaultGatewayPort)
 	}
 	return nil
 }
@@ -652,6 +721,11 @@ func marshalVilla(c VillaConfig) ([]byte, error) {
 		c.ToolWebSecret = ""
 		c.ToolRecallSecret = ""
 	}
+	// Gateway omit-when-off, the same way (ADR-0049).
+	if !c.Gateway {
+		c.GatewaySecret = ""
+		c.GatewayPort = 0
+	}
 	return toml.Marshal(c)
 }
 
@@ -706,6 +780,17 @@ func GenerateToolSecret() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("config: generate tool secret: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// GenerateGatewaySecret returns a fresh, high-entropy bearer for villa-gateway (ADR-0049):
+// 32 bytes from crypto/rand, hex-encoded, a clone of GenerateToolSecret. NEVER log the
+// value; it reaches the container only through a 0600 EnvironmentFile.
+func GenerateGatewaySecret() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("config: generate gateway secret: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
 }

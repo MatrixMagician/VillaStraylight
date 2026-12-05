@@ -27,6 +27,7 @@ func TestGatesAnswerTheConfigFlags(t *testing.T) {
 		{Voice, func(c *config.VillaConfig) { c.VoiceEnabled = true }, "voice_enabled"},
 		{Image, func(c *config.VillaConfig) { c.ImageEnabled = true }, "image_enabled"},
 		{ToolServer, func(c *config.VillaConfig) { c.ToolServer = true }, "tool_server"},
+		{Gateway, func(c *config.VillaConfig) { c.Gateway = true }, "gateway"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind.String(), func(t *testing.T) {
@@ -69,6 +70,8 @@ func TestGatesAreIndependent(t *testing.T) {
 			cfg.ImageEnabled = true
 		case ToolServer:
 			cfg.ToolServer = true
+		case Gateway:
+			cfg.Gateway = true
 		}
 		enabled := Enabled(cfg)
 		if len(enabled) != 1 || enabled[0] != k {
@@ -89,6 +92,7 @@ func TestNamedAccessorsAgreeWithOn(t *testing.T) {
 		VoiceEnabled:     true,
 		ImageEnabled:     true,
 		ToolServer:       true,
+		Gateway:          true,
 	}
 	pairs := []struct {
 		kind  Kind
@@ -102,6 +106,7 @@ func TestNamedAccessorsAgreeWithOn(t *testing.T) {
 		{Voice, VoiceOn(cfg)},
 		{Image, ImageOn(cfg)},
 		{ToolServer, ToolServerOn(cfg)},
+		{Gateway, GatewayOn(cfg)},
 	}
 	for _, p := range pairs {
 		if got := On(cfg, p.kind); got != p.named {
@@ -113,7 +118,7 @@ func TestNamedAccessorsAgreeWithOn(t *testing.T) {
 // TestEnabledPreservesAllOrder: reporters render subsystems in a stable order, so a
 // map-backed implementation (which would randomise it) must not creep in.
 func TestEnabledPreservesAllOrder(t *testing.T) {
-	cfg := config.VillaConfig{MemoryEnabled: true, WebSearchEnabled: true, AgentEnabled: true, CodingMode: true, WorkspaceAgent: true, VoiceEnabled: true, ImageEnabled: true, ToolServer: true}
+	cfg := config.VillaConfig{MemoryEnabled: true, WebSearchEnabled: true, AgentEnabled: true, CodingMode: true, WorkspaceAgent: true, VoiceEnabled: true, ImageEnabled: true, ToolServer: true, Gateway: true}
 	got := Enabled(cfg)
 	if len(got) != len(All) {
 		t.Fatalf("Enabled returned %d of %d subsystems", len(got), len(All))
@@ -136,7 +141,7 @@ func TestModuleIsLoadBearing(t *testing.T) {
 	// Predicate reads only: an `if cfg.MemoryEnabled`, a `&&`, a `return c.AgentEnabled`.
 	// Assignments (`cfg.MemoryEnabled = ...`) are how a gate gets SET, which is a
 	// different operation and legitimately touches the field.
-	flags := regexp.MustCompile(`\b(cfg|c)\.(MemoryEnabled|WebSearchEnabled|AgentEnabled|CodingMode|WorkspaceAgent|ToolsMode|Reranker|Extractor|VoiceEnabled|ImageEnabled|ToolServer)\b\s*(?:[^=]|$)`)
+	flags := regexp.MustCompile(`\b(cfg|c)\.(MemoryEnabled|WebSearchEnabled|AgentEnabled|CodingMode|WorkspaceAgent|ToolsMode|Reranker|Extractor|VoiceEnabled|ImageEnabled|ToolServer|Gateway)\b\s*(?:[^=]|$)`)
 	predicate := regexp.MustCompile(`\bif\b|&&|\|\||\breturn\b`)
 
 	repoRoot := filepath.Join("..", "..")
@@ -182,7 +187,7 @@ func TestModuleIsLoadBearing(t *testing.T) {
 
 	if len(bypasses) > 0 {
 		t.Errorf("subsystem gates were read directly instead of through this module:\n  %s\n"+
-			"Use subsystem.MemoryOn / WebSearchOn / AgentOn / CodingModeOn / SandboxOn / VoiceOn / ImageOn / ToolServerOn / ToolsOn so the gate has one answer.",
+			"Use subsystem.MemoryOn / WebSearchOn / AgentOn / CodingModeOn / SandboxOn / VoiceOn / ImageOn / ToolServerOn / GatewayOn / ToolsOn so the gate has one answer.",
 			strings.Join(bypasses, "\n  "))
 	}
 }
@@ -246,7 +251,7 @@ func TestAllStaysTheOptionalSet(t *testing.T) {
 	}
 	// Enabled over a fully-enabled config must still return exactly the optional
 	// set, never the always-on pair.
-	cfg := config.VillaConfig{MemoryEnabled: true, WebSearchEnabled: true, AgentEnabled: true, CodingMode: true, WorkspaceAgent: true, VoiceEnabled: true, ImageEnabled: true, ToolServer: true}
+	cfg := config.VillaConfig{MemoryEnabled: true, WebSearchEnabled: true, AgentEnabled: true, CodingMode: true, WorkspaceAgent: true, VoiceEnabled: true, ImageEnabled: true, ToolServer: true, Gateway: true}
 	if got := len(Enabled(cfg)); got != len(All) {
 		t.Errorf("Enabled returned %d subsystems for a fully-enabled config, want %d", got, len(All))
 	}
@@ -256,7 +261,7 @@ func TestAllStaysTheOptionalSet(t *testing.T) {
 // state store, so an inserted member would silently renumber every value already
 // written to disk and re-point one subsystem's effective pin at another.
 func TestKindValuesAreStable(t *testing.T) {
-	want := map[Kind]int{Memory: 0, WebSearch: 1, Agent: 2, CodingMode: 3, Inference: 4, Chat: 5, Sandbox: 6, Voice: 7, Image: 8, ToolServer: 9}
+	want := map[Kind]int{Memory: 0, WebSearch: 1, Agent: 2, CodingMode: 3, Inference: 4, Chat: 5, Sandbox: 6, Voice: 7, Image: 8, ToolServer: 9, Gateway: 10}
 	for k, n := range want {
 		if int(k) != n {
 			t.Errorf("%v = %d, want %d — a member was inserted rather than appended, renumbering stored values", k, int(k), n)
@@ -284,6 +289,7 @@ func TestOwnedStateIsTheWholeMapping(t *testing.T) {
 		Voice:      "",
 		Image:      "",
 		ToolServer: "",
+		Gateway:    "",
 	}
 	if len(want) != len(Every) {
 		t.Fatalf("the mapping covers %d subsystems but Every names %d — a new subsystem must declare whether it owns state", len(want), len(Every))
@@ -402,9 +408,9 @@ func TestVoiceIsAnOptionalAddonAppendedBeforeImage(t *testing.T) {
 	if Voice.AlwaysOn() {
 		t.Error("Voice.AlwaysOn() = true; it is gated by voice_enabled")
 	}
-	if All[len(All)-3] != Voice || All[len(All)-2] != Image || All[len(All)-1] != ToolServer ||
-		Every[len(Every)-3] != Voice || Every[len(Every)-2] != Image || Every[len(Every)-1] != ToolServer {
-		t.Errorf("All %v and Every %v must end voice, image generation, tool server", All, Every)
+	if All[len(All)-4] != Voice || All[len(All)-3] != Image || All[len(All)-2] != ToolServer || All[len(All)-1] != Gateway ||
+		Every[len(Every)-4] != Voice || Every[len(Every)-3] != Image || Every[len(Every)-2] != ToolServer || Every[len(Every)-1] != Gateway {
+		t.Errorf("All %v and Every %v must end voice, image generation, tool server, gateway", All, Every)
 	}
 }
 

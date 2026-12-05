@@ -1,0 +1,84 @@
+{
+  "$schema": "https://charm.land/crush.json",
+  "options": {
+    "disable_metrics": true,
+    "disable_provider_auto_update": true,
+    "disable_default_providers": true,
+    "auto_lsp": false,
+    "disabled_tools": [
+      "fetch",
+      "agentic_fetch",
+      "download",
+      "sourcegraph"
+    ],
+    "request_timeout": 328
+  },
+  "providers": {
+    "villa": {
+      "name": "VillaStraylight gateway (local)",
+      "type": "openai-compat",
+      "base_url": "http://127.0.0.1:8079/v1",
+      "api_key": "test-gateway-secret",
+      "models": [
+        {
+          "id": "villa-qwen3-coder-30b-a3b",
+          "name": "qwen3-coder-30b-a3b (local)",
+          "context_window": 65536,
+          "default_max_tokens": 16384,
+          "pricing": {
+            "input": 0,
+            "output": 0,
+            "cache_create": 0,
+            "cache_hit": 0
+          },
+          "capabilities": {
+            "vision": false
+          },
+          "reasoning": {
+            "thinking": "never"
+          }
+        },
+        {
+          "id": "villa-gemma-3-12b",
+          "name": "gemma-3-12b (local)",
+          "context_window": 32768,
+          "default_max_tokens": 8192,
+          "pricing": {
+            "input": 0,
+            "output": 0,
+            "cache_create": 0,
+            "cache_hit": 0
+          },
+          "capabilities": {
+            "vision": false
+          },
+          "reasoning": {
+            "thinking": "never"
+          }
+        }
+      ]
+    }
+  },
+  "models": {
+    "large": {
+      "provider": "villa",
+      "model": "villa-qwen3-coder-30b-a3b"
+    },
+    "small": {
+      "provider": "villa",
+      "model": "villa-qwen3-coder-30b-a3b"
+    }
+  },
+  "lsp": {
+    "go": {
+      "command": "gopls"
+    }
+  },
+  "permissions": {
+    "allowed_tools": [
+      "view",
+      "edit",
+      "write"
+    ]
+  }
+}

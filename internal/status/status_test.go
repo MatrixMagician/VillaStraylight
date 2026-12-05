@@ -223,6 +223,21 @@ func TestActiveStatusMap(t *testing.T) {
 	}
 }
 
+// TestParsePublishPortHostPort: the host side of a PublishPort is kept, since it is the
+// port an operator connects to; the container side is the unit's own.
+func TestParsePublishPortHostPort(t *testing.T) {
+	for val, want := range map[string]string{
+		"127.0.0.1:3000:8080": "3000",
+		"[::1]:8079:8094":     "8079",
+		"8080:8080":           "8080",
+		"0.0.0.0:9000:8080":   "9000",
+	} {
+		if got := parsePublishPort(val); got.HostPort != want {
+			t.Errorf("parsePublishPort(%q).HostPort = %q, want %q", val, got.HostPort, want)
+		}
+	}
+}
+
 // TestParsePublishPortIPv6 verifies a bracketed IPv6 loopback bind is classified as
 // loopback rather than misread as exposed.
 func TestParsePublishPortIPv6(t *testing.T) {

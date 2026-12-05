@@ -128,8 +128,13 @@ func TestRenderToolUnitsOrder(t *testing.T) {
 	if tts := slices.Index(names, "villa-tts.container"); tts != web-1 {
 		t.Errorf("the web unit does not follow villa-tts (%d vs %d):\n%v", web, tts, names)
 	}
-	if sbx := slices.Index(names, "villa-sandbox.network"); sbx != recall+1 {
-		t.Errorf("villa-sandbox.network at %d, want %d, straight after the tool units", sbx, recall+1)
+	// The full-stack fixture also renders the gateway, which sits between the tool
+	// units and the sandbox network (ADR-0049).
+	if gw := slices.Index(names, "villa-gateway.container"); gw != recall+1 {
+		t.Errorf("villa-gateway at %d, want %d, straight after the tool units", gw, recall+1)
+	}
+	if sbx := slices.Index(names, "villa-sandbox.network"); sbx != recall+2 {
+		t.Errorf("villa-sandbox.network at %d, want %d, straight after the gateway", sbx, recall+2)
 	}
 }
 

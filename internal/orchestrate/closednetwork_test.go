@@ -211,6 +211,7 @@ func TestNetworkTopologyReadsTheRenderedUnits(t *testing.T) {
 		"villa-inferproxy":   {"villa-closed", "villa-sandbox"},
 		"villa-tools-web":    {"villa"},
 		"villa-tools-recall": {"villa-closed"},
+		"villa-gateway":      {"villa-closed"},
 	}
 	if !maps.EqualFunc(top.Joins, joins, slices.Equal) {
 		t.Errorf("Joins = %v,\nwant    %v", top.Joins, joins)

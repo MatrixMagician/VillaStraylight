@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
+	"github.com/MatrixMagician/VillaStraylight/internal/subsystem"
 )
 
 // render.go is the PURE, DETERMINISTIC crush.json renderer (AGENT-02). crush.json
@@ -44,7 +46,7 @@ const (
 	providerAPIKey = "local"
 	// modelIDPrefix namespaces the rendered model id so it cannot collide with a
 	// Catwalk built-in id (#2649 shadowing fix).
-	modelIDPrefix = "villa-"
+	modelIDPrefix = config.ModelIDPrefix
 	// defaultContextWindow is the rendered context_window when cfg.CoderAgentCtx is
 	// unset (a sane local default).
 	defaultContextWindow = 32768
@@ -202,10 +204,7 @@ type crushPermissions struct {
 // immaterial — Open-Q1 option ii). An empty base id still yields a non-empty,
 // prefixed id so models[] is never empty (Pitfall 3).
 func servedModelID(cfg config.VillaConfig) (id, base string) {
-	base = cfg.Model
-	if cfg.CoderModel != "" {
-		base = cfg.CoderModel
-	}
+	base = cfg.ServedModel()
 	return modelIDPrefix + base, base
 }
 
@@ -221,7 +220,25 @@ func Render(cfg config.VillaConfig, probes []LSPProbe) ([]byte, []Warning, error
 		ctxWindow = defaultContextWindow
 	}
 
-	model := crushModel{
+	provider := crushProvider{
+		Name:    "VillaStraylight (local)",
+		Type:    "openai-compat", // D-08
+		BaseURL: providerBaseURL, // loopback literal, not a backend marker
+		// GHSA-qxg9 (ADR-0011): `villa code` connects to villa-llama's own
+		// loopback port directly (bypassing villa-inferproxy), so it needs
+		// the REAL bearer, not the RenderSandbox placeholder below — that
+		// path goes through villa-inferproxy, which injects the real key
+		// on its own outbound leg regardless of what it is handed.
+		APIKey: cfg.InferenceSecret,
+		Models: []crushModel{localModel(id, base, ctxWindow)}, // non-empty (Pitfall 3)
+	}
+	return assembleCrush(provider, nil, probes, ctxWindow)
+}
+
+// localModel is one catalog model as Crush sees it: villa-prefixed id, no cost, no vision,
+// no reasoning levels.
+func localModel(id, base string, ctxWindow int) crushModel {
+	return crushModel{
 		ID:               id,
 		Name:             base + " (local)",
 		ContextWindow:    ctxWindow,
@@ -229,7 +246,13 @@ func Render(cfg config.VillaConfig, probes []LSPProbe) ([]byte, []Warning, error
 		Reasoning:        crushReasoning{Thinking: thinkingNever},
 		// pricing defaults to 0 (local, no cost); capabilities.vision to false.
 	}
+}
 
+// assembleCrush is the host crush.json both renders share: the kill switches, the one villa
+// provider, the detected-only LSP entries and the restrictive tool allowlist. selection is
+// the optional models block (Render omits it, the host Crush picks its own default).
+// timeoutCtx is the context window the request timeout is sized from.
+func assembleCrush(provider crushProvider, selection map[string]crushModelRef, probes []LSPProbe, timeoutCtx int) ([]byte, []Warning, error) {
 	lsp, warns := renderLSP(probes)
 
 	cfgOut := crushConfig{
@@ -240,23 +263,11 @@ func Render(cfg config.VillaConfig, probes []LSPProbe) ([]byte, []Warning, error
 			DisableDefaultProviders:   true,          // Pitfall 2 — only the villa provider is usable
 			AutoLSP:                   false,         // Pitfall 5 — the lsp block is authoritative
 			DisabledTools:             disabledTools, // Phase-27 STRIDE — outbound tools off
-			RequestTimeout:            RequestTimeoutSeconds(ctxWindow),
+			RequestTimeout:            RequestTimeoutSeconds(timeoutCtx),
 		},
-		Providers: map[string]crushProvider{
-			providerKey: {
-				Name:    "VillaStraylight (local)",
-				Type:    "openai-compat", // D-08
-				BaseURL: providerBaseURL, // loopback literal, not a backend marker
-				// GHSA-qxg9 (ADR-0011): `villa code` connects to villa-llama's own
-				// loopback port directly (bypassing villa-inferproxy), so it needs
-				// the REAL bearer, not the RenderSandbox placeholder below — that
-				// path goes through villa-inferproxy, which injects the real key
-				// on its own outbound leg regardless of what it is handed.
-				APIKey: cfg.InferenceSecret,
-				Models: []crushModel{model}, // non-empty (Pitfall 3)
-			},
-		},
-		LSP: lsp,
+		Providers: map[string]crushProvider{providerKey: provider},
+		Models:    selection,
+		LSP:       lsp,
 		// Phase-27 STRIDE pass (Open-Q3): render the restrictive allowlist so the
 		// readiness/verify `crush run` auto-accepts view/edit/write without a prompt.
 		Permissions: &crushPermissions{AllowedTools: allowedTools},
@@ -269,6 +280,89 @@ func Render(cfg config.VillaConfig, probes []LSPProbe) ([]byte, []Warning, error
 	// FIXED trailing newline so the byte-output (and golden) is stable.
 	out := append(b, '\n')
 	return out, warns, nil
+}
+
+// ResolveGatewayModel turns the id `villa code --model` was given into the catalog id the
+// gateway routes, accepting it bare or with the villa- prefix. It refuses, with the ids that
+// would have worked, a model the gateway does not route; and refuses before looking at any
+// model a gateway that is off or has no bearer (ADR-0049). The ids are config's: the served
+// model first, then each resident slot.
+func ResolveGatewayModel(cfg config.VillaConfig, requested string) (string, error) {
+	if !subsystem.GatewayOn(cfg) {
+		return "", fmt.Errorf("--model routes through villa-gateway, which is off: run `villa install --gateway` first")
+	}
+	if cfg.GatewaySecret == "" {
+		return "", fmt.Errorf("--model needs the gateway's bearer, but gateway_secret is empty: run `villa install --gateway` or `villa up` to generate it")
+	}
+	ids := cfg.GatewayModels()
+	for _, id := range ids {
+		if requested == id || requested == modelIDPrefix+id {
+			if ctx, floor := servedCtx(cfg, id), CtxFloor(); ctx > 0 && ctx < floor {
+				return "", fmt.Errorf("%s is served at ctx %d, below the %d tokens the agent needs (its first request alone can exceed 18,000); pick a model served at %d or more (`villa model resident ls` shows each ctx; the gateway routes: %s), or drop the slot with `villa model resident rm %s`",
+					id, ctx, floor, floor, strings.Join(ids, ", "), id)
+			}
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("the gateway does not route %q; it routes: %s", requested, strings.Join(ids, ", "))
+}
+
+// CtxFloor is the smallest context window a model must be served at to take the agent's
+// work: the window villa tells Crush about when nothing larger is configured
+// (defaultContextWindow). It is the one number the render already uses, not a second one,
+// so a model below it contradicts what the rendered file claims.
+func CtxFloor() int { return defaultContextWindow }
+
+// servedCtx is the context the gateway serves id at: the served model's cfg.Ctx, or the
+// resident slot's own. 0 is "unknown" (a slot with no ctx recorded), never a refusal.
+func servedCtx(cfg config.VillaConfig, id string) int {
+	if id == cfg.ServedModel() {
+		if cfg.CoderModel != "" {
+			return cfg.CoderAgentCtx
+		}
+		return cfg.Ctx
+	}
+	for _, r := range cfg.Resident {
+		if r.Model == id {
+			return r.Ctx
+		}
+	}
+	return 0
+}
+
+// RenderGateway produces the crush.json `villa code --model` launches Crush with: the
+// gateway as the one provider (its loopback /v1 and its own bearer, never the inference
+// key), every model it routes as a model, and the requested one selected for both roles. It
+// is a file of its own, written beside villa's config and read through CRUSH_GLOBAL_CONFIG,
+// so the operator's own crush.json is never part of it. Pure and deterministic.
+func RenderGateway(cfg config.VillaConfig, probes []LSPProbe, requested string) ([]byte, []Warning, error) {
+	chosen, err := ResolveGatewayModel(cfg, requested)
+	if err != nil {
+		return nil, nil, err
+	}
+	servedCtx := cfg.CoderAgentCtx
+	if servedCtx <= 0 {
+		servedCtx = defaultContextWindow
+	}
+	models := []crushModel{localModel(modelIDPrefix+cfg.ServedModel(), cfg.ServedModel(), servedCtx)}
+	widest := servedCtx
+	for _, r := range cfg.Resident {
+		ctxWindow := r.Ctx
+		if ctxWindow <= 0 {
+			ctxWindow = defaultContextWindow
+		}
+		widest = max(widest, ctxWindow)
+		models = append(models, localModel(modelIDPrefix+r.Model, r.Model, ctxWindow))
+	}
+	provider := crushProvider{
+		Name:    "VillaStraylight gateway (local)",
+		Type:    "openai-compat",
+		BaseURL: fmt.Sprintf("http://127.0.0.1:%d/v1", cfg.GatewayHostPort()),
+		APIKey:  cfg.GatewaySecret,
+		Models:  models,
+	}
+	ref := crushModelRef{Provider: providerKey, Model: modelIDPrefix + chosen}
+	return assembleCrush(provider, map[string]crushModelRef{"large": ref, "small": ref}, probes, widest)
 }
 
 // renderLSP emits an lsp entry for each FOUND probe (a fixed-literal command, no

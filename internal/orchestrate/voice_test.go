@@ -119,6 +119,7 @@ func TestRenderVoiceUnitsAfterInferproxyBeforeSandboxNetwork(t *testing.T) {
 		"villa-tts.container",
 		"villa-tools-web.container",
 		"villa-tools-recall.container",
+		"villa-gateway.container",
 		"villa-sandbox.network",
 		"villa-closed.network",
 	}

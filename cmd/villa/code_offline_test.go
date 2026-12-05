@@ -19,7 +19,7 @@ func TestCodeOfflineFlag(t *testing.T) {
 			t.Errorf("--help does not mention %q", want)
 		}
 	}
-	if liveCodeDeps(false).Offline || !liveCodeDeps(true).Offline {
+	if liveCodeDeps(false, "").Offline || !liveCodeDeps(true, "").Offline {
 		t.Error("liveCodeDeps does not carry the offline flag into agent.Deps")
 	}
 }

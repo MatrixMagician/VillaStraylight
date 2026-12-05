@@ -68,6 +68,7 @@ func statefulFixtureInput() RenderInput {
 	in.Cfg.ImageEnabled, in.Cfg.ImageModel, in.Image = true, img.Cfg.ImageModel, img.Image
 	in.Cfg.WorkspaceAgent = true
 	in.Cfg.ToolServer = true
+	in.Cfg.Gateway = true
 	return in
 }
 

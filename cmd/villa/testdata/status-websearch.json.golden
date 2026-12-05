@@ -117,12 +117,14 @@
     {
       "host_addr": "127.0.0.1",
       "container_port": "8080",
-      "loopback": true
+      "loopback": true,
+      "host_port": "8080"
     },
     {
       "host_addr": "127.0.0.1",
       "container_port": "8080",
-      "loopback": true
+      "loopback": true,
+      "host_port": "3000"
     }
   ],
   "loopback_only": true,
@@ -142,5 +144,5 @@
   "speculation": "off",
   "vision": false,
   "tools": false,
-  "schema_version": 15
+  "schema_version": 16
 }

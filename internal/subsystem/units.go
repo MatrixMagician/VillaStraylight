@@ -78,6 +78,9 @@ var unitTable = map[Kind][]unit{
 		{name: "villa-tools-web.container", on: ToolWebOn},
 		{name: "villa-tools-recall.container", on: ToolRecallOn},
 	},
+	// The gateway is one unit under its own gate (ADR-0049); its table is rendered from
+	// the served model and the resident set, so a resident add or remove changes its text.
+	Gateway: {{name: "villa-gateway.container", on: GatewayOn}},
 }
 
 // serviceOf is the Quadlet mapping: villa-x.container → villa-x.service.

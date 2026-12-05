@@ -55,6 +55,9 @@ type DriftInput struct {
 	// RenderedConfig is the freshly-rendered reference (from Render). The config
 	// drift compare is OnDiskConfig vs this, parsed-semantically.
 	RenderedConfig []byte
+	// Gateway marks the file as the one `villa code --model` renders (RenderGateway), whose
+	// villa-owned set is wider (VillaOwnedGatewayDrift).
+	Gateway bool
 }
 
 // DriftReport is the report-only outcome. Every non-clean signal carries a Reason
@@ -134,7 +137,10 @@ func detectConfigDrift(in DriftInput) DriftReport {
 			Reason: "no crush.json found — villa will render it from your config.toml on first launch"}
 	case semanticallyEqualConfig(in.OnDiskConfig, in.RenderedConfig):
 		return DriftReport{}
-	case VillaOwnedDrift(in.OnDiskConfig, in.RenderedConfig):
+	case in.Gateway && VillaOwnedGatewayDrift(in.OnDiskConfig, in.RenderedConfig):
+		return DriftReport{ConfigDrift: true, ConfigVillaOwned: true,
+			Reason: "only values villa derives from config.toml in the gateway crush.json (its bearer, URL, model list and selection, request_timeout) are stale — `villa code --model` rewrites it (the old file is kept as crush.json.bak)"}
+	case !in.Gateway && VillaOwnedDrift(in.OnDiskConfig, in.RenderedConfig):
 		return DriftReport{ConfigDrift: true, ConfigVillaOwned: true,
 			Reason: "only villa's own values in crush.json (its inference key, request_timeout) are stale — any stack apply (`villa up`) or `villa code` rewrites it (the old file is kept as crush.json.bak)"}
 	}
@@ -150,6 +156,25 @@ func detectConfigDrift(in DriftInput) DriftReport {
 // beside a stale value, is false: that is the operator's edit, never villa's to
 // overwrite (AGENT-04).
 func VillaOwnedDrift(onDisk, rendered []byte) bool {
+	return ownedDrift(onDisk, rendered, false)
+}
+
+// VillaOwnedGatewayDrift is VillaOwnedDrift for the file `villa code --model` renders
+// (RenderGateway, ADR-0049). That file is the gateway's alone, and more of it is derived
+// from config.toml than plain `villa code`'s: besides the key and request_timeout, the
+// provider's base_url (gateway_port), its model list (the served model and the resident
+// set) and the models selection (the --model choice). A resident add or a different
+// --model changes those with no edit by the operator, so they are healed like the key,
+// with a .bak. Any other difference, alone or beside a stale value, is the operator's and
+// is never written over (AGENT-04).
+func VillaOwnedGatewayDrift(onDisk, rendered []byte) bool {
+	return ownedDrift(onDisk, rendered, true)
+}
+
+// ownedDrift is the shared test: putting rendered's villa-derived values into the parsed
+// on-disk document makes it semantically equal to rendered. wide adds the gateway file's
+// extra derived values.
+func ownedDrift(onDisk, rendered []byte, wide bool) bool {
 	if semanticallyEqualConfig(onDisk, rendered) {
 		return false
 	}
@@ -162,6 +187,18 @@ func VillaOwnedDrift(onDisk, rendered []byte) bool {
 	_, ref, _ := parseVillaProvider(rendered)
 	villa["api_key"] = ref["api_key"]
 	root, _ := doc.(map[string]any) // parseVillaProvider proved it a map
+	if wide {
+		var renderedRoot map[string]any
+		if err := json.Unmarshal(rendered, &renderedRoot); err != nil {
+			return false
+		}
+		villa["base_url"], villa["models"] = ref["base_url"], ref["models"]
+		if sel, present := renderedRoot["models"]; present {
+			root["models"] = sel
+		} else {
+			delete(root, "models")
+		}
+	}
 	opts, ok := root["options"].(map[string]any)
 	if !ok {
 		return false

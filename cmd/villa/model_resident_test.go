@@ -177,6 +177,7 @@ func (f *residentFixture) deps() (*residentDeps, *residentRecorder) {
 			return errors.New("the fixture config carries a secret; the heal must not save")
 		},
 		WriteInferenceSecretEnv: func(string, string) error { return nil },
+		WriteGatewayEnv:         func(string, string) error { return nil },
 	}
 	startFailed := false
 	d := &residentDeps{

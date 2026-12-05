@@ -394,6 +394,22 @@ func Render(in RenderInput) ([]Unit, error) {
 		units = append(units, Unit{Name: toolsRecallContainerUnitName, Text: recallText})
 	}
 
+	// The gateway (ADR-0049) is appended after the tool units and before the sandbox
+	// network, so no existing unit moves and a gate-off render is byte-identical. Its
+	// table is the served model and the resident set, resolved above, so a resident add
+	// or remove changes this unit's text and the resident verbs restart it.
+	if subsystem.GatewayOn(in.Cfg) {
+		gv, err := buildGatewayView(in, residentNames, cv.PublishPort)
+		if err != nil {
+			return nil, err
+		}
+		gatewayText, err := execTemplate(tmpl, "gateway.container.tmpl", gv)
+		if err != nil {
+			return nil, err
+		}
+		units = append(units, Unit{Name: gatewayContainerUnitName, Text: gatewayText})
+	}
+
 	// v1.11 workspace agent: the internal task network, appended LAST so every unit
 	// position before it is unchanged. It carries no container of its own — a task's
 	// container is per-task and started by the runner, never a unit — so

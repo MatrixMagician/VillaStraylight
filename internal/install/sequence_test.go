@@ -25,6 +25,7 @@ func units() Units {
 		Image:       "villa-image.service",
 		ToolsWeb:    "villa-tools-web.service",
 		ToolsRecall: "villa-tools-recall.service",
+		Gateway:     "villa-gateway.service",
 	}
 }
 

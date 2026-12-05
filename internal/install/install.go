@@ -56,6 +56,10 @@ type Opts struct {
 	// persist-and-inherit behaviour as WebSearch. It carries tools mode with it, as the
 	// workspace agent does: a model served without tool calling cannot use a tool.
 	ToolServer bool
+	// Gateway opts into villa-gateway (#462, ADR-0049): the one loopback /v1 endpoint
+	// that routes by model to the primary and every resident slot. Like every opt-in it
+	// is persisted and never turned off by a later install without it.
+	Gateway bool
 	// DryRun prints the rendered changed units and mutates NOTHING: no write, no
 	// pull, no persist, no privileged host-prep, no wizard.
 	DryRun bool
@@ -91,6 +95,9 @@ type Gates struct {
 	// ToolServer is the resolved tool-server gate. Each of its two units also needs what
 	// it publishes: ToolWeb and ToolRecall are the derived answers.
 	ToolServer bool
+	// Gateway is the resolved gateway gate. It needs nothing else on: the table it
+	// routes always has the served model.
+	Gateway bool
 }
 
 // ToolWeb reports whether villa-tools-web renders for this run: the tool server, and web
@@ -134,6 +141,8 @@ func (g Gates) On(k subsystem.Kind) bool {
 		return g.Image
 	case subsystem.ToolServer:
 		return g.ToolServer
+	case subsystem.Gateway:
+		return g.Gateway
 	case subsystem.Inference, subsystem.Chat:
 		// Always on: an install renders both units unconditionally, so there is no
 		// resolved gate to hold and nothing a flag could turn off. Answered here
@@ -165,6 +174,7 @@ func ResolveGates(cfg config.VillaConfig, opts Opts, rec recommend.Recommendatio
 		// The persisted gate is read through the accessor, and the flag raises it for
 		// this run. The units still need web search or memory: ToolServerRefusal.
 		ToolServer: subsystem.ToolServerOn(cfg) || opts.ToolServer,
+		Gateway:    subsystem.GatewayOn(cfg) || opts.Gateway,
 	}
 	// Coding mode is entered by the addon opt-in, and only with a coder to serve.
 	if opts.CodingAgent && rec.Coder.Model != "" {
@@ -193,6 +203,7 @@ func (g Gates) Persist(cfg config.VillaConfig) config.VillaConfig {
 	}
 	cfg.ImageEnabled = g.Image
 	cfg.ToolServer = g.ToolServer
+	cfg.Gateway = g.Gateway
 	if g.ToolServer {
 		cfg.ToolsMode = true
 	}

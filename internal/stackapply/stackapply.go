@@ -72,6 +72,10 @@ type Deps struct {
 	// on; nil is skipped, so a host with no tool server wires neither.
 	WriteToolEnv     func(name, text string) error
 	WriteRecallScope func() error
+	// WriteGatewayEnv writes villa-gateway's 0600 bearer file (ADR-0049). It backs the
+	// gateway heal and is called only while the gate is on; nil is skipped, so a host
+	// with no gateway wires none.
+	WriteGatewayEnv func(name, text string) error
 	// HealAgentConfig rewrites crush.json when its only drift is villa's inference
 	// key (ADR-0019), handed the config after the secret heal. The live wiring is a
 	// no-op when the coding agent is off or crush.json is absent. nil skips the heal.
@@ -474,7 +478,11 @@ func heal(d Deps, cfg config.VillaConfig) (config.VillaConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	if missingInference || generatedTool {
+	cfg, generatedGateway, err := healGatewaySecret(cfg)
+	if err != nil {
+		return cfg, err
+	}
+	if missingInference || generatedTool || generatedGateway {
 		if err := d.SaveConfig(cfg); err != nil {
 			return cfg, fmt.Errorf("persist generated secrets: %w", err)
 		}
@@ -486,7 +494,45 @@ func heal(d Deps, cfg config.VillaConfig) (config.VillaConfig, error) {
 	if err := healToolServer(d, cfg); err != nil {
 		return cfg, err
 	}
+	if err := healGateway(d, cfg); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
+}
+
+// healGatewaySecret generates the gateway's bearer while the gate is on and none is set.
+// It is its own value, never the inference key. It reports whether it generated one, so
+// the caller saves once.
+func healGatewaySecret(cfg config.VillaConfig) (config.VillaConfig, bool, error) {
+	if !subsystem.GatewayOn(cfg) || cfg.GatewaySecret != "" {
+		return cfg, false, nil
+	}
+	secret, err := config.GenerateGatewaySecret()
+	if err != nil {
+		return cfg, false, fmt.Errorf("generate gateway secret: %w", err)
+	}
+	cfg.GatewaySecret = secret
+	return cfg, true, nil
+}
+
+// healGateway writes the gateway's 0600 file on every apply, which also restores one
+// deleted by hand. It is a no-op with the gate off, and a refusal with the gate on and no
+// writer wired: a unit naming a missing EnvironmentFile= never starts.
+func healGateway(d Deps, cfg config.VillaConfig) error {
+	f, on, err := orchestrate.RenderGatewayEnvFile(cfg)
+	if err != nil {
+		return fmt.Errorf("render gateway env file: %w", err)
+	}
+	if !on {
+		return nil
+	}
+	if d.WriteGatewayEnv == nil {
+		return fmt.Errorf("the gateway is on but no gateway env writer is wired")
+	}
+	if err := d.WriteGatewayEnv(f.Name, f.Text); err != nil {
+		return fmt.Errorf("write gateway env %s: %w", f.Name, err)
+	}
+	return nil
 }
 
 // healToolSecrets generates whichever tool bearer is missing while the gate is on. Each

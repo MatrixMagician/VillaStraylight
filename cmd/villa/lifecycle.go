@@ -122,6 +122,7 @@ func liveStackDeps() stackapply.Deps {
 		RecallScopeDir:          recall.ScopeDir,
 		WriteToolEnv:            orchestrate.WriteToolEnvFile,
 		WriteRecallScope:        liveHealRecallScope,
+		WriteGatewayEnv:         orchestrate.WriteGatewayEnvFile,
 		HealAgentConfig:         liveHealAgentConfig,
 		CheckImages:             liveCheckBuiltImages,
 		ReadSearxngSettings:     liveReadSearxngSettings,

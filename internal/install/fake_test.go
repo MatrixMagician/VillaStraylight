@@ -141,6 +141,11 @@ type fakeDeps struct {
 	toolProofStatus   preflight.Status
 	toolProofDetail   string
 
+	gatewayEnvNames    []string
+	gatewayProofCalls  int
+	gatewayProofStatus preflight.Status
+	gatewayProofDetail string
+
 	voiceEnabled     bool
 	voicePresent     bool
 	voiceEnsureCalls int
@@ -169,6 +174,7 @@ func newFakeDeps(t *testing.T, units []orchestrate.Unit, plan orchestrate.Plan, 
 		voiceProofStatus:   preflight.StatusPass,
 		imagePresent:       true,
 		toolProofStatus:    preflight.StatusPass,
+		gatewayProofStatus: preflight.StatusPass,
 		imageProofStatus:   preflight.StatusPass,
 		chatProofStatus:    preflight.StatusPass,
 		imageProofDetail:   "params 8808.62 MiB on VRAM, 0 B in RAM",
@@ -408,6 +414,16 @@ func newFakeDeps(t *testing.T, units []orchestrate.Unit, plan orchestrate.Plan, 
 		f.scopeWrites++
 		f.callOrder = append(f.callOrder, "writeRecallScope")
 		return nil
+	}
+	d.WriteGatewayEnv = func(name, _ string) error {
+		f.gatewayEnvNames = append(f.gatewayEnvNames, name)
+		f.callOrder = append(f.callOrder, "writeGatewayEnv:"+name)
+		return nil
+	}
+	d.ProveGateway = func(context.Context, config.VillaConfig) Proof {
+		f.gatewayProofCalls++
+		f.callOrder = append(f.callOrder, "gatewayProof")
+		return Proof{Status: f.gatewayProofStatus, Detail: f.gatewayProofDetail}
 	}
 	d.ProveToolServer = func(context.Context, config.VillaConfig) Proof {
 		f.toolProofCalls++

@@ -764,6 +764,32 @@ func TestStatusPrivacyAssertion(t *testing.T) {
 	}
 }
 
+// TestStatusPortsPrintTheHostPort: the loopback list prints the port an operator can
+// connect to (the HOST side of a PublishPort), never the container side. Open WebUI is
+// published 3000:8080 and the gateway 8079:8094, so printing the container port showed
+// "port 8080" twice and "port 8094" for a gateway on 8079.
+func TestStatusPortsPrintTheHostPort(t *testing.T) {
+	units := []orchestrate.Unit{
+		{Name: "villa-llama.container", Text: "[Container]\nPublishPort=127.0.0.1:8080:8080\n"},
+		{Name: "villa-openwebui.container", Text: "[Container]\nPublishPort=127.0.0.1:3000:8080\n"},
+		{Name: "villa-gateway.container", Text: "[Container]\nPublishPort=127.0.0.1:8079:8094\n"},
+	}
+	cmd, out, _ := statusTestCmd()
+	runStatus(cmd, nil, newStatusDeps(t, units))
+	got := out.String()
+	for _, want := range []string{"port 8080", "port 3000", "port 8079"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("status text lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "port 8094") {
+		t.Errorf("status text prints the gateway's container port:\n%s", got)
+	}
+	if n := strings.Count(got, "port 8080"); n != 1 {
+		t.Errorf("port 8080 listed %d times, want once (Open WebUI is on 3000):\n%s", n, got)
+	}
+}
+
 // TestStatusExitCodes exercises the worst-wins exit mapping: all-PASS→0, a WARN
 // signal→2, a FAIL signal→1, and that a 503 /health maps to loading (WARN), never a
 // confident FAIL.

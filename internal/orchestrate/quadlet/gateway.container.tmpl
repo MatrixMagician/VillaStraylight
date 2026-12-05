@@ -1,0 +1,20 @@
+# ~/.config/containers/systemd/villa-gateway.container  (GENERATED — do not edit; source: config.toml)
+[Unit]
+Description=VillaStraylight model-routing /v1 gateway (one loopback endpoint, its own bearer)
+After=villa-closed-network.service
+
+[Container]
+ContainerName={{.ContainerName}}
+Image={{.Image}}
+Network={{.Network}}
+PublishPort={{.PublishPort}}
+EnvironmentFile={{.UpstreamEnvFile}}
+EnvironmentFile={{.SecretEnvFile}}
+Volume={{.BinaryMount}}
+Exec={{.Exec}}
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

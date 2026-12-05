@@ -52,6 +52,7 @@ import (
 func newCode() *cobra.Command {
 	var agentFlag string
 	var offline bool
+	var model string
 	cmd := &cobra.Command{
 		Use:   "code [-- args...]",
 		Short: "Launch a strictly-local terminal coding agent (Crush, or Claude Code / Qwen Code via --agent)",
@@ -80,15 +81,23 @@ func newCode() *cobra.Command {
 			"point at a closed loopback port, and NO_PROXY / no_proxy name only the model server, so a request " +
 			"an agent makes to anywhere else cannot connect (the default launch has Crush's one disclosed " +
 			"release check, ADR-0039). The cost: the agent's own shell inherits these variables, so `git clone` " +
-			"or `go mod download` over HTTPS fails in that mode, and an operator-set proxy is overridden, not merged.",
+			"or `go mod download` over HTTPS fails in that mode, and an operator-set proxy is overridden, not merged.\n\n" +
+			"With `--model <id>`, Crush talks to villa-gateway (ADR-0049) instead of villa-llama directly, and starts " +
+			"on that model: the id is the catalog id of the served model or any resident model, bare or villa- " +
+			"prefixed. It needs `villa install --gateway`, uses the gateway's own bearer and never the inference key. " +
+			"It is valid only with the default Crush agent. villa renders a crush.json of its own for it, under its " +
+			"config dir, and points Crush at it with CRUSH_GLOBAL_CONFIG: your own ~/.config/crush/crush.json is " +
+			"neither read nor written. That file is healed only where villa derived the value (the bearer, the URL, " +
+			"the model list and selection) and a .bak is kept; any other edit of it is reported and never overwritten.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			code := runCodeDispatch(cmd, args, agentFlag, liveCodeDeps(offline))
+			code := runCodeDispatch(cmd, args, agentFlag, liveCodeDeps(offline, model))
 			os.Exit(code)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&agentFlag, "agent", "crush", "coding agent to launch (crush|claude|qwen)")
+	cmd.Flags().StringVar(&model, "model", "", "start on this model through villa-gateway: the catalog id of the served model or a resident model, bare or villa- prefixed (Crush only; needs `villa install --gateway`)")
 	cmd.Flags().BoolVar(&offline, "offline", false, "fail closed: point HTTP(S)_PROXY at a closed port, exempting only the model server; the agent's shell inherits it, so git clone / go mod download over HTTPS fail")
 	return cmd
 }
@@ -101,6 +110,10 @@ func runCodeDispatch(cmd *cobra.Command, args []string, agentFlag string, d *age
 	target, err := agent.ParseTarget(agentFlag)
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "villa code: %v\n", err)
+		return exitBlocked
+	}
+	if d.Model != "" && target != agent.TargetCrush {
+		fmt.Fprintf(cmd.ErrOrStderr(), "villa code: --model applies only to the default Crush agent; --agent %s takes its endpoint from villa's launch environment\n", agentFlag)
 		return exitBlocked
 	}
 	switch target {
@@ -184,6 +197,9 @@ func runCode(cmd *cobra.Command, d *agent.Deps) int {
 	}
 
 	switch {
+	case res.ModelRefused:
+		fmt.Fprintf(errOut, "villa code: refusing — %s\n", res.Reason)
+		return exitBlocked
 	case res.BinaryAbsent:
 		fmt.Fprintf(errOut, "villa code: refusing — %s\n", res.Reason)
 		fmt.Fprintf(errOut, "  remediation: install the pinned Crush binary via the Phase-27 `villa install` agent addon\n")
@@ -194,6 +210,11 @@ func runCode(cmd *cobra.Command, d *agent.Deps) int {
 		return exitBlocked
 	case res.ConfigDrift:
 		fmt.Fprintf(errOut, "villa code: refusing — %s\n", res.Reason)
+		if d.Model != "" {
+			path, _ := crushGatewayConfigPath()
+			fmt.Fprintf(errOut, "  remediation: this is the gateway's own crush.json (%s); your ~/.config/crush/crush.json is not involved. Review your edits there, or delete the file to re-render it; villa never overwrites it automatically\n", path)
+			return exitBlocked
+		}
 		fmt.Fprintf(errOut, "  remediation: review your crush.json edits or re-render; villa never overwrites your file automatically\n")
 		return exitBlocked
 	case res.Err != nil:
@@ -217,10 +238,28 @@ func runCode(cmd *cobra.Command, d *agent.Deps) int {
 	}
 }
 
-// liveCodeDeps is liveAgentDeps plus the launch-time --offline switch.
-func liveCodeDeps(offline bool) *agent.Deps {
+// liveCodeDeps is liveAgentDeps plus the launch-time --offline switch and the --model
+// request. With a model, the config seams address the gateway's own crush.json and the
+// launch points Crush at its directory (code_gateway.go), so the global crush.json is out
+// of the picture.
+func liveCodeDeps(offline bool, model string) *agent.Deps {
 	d := liveAgentDeps()
 	d.Offline = offline
+	if model == "" {
+		return d
+	}
+	d.Model = model
+	d.ReadConfig = readGatewayCrushConfig
+	d.WriteConfig = writeGatewayCrushConfig
+	d.BackupConfig = backupGatewayCrushConfig
+	launch := d.Launch
+	d.Launch = func(env []string) error {
+		path, err := crushGatewayConfigPath()
+		if err != nil {
+			return err
+		}
+		return launch(gatewayLaunchEnv(env, filepath.Dir(path)))
+	}
 	return d
 }
 
