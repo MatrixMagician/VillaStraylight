@@ -320,7 +320,7 @@ convenience.
 
 | Purpose | Image | Source file |
 |---------|-------|-------------|
-| Inference (ROCm 10.0, the only backend, ADR-0048) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:5fcbd4a8…e31f3ce` | `internal/inference/backend_rocm.go` |
+| Inference (ROCm 10.0, the only backend, ADR-0048) | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:7f6a1a4a…9529453` | `internal/inference/backend_rocm.go` |
 | Chat UI (Open WebUI) | `ghcr.io/open-webui/open-webui:main@sha256:1a6399d2…8dc8b924` | `internal/orchestrate/openwebui.go` |
 | Speech-to-text (whisper.cpp v1.9.6, ROCm 10.0, villa-built; ADR-0030, ADR-0052) | `localhost/villa-stt:v1.9.6@sha256:a7779821…2c63129` (this host's build; `villa build voice`) | `internal/orchestrate/voice.go`, `build/whisper/` |
 | Text-to-speech (Kokoro-FastAPI, CPU; ADR-0030) | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.9.0@sha256:7f9a2569…7d9f2985` | `internal/orchestrate/voice.go` |

@@ -173,6 +173,13 @@ regression in a rebuilt image:
    reporting as a regression.
 5. Paste the per-case diff (`villa eval --json`) into the re-vet PR.
 
+For a ROCm backend image, also run the n-gram stall sequence in
+[`docs/prototype/ngram-stall/`](prototype/ngram-stall/README.md): three trials
+against the candidate digest with the stack down, and one against the live unit
+after `villa up`. A request that does not answer within 240 s refuses the pin.
+`villa bench` does not replace it: build 12881 answered 12 bench requests under
+ngram-mod, was vetted, and stalls on this sequence every time (#523).
+
 **A candidate that cannot be proven must not ship as vetted.** `villa update`
 treats an unprovable component as a Reject that rolls back, so a pin that fails
 here would make that component **un-updatable for every user** until a new villa
@@ -379,6 +386,18 @@ With ngram on, 12 bench requests with 11 checkpoint restores finished without a
 stall, at tg 360 tok/s. The move shipped as a release and the signed manifest
 stayed at serial 3: `backend-rocm-10.0` is in no signed manifest, so
 `villa-manifest-sign build --from` cannot move it (ADR-0053).
+
+On 2026-12-05 the pin moved again, to build 13000 (`sha256:7f6a1a4a…`, #523), shipped
+as v1.23.2. Build 12881 had not ended the stall: a fixed sequence of ten requests at
+temperature 0 stalled a slot in 4 of 4 trials, each time at the same server state.
+Build 13000 answered the sequence in 9 of 9 trials, and once more as the live unit.
+The same sequence at temperature 0.7 did not stall build 12881 in 2 trials, which
+fits llama.cpp `a14280f11` (a temperature 0 checkpoint-replay fix between the two
+builds) without confirming it. Step 4 on the dev host: `villa status` and doctor's
+four residency findings passed, `villa eval` matched the baseline (19 passed, 1
+failed, 5 skipped), and two `villa bench` runs under ngram kept 5 of 5 each, at tg
+308 ± 122 and 347 ± 18 tok/s. The stall sequence is now part of step 4. The manifest
+stayed at serial 3 for the same reason as before.
 
 The tree now encodes what the re-vet found. llama.cpp replaced
 `--no-mmap` with `--load-mode` between those builds, so the resident-weights flag
