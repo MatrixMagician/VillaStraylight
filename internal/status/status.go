@@ -88,6 +88,10 @@ type PortBinding struct {
 	HostAddr      string `json:"host_addr"`
 	ContainerPort string `json:"container_port"`
 	Loopback      bool   `json:"loopback"`
+	// HostPort is the port published on the host, the one an operator connects to.
+	// Tail-appended (v16); ContainerPort alone is the unit's own and differs from it
+	// for Open WebUI (3000:8080) and the gateway (gateway_port:8094).
+	HostPort string `json:"host_port"`
 }
 
 // Report is the aggregated `--json` contract (the Phase-5 dashboard
@@ -291,8 +295,9 @@ type Report struct {
 // omitted when Unknown, so a speculation-off report differs from v14 only in
 // schema_version.
 // Version 16 (#462, ADR-0049) adds the villa-gateway.service row when the gateway is
-// rendered; no field changed shape, and a gateway-off report differs from v15 only in
-// schema_version.
+// rendered, and tail-appends host_port to each ports entry (the port an operator connects
+// to; container_port is unchanged and is the unit's own). No existing field changed value,
+// and a gateway-off report differs from v15 only in schema_version and ports[].host_port.
 const reportSchemaVersion = 16
 
 // SchemaVersion exposes the Report contract's own version to downstream readers
@@ -1169,11 +1174,11 @@ func parsePublishPort(val string) PortBinding {
 			addr := val[1:end]
 			rest := strings.TrimPrefix(val[end+1:], ":")
 			parts := strings.Split(rest, ":")
-			containerPort := ""
+			containerPort, hostPort := "", ""
 			if len(parts) >= 2 {
-				containerPort = parts[len(parts)-1]
+				containerPort, hostPort = parts[len(parts)-1], parts[len(parts)-2]
 			}
-			return PortBinding{HostAddr: addr, ContainerPort: containerPort, Loopback: isLoopbackAddr(addr)}
+			return PortBinding{HostAddr: addr, HostPort: hostPort, ContainerPort: containerPort, Loopback: isLoopbackAddr(addr)}
 		}
 		// Malformed bracket — treat conservatively as non-loopback.
 		return PortBinding{HostAddr: val, ContainerPort: "", Loopback: false}
@@ -1184,10 +1189,10 @@ func parsePublishPort(val string) PortBinding {
 	case 3:
 		// ADDR:HOSTPORT:CONTAINERPORT
 		addr := parts[0]
-		return PortBinding{HostAddr: addr, ContainerPort: parts[2], Loopback: isLoopbackAddr(addr)}
+		return PortBinding{HostAddr: addr, HostPort: parts[1], ContainerPort: parts[2], Loopback: isLoopbackAddr(addr)}
 	case 2:
 		// HOSTPORT:CONTAINERPORT — no explicit address ⇒ all-interfaces (not loopback).
-		return PortBinding{HostAddr: "0.0.0.0", ContainerPort: parts[1], Loopback: false}
+		return PortBinding{HostAddr: "0.0.0.0", HostPort: parts[0], ContainerPort: parts[1], Loopback: false}
 	default:
 		return PortBinding{HostAddr: val, ContainerPort: "", Loopback: false}
 	}

@@ -223,7 +223,7 @@ func renderStatusTable(w io.Writer, r status.Report, withProvenance bool) {
 		if !p.Loopback {
 			mark = "EXPOSED (not loopback)"
 		}
-		fmt.Fprintf(tw, "  port %s\t%s:%s\n", p.ContainerPort, p.HostAddr, mark)
+		fmt.Fprintf(tw, "  port %s\t%s:%s\n", p.HostPort, p.HostAddr, mark)
 	}
 	fmt.Fprintf(tw, "telemetry\t%s\n", r.NoTelemetry)
 	// Update check: the LAST RECORDED one. Rendering it here triggers nothing —
