@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/agent"
+	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
@@ -811,6 +812,21 @@ func liveOpenWebUIHealth(cfg config.VillaConfig) status.HealthState {
 func weightBytes(cfg config.VillaConfig, host detect.HostProfile) uint64 {
 	cat, _, err := loadCatalog()
 	if err != nil {
+		return 0
+	}
+	return weightBytesFor(cfg, cat, host, serviceUp)
+}
+
+// weightBytesFor is weightBytes over a given catalog and service-state reader. With
+// resident slots configured the floor is the weights of every server that is up
+// (loadedWeightBytes, ADR-0050), because GTT-used is one counter for the whole GPU: a
+// primary-only floor is met by a slot's memory while the primary ran on the CPU.
+// A stack with no slots keeps the served model's own weights.
+func weightBytesFor(cfg config.VillaConfig, cat catalog.Catalog, host detect.HostProfile, up func(string) bool) uint64 {
+	if len(cfg.Resident) > 0 {
+		if total, err := loadedWeightBytes(cfg, cat, host, up); err == nil {
+			return total
+		}
 		return 0
 	}
 	// No reservations ON PURPOSE: this provably keeps status.json.golden

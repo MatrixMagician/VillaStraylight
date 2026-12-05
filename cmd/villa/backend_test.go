@@ -225,3 +225,31 @@ func TestProofFloorIsEveryLoadedServersWeights(t *testing.T) {
 		t.Errorf("slot target = %+v, want the slot's own service, model and ctx", slot)
 	}
 }
+
+// TestStatusWeightFloorSumsLoadedSlots guards ADR-0050's floor for the read paths:
+// doctor's residency findings, status' offload verdict and bench take their GTT floor
+// from weightBytes, and with resident slots up that floor is the summed one the swap
+// proofs use. A stack with no slots keeps the served model's weights alone.
+func TestStatusWeightFloorSumsLoadedSlots(t *testing.T) {
+	const chat, slotModel = "qwen3.6-35b-a3b", "qwen3-coder-30b-a3b"
+	cat, _, err := catalog.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	weight := func(id string) uint64 {
+		return recommend.Pick(fixtureProfile(), cat, recommend.Overrides{Model: id, Speculation: config.SpeculationOff}, nil).WeightBytes
+	}
+	cfg := config.VillaConfig{Model: chat, Ctx: 32768, Backend: "rocm",
+		Resident: []config.ResidentModel{{Model: slotModel, Ctx: 16384, Port: 8081}}}
+
+	if got := weightBytesFor(cfg, cat, fixtureProfile(), func(string) bool { return true }); got != weight(chat)+weight(slotModel) {
+		t.Errorf("floor with an up slot = %d, want primary+slot %d", got, weight(chat)+weight(slotModel))
+	}
+	if got := weightBytesFor(cfg, cat, fixtureProfile(), func(string) bool { return false }); got != weight(chat) {
+		t.Errorf("floor with the slot down = %d, want the primary's %d", got, weight(chat))
+	}
+	cfg.Resident = nil
+	if got := weightBytesFor(cfg, cat, fixtureProfile(), serviceUp); got != weight(chat) {
+		t.Errorf("floor with no slots = %d, want the primary's %d", got, weight(chat))
+	}
+}
