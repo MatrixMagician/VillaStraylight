@@ -149,3 +149,52 @@ func TestStageWithNothingApprovedStagesNothing(t *testing.T) {
 		t.Errorf("result = %+v, files %v", res, m.files)
 	}
 }
+
+// TestStageNeverTouchesAnInvalidNameFromTheDocument guards the fail-closed rule for
+// a hand-edited skills.json: a name ValidName rejects reaches no host seam (a path
+// join over it could leave the stage root, and Discard removes what it names) and
+// is returned in Skipped with a reason naming it. A good skill beside it still mounts.
+func TestStageNeverTouchesAnInvalidNameFromTheDocument(t *testing.T) {
+	good := goodSkill("good")
+	st := approvedState(t, map[string]fstest.MapFS{"good": good})
+	bad := []string{"../..", "/etc", "", "jq"}
+	for _, n := range bad {
+		st.Skills = append(st.Skills, Approval{Name: n, SHA256: "x"})
+	}
+	var touched []string
+	m := newMemStage(map[string]fs.FS{"good": good})
+	d := m.deps()
+	open, write, discard := d.Open, d.Write, d.Discard
+	d.Open = func(n string) (fs.FS, error) { touched = append(touched, "open "+n); return open(n) }
+	d.Write = func(n, r string, b []byte, e bool) error {
+		touched = append(touched, "write "+n)
+		return write(n, r, b, e)
+	}
+	d.Discard = func(n string) error { touched = append(touched, "discard "+n); return discard(n) }
+
+	res := Stage(d, st)
+	if len(res.Mounted) != 1 || res.Mounted[0].Name != "good" {
+		t.Errorf("mounted = %+v, want only good", res.Mounted)
+	}
+	for _, e := range touched {
+		for _, n := range bad {
+			if strings.HasSuffix(e, " "+n) {
+				t.Errorf("seam call %q reached an invalid name", e)
+			}
+		}
+	}
+	if len(res.Skipped) != len(bad) {
+		t.Fatalf("skipped = %+v, want %d entries", res.Skipped, len(bad))
+	}
+	for i, n := range bad {
+		var s Skip
+		for _, c := range res.Skipped {
+			if c.Name == n {
+				s = c
+			}
+		}
+		if s.Reason == "" || !strings.Contains(s.Reason, "name") {
+			t.Errorf("bad[%d] %q skipped with reason %q, want one naming the name", i, n, s.Reason)
+		}
+	}
+}

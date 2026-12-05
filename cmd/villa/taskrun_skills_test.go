@@ -99,3 +99,26 @@ func TestStageSkillsOnDiskWithNothingMountedLeavesNoDirectory(t *testing.T) {
 		t.Errorf("an empty staging directory was left behind: %v", err)
 	}
 }
+
+// TestStageSkillsOnDiskLeavesPathsOutsideTheStageRootAlone guards the fail-closed
+// rule for a hand-edited skills.json: an approval named "../.." must not make the
+// discard remove anything above the stage root.
+func TestStageSkillsOnDiskLeavesPathsOutsideTheStageRootAlone(t *testing.T) {
+	data := t.TempDir()
+	sentinel := filepath.Join(data, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := skill.State{Skills: []skill.Approval{{Name: "../..", SHA256: "x"}, {Name: "..", SHA256: "x"}}}
+	stageRoot := filepath.Join(data, "tasks", "t1.skills")
+	got, err := stageSkillsOnDisk(st, liveOpenSkillAt(t.TempDir()), data, stageRoot)
+	if err != nil {
+		t.Fatalf("stageSkillsOnDisk: %v", err)
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Errorf("sentinel outside the stage root is gone: %v", err)
+	}
+	if len(got.Mounted) != 0 || len(got.Skipped) != 2 {
+		t.Errorf("staging = %+v, want both skipped", got)
+	}
+}
