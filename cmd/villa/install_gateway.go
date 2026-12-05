@@ -6,8 +6,10 @@ import (
 
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/install"
+	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/preflight"
 	"github.com/MatrixMagician/VillaStraylight/internal/status"
+	"github.com/MatrixMagician/VillaStraylight/internal/subsystem"
 )
 
 // install_gateway.go is `villa install --gateway`'s liveness wait (#462, ADR-0049). The
@@ -22,6 +24,19 @@ const (
 	gatewayReadyTimeout = 60 * time.Second
 	gatewayPollInterval = 2 * time.Second
 )
+
+// gatewayServiceName is villa-gateway's systemd service, derived from its unit name.
+var gatewayServiceName = unitServiceName(orchestrate.GatewayContainerUnitName())
+
+// gatewayReservedPorts is the host port villa-gateway publishes on while it is on, for the
+// resident allocator to skip: a slot given that port would render two units on one port,
+// which the render refuses (ADR-0049). Nothing is reserved while the gate is off.
+func gatewayReservedPorts(cfg config.VillaConfig) []int {
+	if !subsystem.GatewayOn(cfg) {
+		return nil
+	}
+	return []int{cfg.GatewayHostPort()}
+}
 
 // liveGatewayProbe is the install wait's probe: the status row's own liveness read.
 func liveGatewayProbe(context.Context) status.HealthState { return liveGatewayHealth() }

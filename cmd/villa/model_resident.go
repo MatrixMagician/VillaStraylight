@@ -417,7 +417,7 @@ func (d *residentDeps) admitResident(cfg config.VillaConfig, id string) (residen
 
 // admitCandidate is the admission itself, for a candidate already sized against base.
 func (d *residentDeps) admitCandidate(cfg config.VillaConfig, base residentBase, m catalog.Model, rec recommend.Recommendation) (residentAdmission, error) {
-	port := allocResidentPort(base.primaryPort, cfg.Resident)
+	port := allocResidentPort(base.primaryPort, cfg.Resident, gatewayReservedPorts(cfg)...)
 	if port == 0 {
 		return residentAdmission{}, fmt.Errorf("no free host port at or above %d — remove a slot with `villa model resident rm`", residentPortBase)
 	}
@@ -672,6 +672,15 @@ func (d *residentDeps) applyResidentChange(out, errOut io.Writer, ch residentCha
 		d.reconcileChatEndpoints(out, errOut, ch.next)
 	}
 
+	// The gateway's routing table is the resident set, rendered into its unit, so it
+	// restarts when the set changes, as the chat UI does (ADR-0049).
+	if unitsContain(applied.Changed, orchestrate.GatewayContainerUnitName()) && prior.WasRunning(gatewayServiceName) {
+		mutated.RecordStart(gatewayServiceName)
+		if err := d.restart(gatewayServiceName); err != nil {
+			return refuse("%s: restart %s failed: %v\n", ch.verb, gatewayServiceName, err)
+		}
+	}
+
 	return exitPass
 }
 
@@ -848,11 +857,14 @@ func (d *residentDeps) activeState(service string) string {
 }
 
 // allocResidentPort returns the lowest host port at or above residentPortBase that
-// neither the primary nor any configured slot already claims, or 0 when the range is
-// exhausted. Ports are explicit in config precisely so removing a middle slot does not
+// neither the primary, any configured slot nor a reserved port (the gateway's) already
+// claims, or 0 when the range is exhausted. Ports are explicit in config precisely so removing a middle slot does not
 // renumber the ones after it, which is why this only ever fills the lowest gap.
-func allocResidentPort(primaryPort int, slots []config.ResidentModel) int {
+func allocResidentPort(primaryPort int, slots []config.ResidentModel, reserved ...int) int {
 	taken := map[int]bool{primaryPort: true}
+	for _, p := range reserved {
+		taken[p] = true
+	}
 	for _, s := range slots {
 		taken[s.Port] = true
 	}
