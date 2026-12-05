@@ -227,10 +227,10 @@ func TestActiveStatusMap(t *testing.T) {
 // port an operator connects to; the container side is the unit's own.
 func TestParsePublishPortHostPort(t *testing.T) {
 	for val, want := range map[string]string{
-		"127.0.0.1:3000:8080":   "3000",
-		"[::1]:8079:8094":       "8079",
-		"8080:8080":             "8080",
-		"0.0.0.0:9000:8080":     "9000",
+		"127.0.0.1:3000:8080": "3000",
+		"[::1]:8079:8094":     "8079",
+		"8080:8080":           "8080",
+		"0.0.0.0:9000:8080":   "9000",
 	} {
 		if got := parsePublishPort(val); got.HostPort != want {
 			t.Errorf("parsePublishPort(%q).HostPort = %q, want %q", val, got.HostPort, want)
