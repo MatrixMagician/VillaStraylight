@@ -46,11 +46,19 @@ type Staged struct {
 // Stage copies every approved skill into the staged area and keeps the ones whose
 // staged bytes hash to the approval. A skill that is gone, unreadable, holds a
 // non-regular file, fails to write, or hashes to something else is discarded from
-// the staged area and returned in Skipped: a task never mounts a skill it cannot
+// the staged area and returned in Skipped, as is an approval whose name fails
+// ValidName, which no seam ever sees: a task never mounts a skill it cannot
 // prove is the approved one.
 func Stage(d StageDeps, st State) Staged {
 	var out Staged
 	for _, a := range st.Skills {
+		// skills.json is checked only when `villa skill approve` writes it, so a
+		// hand-edited name is untrusted here, and this is the one place the
+		// document's names enter a path: refuse before any seam sees it.
+		if err := ValidName(a.Name); err != nil {
+			out.Skipped = append(out.Skipped, Skip{Name: a.Name, Reason: "not staged: " + err.Error()})
+			continue
+		}
 		sha, err := stageOne(d, a)
 		if err != nil {
 			_ = d.Discard(a.Name)
