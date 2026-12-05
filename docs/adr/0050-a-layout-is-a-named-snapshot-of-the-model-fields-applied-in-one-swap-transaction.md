@@ -218,3 +218,45 @@ the six fields and nothing else.
 Naming: "the stack" and "stack apply" already have a meaning in CONTEXT.md.
 
 Accepted on 2026-12-05 by operator approval.
+
+## Implementation notes
+
+Recorded on 2026-12-05, after #528 built this ADR for v1.24. The decision stands. These
+are the places the build departs from the text above or goes beyond it.
+
+- **`model resident add` and `rm` restart and prove the primary.** The frame restarts
+  the proven service on every cutover (#251), so a resident change now costs a cold
+  load of `villa-llama`. The busy guard asks the primary too, and `add` gained
+  `--force`. On the dev host one add took the primary down for 4.6 s and dropped its
+  prompt cache. The add as a whole took about 16 s, most of it the wait for Open WebUI,
+  which restarted on an add before this change as well (read from the code, not timed).
+- **The summed GTT floor applies to every proof, and to doctor, status and bench.** The
+  text asks for the sum in the per-slot proof. `loadedWeightBytes` is the floor of the
+  primary's proof and of each slot's: the served model, its draft when the render serves
+  one, and every resident slot that is up. The fix round moved status's offload row,
+  doctor's residency findings and bench onto the same floor once a slot is configured,
+  because they still compared GTT-used with the primary's weights alone. The hardware
+  reading held: with two slots GTT-used was 38,457,495,552 bytes against 30,327,505,856
+  bytes of weight files, and it rose by more than the added weights on every add.
+- **A residual of the summed floor, inferred and not provoked.** The primary alone
+  leaves about 6.9 GB between GTT-used and its weights at ctx 131072. A slot smaller
+  than that gap would meet the summed floor while running on the CPU, and only the
+  load line in its own journal would say so. The slot's proof reads that line as its
+  other signal.
+- **No follow-up issue for `model swap`.** The last Consequence says a model swap sizes
+  its target without the resident slots. #488 had already closed that in v1.23:
+  `residentReservations` adds one reservation row per resident slot to a swap's fit.
+- **Each resident slot has a health probe.** `status.Deps.ResidentHealth` probes a slot
+  on its own loopback port. Before it a slot's health read unknown, so doctor could not
+  be green with a slot loaded, and step 8's "doctor green after each" first held only
+  for the layout without slots. The gap predates this ADR.
+- **A rollback clears the failed state of a slot it removed** (`TxDeps.ResetFailed`).
+  systemd kept listing the removed unit as `not-found failed` until it next started. An
+  error from the reset is dropped.
+- **The fit refusal names what `layout apply` offers.** Admission's own text ends with
+  an offer to retry with eviction allowed, which `layout apply` does not have. The
+  refusal says to remove a slot from the layout or save one with smaller models.
+- **`layout ls` has no `--json`.** It would be a frozen contract this ADR did not ask
+  for.
+- **Not run on hardware:** `layout apply` while coding mode is on, and a restore of an
+  archive that holds `layouts.json`. The step 8 run and its re-check are in #528.

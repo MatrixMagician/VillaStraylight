@@ -190,3 +190,47 @@ or the inference key. The operator answered on 2026-12-05.
   included.
 
 Accepted on 2026-12-05 by operator approval.
+
+## Implementation notes
+
+Recorded on 2026-12-05, after #526 built this ADR for v1.24. The decision stands. These
+are the places the build departs from the text above or goes beyond it.
+
+- **`villa code --model` renders a file of its own.** The text says `--model` adds a
+  second villa-owned value to the `crush.json` heal. The build renders
+  `~/.config/villa/crush-gateway/crush.json` and launches Crush with
+  `CRUSH_GLOBAL_CONFIG` naming that directory. It never reads or writes the operator's
+  `~/.config/crush/crush.json`, so that file's heal gained no second value. Reason: an
+  operator-edited `crush.json` is drift villa reports and never writes over, and a
+  separate file removes the case the Consequences asked the implementation to settle.
+  The gateway file follows ADR-0019 with a wider villa-owned set: the bearer, the URL,
+  the model list, the selection and `request_timeout` are healed after a `.bak`
+  (`agent.VillaOwnedGatewayDrift`), and any other edit is drift.
+- **`--model` refuses a model served below 32768 tokens** (`agent.CtxFloor`), before
+  launch, and it refuses `--agent claude` and `--agent qwen`. Reason: the rendered file
+  tells Crush the model has that window. On hardware Crush's first request was 18,408
+  tokens against a slot served at ctx 8192, and the slot answered 400.
+- **No verb restarts the gateway.** The text says the resident verbs restart it. ADR-0050
+  moved those verbs onto the swap transaction, whose restart of every changed running
+  unit covers the gateway for a resident add or rm, a `layout apply` and a model swap.
+  A stopped gateway stays stopped.
+- **The port refusal sits in the gateway's own render.** The text names
+  `validateResidentPorts`. The build leaves that function alone: `gatewayPublish`
+  (`internal/orchestrate/gateway.go`) refuses a `gateway_port` equal to the primary's
+  port or a slot's, the resident allocator skips the port while the gate is on, and the
+  config load refuses a value that is not a port.
+- **Liveness is the gateway's 401.** The gateway has no health route, which keeps its
+  surface at two routes. The status row and the install wait read the 401 it gives an
+  unauthenticated request as up, and doctor's health finding says that in words.
+- **The 502 body names the requested model only.** The first build returned the
+  transport error, which gave the upstream's DNS name and the resolver address to any
+  holder of the bearer. That error now goes to the unit's stderr.
+- **`status --json` went from schema 15 to 16.** It gained the `villa-gateway.service`
+  row, and `host_port` on each `ports[]` entry, because the loopback list printed the
+  gateway's container port (8094) where an operator connects to 8079.
+- **Left as built:** with the gate turned off, `gateway/gateway.env` stays on disk with
+  the bearer, and `gateway_secret` stays in `config.toml` until the next save.
+- **Not run on hardware:** `villa install --gateway` itself (the verifier set
+  `gateway = true` and ran `villa up`), an interactive `villa code --model` session
+  (the render and a `crush run` against the rendered file were run), and the reworded
+  heal warning. The step 6 run is in #526.

@@ -479,7 +479,12 @@ removes the unit. `gateway.env` is left in place, with no secret in any rendered
 `villa code --model <id>` launches Crush against the gateway instead of `villa-llama`
 directly, on that model. The id is the catalog id of the served model or a resident one, bare
 or `villa-` prefixed. It is Crush-only, and a model the gateway does not route is refused with
-the ids that work. The gateway's `crush.json` is a file of its own,
+the ids that work. It also refuses, before launch, a model served at a ctx below 32768 tokens.
+That is the window the rendered file tells Crush the model has, and Crush's first request
+alone can exceed 18,000 tokens: on the dev host a slot served at ctx 8192 answered it with a
+`400`. The refusal names the model, its ctx and the floor. Pick a model served at 32768 or
+more (`villa model resident ls` shows each ctx), or drop the slot with
+`villa model resident rm <id>`. The gateway's `crush.json` is a file of its own,
 `~/.config/villa/crush-gateway/crush.json`, which Crush reads through `CRUSH_GLOBAL_CONFIG`,
 so your own `~/.config/crush/crush.json` is neither read nor written by it. Following
 the rule that governs your own `crush.json` (ADR-0019), villa rewrites that file only when the

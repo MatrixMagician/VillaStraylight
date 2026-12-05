@@ -60,8 +60,9 @@ _Avoid_: service file, container spec, manifest
 
 **Stack apply**:
 Turning a target config into the Quadlet units on disk: derive every render
-input from the config, heal the inference secret, render, write what changed,
-stop and remove the orphaned units, reload systemd. One module does it for every
+input from the config, heal the inference secret (and the gateway's bearer while
+its gate is on), render, write what changed, stop and remove the orphaned units,
+reload systemd. One module does it for every
 verb but install (`internal/stackapply`, ADR-0013, ADR-0035); the verb only chooses
 what to start or restart, or a swap transaction chooses for it.
 _Avoid_: reconcile-and-write, redeploy, regenerate
@@ -77,7 +78,8 @@ _Avoid_: unit list, service map
 A unit the subsystem unit registry declares that is on disk but that the config
 no longer renders, typically after a subsystem was turned off. The next stack
 apply stops and removes it (ADR-0035); until then doctor names it. A unit outside
-the registry (the operator's own, a resident slot) is never one.
+the registry (the operator's own, a resident slot) is never one: the swap
+transaction removes a resident slot the target drops (ADR-0050).
 _Avoid_: stale unit, leftover unit, dangling unit
 
 **Served model**:
@@ -102,6 +104,9 @@ _Avoid_: llama client, API client, endpoint (for the whole)
 The models held loaded at once, each in its own slot on its own loopback port,
 instead of the inference unit restarting to trade one for another. Admission
 decides what may join and what is evicted; holding is the opposite of swapping.
+A change to the set (`model resident add` or `rm`, or a layout) still runs in the
+swap transaction, which restarts and proves the served model's unit and proves
+each slot it started (ADR-0050).
 _Avoid_: model pool, loaded models, multi-model, hot models, swap
 
 **Gateway**:
@@ -110,7 +115,8 @@ gate) that routes a request by its `model` field to the served model's unit or t
 resident slot. Its routing table is rendered from config. Every request needs the
 gateway's own bearer (`gateway_secret`), never the inference key, and the gateway
 injects the inference key on the upstream leg. An id the table does not hold is a
-404, never a fallback (ADR-0049).
+404, never a fallback (ADR-0049). `villa code --model` reaches it from a `crush.json`
+villa renders for that purpose, never the operator's own.
 _Avoid_: router, proxy (that is the sandbox's `villa-inferproxy`), endpoint (unqualified)
 
 **Speculation**:
@@ -171,7 +177,9 @@ _Avoid_: acceleration, GPU mode, hardware inference
 
 **Residency proof**:
 Evidence, from two independent signals, that offload actually happened. Absent
-evidence is a warning; contradicted evidence is a failure.
+evidence is a warning; contradicted evidence is a failure. One signal, GTT-used, is
+one counter for the whole GPU, so its floor is the weights of every loaded server,
+and a resident slot the swap transaction starts gets a proof of its own (ADR-0050).
 _Avoid_: health check, liveness, GPU check
 
 **CPU fallback**:
@@ -223,24 +231,30 @@ surfaced and passable.
 _Avoid_: error/warning, fatal/nonfatal, critical/minor
 
 **Swap**:
-A transactional change to a running stack (of inference backend, model, coding
-mode, or speculation mode) that captures state first and restores it verbatim on
-any failure.
+A transactional change to a running stack (of model, speculation mode, tools mode,
+coding mode, the resident set, or all the model fields at once as a layout) that
+captures state first and restores it verbatim on any failure. The migration of a
+removed inference backend name rides the same frame (ADR-0048).
 Distinct from an **update**, which moves pins rather than selections.
 _Avoid_: switch, change, migration
 
 **Swap transaction**:
 The one frame every swap runs in (`stackapply.Transact`, ADR-0015): take the stack
-lock, read the config, let the swap's change refuse or name the target, capture,
-save and apply, restart every changed unit that is running, prove, and roll back on
-any failure. A swap supplies only its change and the proof it is gated on.
+lock, read the config, let the swap's change refuse or name the target, ask every
+running unit the change will stop or restart whether it is mid-request, capture,
+save and apply, stop and remove each resident slot the target drops, restart every
+changed unit that is running and start each slot the target adds, prove the served
+model's unit and every slot it started or restarted, and roll back on any failure
+(ADR-0050). A swap supplies only its change and the proof it is gated on.
 _Avoid_: swap core, transact, rollback frame
 
 **Stack lock**:
 The cross-process flock a stack mutation holds from its first config read to its
 last write (`internal/stacklock`, ADR-0010), so no mutation's rollback reverts
-another's write. The swap transaction takes it; so do up, restart, restore, update,
-install and the resident verbs. Distinct from the dashboard's in-process `swapMu`.
+another's write. The swap transaction takes it, and through it every swap, the
+resident verbs and `layout apply` (ADR-0050); up, restart, restore, update, install
+and `layout save` take it in their own flows. Distinct from the dashboard's
+in-process `swapMu`.
 _Avoid_: swap mutex, config lock
 
 **pp / tg**:
@@ -378,14 +392,17 @@ _Avoid_: job, session, run, request
 
 **Task record**:
 The persisted, `--json`-frozen account of a task: its state, files, approvals,
-grounding report and observations. Its state machine decides the exit code.
+grounding report, observations and the approved skills it mounted. Its state
+machine decides the exit code.
 _Avoid_: log, history, transcript
 
 **Observation**:
 What villa itself read at a path the harness reported written, once, after the
 run: present (with size and sha256), absent, or unobserved when the read failed
 for any other reason. The file event is the harness's word; the observation is
-villa's. An absent observation flags the task (ADR-0047).
+villa's. An absent observation flags the task (ADR-0047). A reported path outside
+the workspace and the skills mount is unobserved, never read from the workspace
+(ADR-0051).
 _Avoid_: verification, check, confirmation
 
 **Approval**:
@@ -404,9 +421,10 @@ _Avoid_: dirty, untrusted, poisoned
 A skill directory under `$XDG_CONFIG_HOME/villa/skills/<name>/` whose tree hash the
 operator recorded with `villa skill approve`. A task mounts a staged copy of it
 read-only, and only when the copy matches the recorded hash. A changed skill is not
-mounted, and doctor warns. The hash records bytes, not a review. An approved skill
-does not taint the task (ADR-0051). Distinct from an **approval**, which answers a
-task's write-class action.
+mounted, and doctor warns. `villa skill revoke` withdraws the approval and leaves the
+directory alone. The hash records bytes, not a review. An approved skill does not
+taint the task (ADR-0051). Distinct from an **approval**, which answers a task's
+write-class action.
 _Avoid_: trusted skill, vetted skill, installed skill, plugin
 
 **Research task**:
@@ -456,8 +474,10 @@ _Avoid_: MCP server, plugin, tool container, function server
 **Grounding audit**:
 The second pass villa runs after a task, one chat completion per document the
 task wrote, asking the same model to mark each claim as supported by a file the
-session read or unsupported. It reports and never edits. A clean audit is "the
-auditor found none"; it is never evidence that a document is correct.
+session read or unsupported. A file the session read under the skills mount is
+taken from the task's staged copy, never the workspace (ADR-0051). It reports and
+never edits. A clean audit is "the auditor found none"; it is never evidence that a
+document is correct.
 _Avoid_: grounded, verified, fact-checked, validation
 
 **Flagged**:
