@@ -89,6 +89,50 @@ func (l Layout) Matches(cfg config.VillaConfig) bool {
 		spec(l.Speculation) == spec(o.Speculation) && slices.Equal(l.Resident, o.Resident)
 }
 
+// Status is what `villa layout ls` says about one saved layout.
+type Status string
+
+const (
+	// StatusActive: the live config's six fields equal the layout's.
+	StatusActive Status = "active"
+	// StatusUnresolvable: the layout names a model the catalog no longer carries, so
+	// it cannot be applied until the catalog has it again.
+	StatusUnresolvable Status = "unresolvable"
+	// StatusSaved: neither of the above.
+	StatusSaved Status = ""
+)
+
+// Entry is one row of `villa layout ls`.
+type Entry struct {
+	Layout
+	Status Status
+	// Unresolvable lists the ids the catalog lacks, for StatusUnresolvable.
+	Unresolvable []string
+}
+
+// List marks each saved layout against the live config cfg. known reports whether
+// the catalog carries a model id. An unresolvable layout is marked so even when it
+// equals cfg: it names a model nothing can serve.
+func List(doc Document, cfg config.VillaConfig, known func(id string) bool) []Entry {
+	entries := make([]Entry, 0, len(doc.Layouts))
+	for _, l := range doc.Layouts {
+		e := Entry{Layout: l}
+		for _, id := range l.Models() {
+			if !known(id) {
+				e.Unresolvable = append(e.Unresolvable, id)
+			}
+		}
+		switch {
+		case len(e.Unresolvable) > 0:
+			e.Status = StatusUnresolvable
+		case l.Matches(cfg):
+			e.Status = StatusActive
+		}
+		entries = append(entries, e)
+	}
+	return entries
+}
+
 // Models lists the catalog ids l names, the primary first.
 func (l Layout) Models() []string {
 	ids := []string{l.Model}
