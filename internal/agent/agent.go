@@ -147,7 +147,18 @@ func prepareReference(d Deps, res *Result) (cfg config.VillaConfig, reference []
 		probes = append(probes, LSPProbe{Key: srv.Key, Command: srv.Command, Found: found})
 	}
 
-	reference, warns, err := Render(cfg, probes)
+	var warns []Warning
+	if d.Model != "" {
+		chosen, rerr := ResolveGatewayModel(cfg, d.Model)
+		if rerr != nil {
+			res.ModelRefused = true
+			res.Reason = rerr.Error()
+			return cfg, nil, true
+		}
+		reference, warns, err = RenderGateway(cfg, probes, chosen)
+	} else {
+		reference, warns, err = Render(cfg, probes)
+	}
 	if err != nil {
 		res.Err = fmt.Errorf("agent: render crush.json: %w", err)
 		res.Reason = "could not render the Crush config from your config.toml"
@@ -179,6 +190,7 @@ func readDrift(d Deps, reference []byte, res *Result) (report DriftReport, onDis
 		ConfigPresent:   configPresent,
 		OnDiskConfig:    onDisk,
 		RenderedConfig:  reference,
+		Gateway:         d.Model != "",
 	})
 	return report, onDisk, false
 }
@@ -362,6 +374,11 @@ type Deps struct {
 	// env — fixed-arg, no shell. It is the generic PATH-agent exec seam: the
 	// caller launches claude and qwen through it; Run (Crush) never calls it.
 	LaunchClaude func(bin string, args, env []string) error
+	// Model is the `villa code --model <id>` request: when set, Run renders the gateway
+	// provider (RenderGateway) instead of the direct loopback one, and ReadConfig,
+	// WriteConfig and BackupConfig address the gateway's own crush.json (ADR-0049). Empty is
+	// plain `villa code`.
+	Model string
 	// Offline is the `villa code --offline` switch, not a host seam: every Run* adds the
 	// shared fail-closed proxy environment (offline.go) to its launch env when set.
 	Offline bool
@@ -383,6 +400,10 @@ type Deps struct {
 // It clones the codingmode.Result shape: discrete bools + a Reason +
 // Warnings []Warning, never os.Exit / print.
 type Result struct {
+	// ModelRefused is true when `villa code --model` named a model the gateway does not
+	// route, or the gateway is off or has no bearer: Reason carries the remedy, and nothing
+	// was read from or written to disk.
+	ModelRefused bool
 	// BinaryAbsent is true when the villa-owned crush binary is not installed →
 	// remediation pointing at the Phase-27 install addon (graceful, not a crash,
 	// Parallels ConfigAbsent.
