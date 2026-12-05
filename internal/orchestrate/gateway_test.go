@@ -205,7 +205,7 @@ func TestGatewayUnitSitsAfterTheToolUnitsAndBeforeTheNetworks(t *testing.T) {
 		t.Fatalf("no %s in %v", name, unitNames(units))
 		return -1
 	}
-	if !(idx("villa-tools-recall.container") < idx("villa-gateway.container") && idx("villa-gateway.container") < idx(sandboxNetworkUnitName)) {
+	if idx("villa-tools-recall.container") >= idx("villa-gateway.container") || idx("villa-gateway.container") >= idx(sandboxNetworkUnitName) {
 		t.Errorf("unit order wrong: %v", unitNames(units))
 	}
 }

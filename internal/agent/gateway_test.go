@@ -159,7 +159,6 @@ type gatewayRunHarness struct {
 	writes   [][]byte
 	backups  [][]byte
 	launches int
-	binSHA   string
 	cfg      config.VillaConfig
 	model    string
 }
