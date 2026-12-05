@@ -2199,7 +2199,9 @@ func TestHealthyResidentSlotIsAPassFinding(t *testing.T) {
 // finding must say that, not "/health is ready (200)", which the probe never observed;
 // a down or unknown gateway keeps the generic typed-Unknown wording.
 func TestGatewayHealthFindingSaysWhatWasObserved(t *testing.T) {
-	svc := orchestrate.GatewayContainerUnitName() + ".service"
+	// The name systemd and `villa status` report, spelled out: the finding is matched
+	// against what the host shows, not against a name the code derives.
+	const svc = "villa-gateway.service"
 	f := healthFinding(status.ServiceStatus{Service: svc, Health: status.HealthReady})
 	if f.Status != statusPass {
 		t.Fatalf("ready gateway: status = %s, want PASS", f.Status)
