@@ -104,6 +104,15 @@ instead of the inference unit restarting to trade one for another. Admission
 decides what may join and what is evicted; holding is the opposite of swapping.
 _Avoid_: model pool, loaded models, multi-model, hot models, swap
 
+**Gateway**:
+The one loopback `/v1` endpoint (`villa-gateway`, an optional unit under its own
+gate) that routes a request by its `model` field to the served model's unit or to a
+resident slot. Its routing table is rendered from config. Every request needs the
+gateway's own bearer (`gateway_secret`), never the inference key, and the gateway
+injects the inference key on the upstream leg. An id the table does not hold is a
+404, never a fallback (ADR-0049).
+_Avoid_: router, proxy (that is the sandbox's `villa-inferproxy`), endpoint (unqualified)
+
 **Speculation**:
 The speculative-decoding mode of the inference unit. `ngram` is llama-server's
 ngram-mod, which drafts from the context itself. `draft` is the sidecar draft,
@@ -125,6 +134,14 @@ is dropped with a note rather than silently, because a text-only stack must
 never be presented as vision-capable. A model swap decides it again for the
 model it swaps to (ADR-0023).
 _Avoid_: mmproj, multimodal adapter, image encoder, CLIP model
+
+**Layout**:
+A named snapshot of the six config fields that say which models are loaded: `model`,
+`quant`, `ctx`, `speculation`, `vision` and the whole `resident` list. `villa layout
+apply` writes exactly those fields in one swap transaction, so a layout fits as a
+whole or is refused, and rolls back as a whole. A layout owns neither tools mode nor
+coding mode, and apply never changes a saved value (ADR-0050).
+_Avoid_: named stack, stack (for this sense), preset, profile
 
 **Image model**:
 The diffusion model, text encoder and VAE that `villa-image` (sd-server) serves
@@ -382,6 +399,15 @@ control (today only `web`). A tainted task's write and execute actions ask in
 every mode, and the mark is one-way for the life of the task. A pattern, not a
 proof, like the deletion rule; workspace files do not taint (ADR-0040).
 _Avoid_: dirty, untrusted, poisoned
+
+**Approved skill**:
+A skill directory under `$XDG_CONFIG_HOME/villa/skills/<name>/` whose tree hash the
+operator recorded with `villa skill approve`. A task mounts a staged copy of it
+read-only, and only when the copy matches the recorded hash. A changed skill is not
+mounted, and doctor warns. The hash records bytes, not a review. An approved skill
+does not taint the task (ADR-0051). Distinct from an **approval**, which answers a
+task's write-class action.
+_Avoid_: trusted skill, vetted skill, installed skill, plugin
 
 **Research task**:
 A task of `kind: research`: one question answered from the open web by a bounded,

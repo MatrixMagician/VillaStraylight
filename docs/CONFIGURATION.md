@@ -712,7 +712,7 @@ env are owned exclusively by the backend seam (`internal/inference/backend_rocm.
 
 | Backend | Image (digest-pinned) | Devices | Extra env |
 |---------|-----------------------|---------|-----------|
-| `rocm` / `rocm-10.0` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:5fcbd4a8…` | `/dev/kfd` and `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
+| `rocm` / `rocm-10.0` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:7f6a1a4a…` | `/dev/kfd` and `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
 
 The two ROCm env vars are required for ROCm on gfx1151: `HSA_OVERRIDE_GFX_VERSION=11.5.1`
 makes the HIP runtime target RDNA 3.5, and `ROCBLAS_USE_HIPBLASLT=1` enables the

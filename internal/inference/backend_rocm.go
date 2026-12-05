@@ -14,13 +14,14 @@ import (
 
 // rocmImage100 is kyuz0's digest-pinned Strix-Halo ROCm 10.0 channel (ADR-0022), the
 // one GPU runtime villa ships (ADR-0048). The channel is rebuilt daily on llama.cpp
-// master; this digest is build 12881 (779b413a6), which no longer stalls a slot under
-// ngram-mod speculation the way build 11430 did (#459). Resolved with skopeo and
-// re-vetted on the dev box 2026-11-30; build 11430 was first pinned 2026-10-05 (#297).
+// master; this digest is build 13000 (8b8de44c2). Build 12881 still stalled a slot
+// under ngram-mod speculation at temperature 0 (#523), as build 11430 did (#459).
+// Resolved with skopeo and re-vetted on the dev box 2026-12-05; build 11430 was first
+// pinned 2026-10-05 (#297).
 // Pin the digest, never the tag (Pitfall 12 / T-6-04: kyuz0 rebuilds the tag), and
 // never the ROCm nightlies tag, which carries the 64 GB allocation-cap bug
 // (rocm-policy.json imageDeny).
-const rocmImage100 = "docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:5fcbd4a8fce38151731170a8f90dcb9bc2ae48b1d439ba621fd3d8896e31f3ce"
+const rocmImage100 = "docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:7f6a1a4ae13f99d308e7f1854dc50be9c469e8f1f81457cd6509a499e9529453"
 
 // rocmGPUAccess is the ROCm chat unit's device access as one value: the devices,
 // group, security option and ordered env ContainerArgs below emits.
