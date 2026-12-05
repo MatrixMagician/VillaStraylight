@@ -21,8 +21,8 @@ type memory struct {
 	writes int
 }
 
-func (m *memory) deps() Deps {
-	return Deps{
+func (m *memory) deps() StoreDeps {
+	return StoreDeps{
 		ReadAll:  func() ([]byte, error) { return m.data, nil },
 		WriteAll: func(b []byte) error { m.writes++; m.data = append([]byte(nil), b...); return nil },
 	}

@@ -36,15 +36,15 @@ func (d *Document) SetSchemaVersion(v int) { d.SchemaVersion = v }
 
 var store = jsonstore.New[Document, *Document]("layout", filename, schemaVersion)
 
-// Deps is the injectable byte-I/O seam.
-type Deps = jsonstore.Deps
+// StoreDeps is the store's injectable byte-I/O seam.
+type StoreDeps = jsonstore.Deps
 
 // SchemaVersion exposes the store's schema version, for the backup manifest and tests.
 func SchemaVersion() int { return schemaVersion }
 
 // Load reads the document. An absent store is empty; one holding bytes this villa
 // cannot read (corrupt, or a newer schema) is ErrUnreadable.
-func Load(d Deps) (Document, error) {
+func Load(d StoreDeps) (Document, error) {
 	doc, err := store.Load(d)
 	if err != nil || doc.SchemaVersion == schemaVersion {
 		return doc, err
@@ -69,7 +69,7 @@ func (d Document) Find(name string) (Layout, bool) {
 // Save records l under its name, replacing a layout already saved under it in place,
 // and reports whether it replaced one. An invalid name or an unreadable store writes
 // nothing.
-func Save(d Deps, l Layout) (replaced bool, err error) {
+func Save(d StoreDeps, l Layout) (replaced bool, err error) {
 	if err := ValidName(l.Name); err != nil {
 		return false, err
 	}
