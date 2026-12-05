@@ -83,7 +83,16 @@ type SandboxRunInput struct {
 	HostVillaPath string
 	// CrushPath is the pinned Crush binary, bind-mounted read-only.
 	CrushPath string
+	// SkillsDir is the absolute host path of the staged copy of the skills the
+	// operator approved (ADR-0051), bind-mounted read-only at /skills. Empty
+	// mounts nothing and adds no argument, so a launch with no approved skill is
+	// the line it was before the feature.
+	SkillsDir string
 }
+
+// sandboxSkillsMount is where the staged skills sit in the guest; the bridge is
+// told the same path and renders it as crush.json's options.skills_paths.
+const sandboxSkillsMount = "/skills"
 
 // RenderSandboxRun renders the arguments after the podman binary for one task's
 // microVM. Pure: no filesystem, no exec.
@@ -113,6 +122,10 @@ func RenderSandboxRun(in SandboxRunInput) ([]string, error) {
 		cpus = sandboxDefaultCPUs
 	}
 
+	if in.SkillsDir != "" && !filepath.IsAbs(in.SkillsDir) {
+		return nil, fmt.Errorf("orchestrate: RenderSandboxRun: skills path %q is not absolute", in.SkillsDir)
+	}
+
 	args := []string{
 		"run", "--rm", "-i", "--init",
 		"--name", SandboxContainerName(in.TaskID),
@@ -125,6 +138,12 @@ func RenderSandboxRun(in SandboxRunInput) ([]string, error) {
 		"--volume", in.Workspace + ":/workspace:Z",
 		"--volume", in.HostVillaPath + ":/usr/local/bin/villa:ro,z",
 		"--volume", in.CrushPath + ":/usr/local/bin/crush:ro,z",
+	}
+	if in.SkillsDir != "" {
+		// Private label (Z): the staged directory belongs to this one task.
+		args = append(args, "--volume", in.SkillsDir+":"+sandboxSkillsMount+":ro,Z")
+	}
+	args = append(args,
 		"-w", "/workspace",
 		"-e", "HOME=/tmp",
 		// Crush's config lives on the tmpfs. Its data directory is NOT set by
@@ -139,7 +158,7 @@ func RenderSandboxRun(in SandboxRunInput) ([]string, error) {
 		"-e", "CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1",
 		in.Image,
 		"villa", "sandbox-bridge",
-	}
+	)
 	// The bridge advertises the served model and context window in the crush.json
 	// it renders; a zero value keeps the bridge's own default.
 	if in.Cfg.Model != "" {
@@ -147,6 +166,9 @@ func RenderSandboxRun(in SandboxRunInput) ([]string, error) {
 	}
 	if in.Cfg.Ctx > 0 {
 		args = append(args, "--ctx", strconv.Itoa(in.Cfg.Ctx))
+	}
+	if in.SkillsDir != "" {
+		args = append(args, "--skills-path", sandboxSkillsMount)
 	}
 	return args, nil
 }
