@@ -135,6 +135,14 @@ func (s Systemd) Stop(service string) error {
 	return err
 }
 
+// ResetFailed clears a service's failed state: `systemctl --user reset-failed
+// <service>`. A removed unit that died stays listed as `not-found failed` until it is
+// reset. Fixed-arg, never a shell.
+func (s Systemd) ResetFailed(service string) error {
+	_, err := s.run("systemctl", "--user", "reset-failed", service)
+	return err
+}
+
 // Restart restarts a user service: `systemctl --user restart <service>`.
 func (s Systemd) Restart(service string) error {
 	_, err := s.run("systemctl", "--user", "restart", service)

@@ -2149,3 +2149,47 @@ func TestSkipDriversRunsNoWorkload(t *testing.T) {
 		t.Errorf("without SkipDrivers drove %v, want all six", *drove)
 	}
 }
+
+// slotStatusReport folds a real status report for a stack with one resident slot,
+// whose probe answers health.
+func slotStatusReport(t *testing.T, health status.HealthState) (status.Report, string) {
+	t.Helper()
+	cfg := config.VillaConfig{
+		Model: "qwen3", Quant: "Q4", Ctx: 131072, Backend: "rocm",
+		Resident: []config.ResidentModel{{Model: "coder-x", Quant: "Q4", Ctx: 4096, Port: 8081}},
+	}
+	sd, err := status.StubDeps(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd.LoadConfig = func() (config.VillaConfig, error) { return cfg, nil }
+	sd.Render = orchestrate.Render
+	sd.ResidentUnits = func(c config.VillaConfig) ([]orchestrate.ResidentUnit, error) {
+		var us []orchestrate.ResidentUnit
+		for _, r := range c.Resident {
+			us = append(us, orchestrate.ResidentUnit{Model: r.Model, ModelFile: r.Model + ".gguf", Ctx: r.Ctx, Port: r.Port})
+		}
+		return us, nil
+	}
+	sd.ResidentHealth = func(config.VillaConfig, config.ResidentModel) status.HealthState { return health }
+	unit, err := orchestrate.ResidentUnitName("coder-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status.Run(sd), unit + ".service"
+}
+
+// TestHealthyResidentSlotIsAPassFinding guards ADR-0050 step 8: a loaded resident
+// slot that answers ready is a PASS health finding, so doctor is not WARN on a
+// healthy layout; a slot that could not be probed stays a WARN.
+func TestHealthyResidentSlotIsAPassFinding(t *testing.T) {
+	for health, want := range map[status.HealthState]string{status.HealthReady: "PASS", status.HealthUnknown: "WARN"} {
+		rep, unit := slotStatusReport(t, health)
+		d := rocmDoctorDeps()
+		d.StatusReport = func() status.Report { return rep }
+		f, ok := findingByID(d.aggregate(), "health:"+unit)
+		if !ok || f.Status != want {
+			t.Errorf("slot health %q: finding = %+v (found=%v), want %s", health, f, ok, want)
+		}
+	}
+}

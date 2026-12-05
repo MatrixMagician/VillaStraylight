@@ -93,6 +93,7 @@ func liveTxDeps(lock func() (*stacklock.Lock, error)) stackapply.TxDeps {
 		Restart:      sys.Restart,
 		Stop:         sys.Stop,
 		RemoveUnit:   removeUnitFile(stack),
+		ResetFailed:  sys.ResetFailed,
 		Prove:        liveProve,
 		ProveSlot:    liveProveSlot,
 		Service:      installServiceName,

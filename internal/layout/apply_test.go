@@ -171,7 +171,7 @@ func TestApplyRefusesALayoutThatDoesNotFitBeforeAnySave(t *testing.T) {
 	}{
 		{"a slot over what is left", Layout{Name: "x", Model: "chat",
 			Resident: []Slot{{Model: "coder", Port: 8082}, {Model: "small", Port: 8083}, {Model: "huge", Port: 8084}}},
-			[]string{"huge", "50.0 GiB", "2.0 GiB is free"}},
+			[]string{"huge", "50.0 GiB", "2.0 GiB is free", "remove a slot"}},
 		{"a slot beside a large primary", Layout{Name: "x", Model: "huge", Resident: []Slot{{Model: "coder", Port: 8082}}},
 			[]string{"coder", "30.0 GiB"}},
 		{"a slot on the primary's port", Layout{Name: "x", Model: "chat", Resident: []Slot{{Model: "small", Port: 8080}}},
@@ -192,6 +192,9 @@ func TestApplyRefusesALayoutThatDoesNotFitBeforeAnySave(t *testing.T) {
 				if !strings.Contains(o.Reason, want) {
 					t.Errorf("reason %q lacks %q", o.Reason, want)
 				}
+			}
+			if strings.Contains(o.Reason, "eviction allowed") {
+				t.Errorf("reason %q offers eviction, which a layout apply never does (ADR-0050)", o.Reason)
 			}
 			if h.saves != 0 || len(h.pulled) != 0 || !reflect.DeepEqual(h.cfg, before) {
 				t.Errorf("a refused layout saved %d times and pulled %v", h.saves, h.pulled)

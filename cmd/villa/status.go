@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/agent"
+	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
@@ -308,7 +309,8 @@ func liveStatusDeps() (*status.Deps, error) {
 		// Every managed service gets its OWN probe. Borrowing the inference
 		// endpoint's health probe for a managed service was a real false-green: a
 		// healthy chat model made a down vector store read as ready.
-		Services: liveStatusServices(),
+		Services:       liveStatusServices(),
+		ResidentHealth: liveResidentHealth,
 		// Live tok/s: the SAME /metrics + /slots reads the dashboard's Performance
 		// panel uses — no new scraper. nil on a failed/absent /metrics scrape or an
 		// idle server, so the figure is omitted (typed-Unknown), NEVER a fabricated 0.
@@ -771,7 +773,19 @@ func liveDashboardHealth(cfg config.VillaConfig) status.HealthState {
 // not ready — Unknown, never down), any other code → down, no answer →
 // unansweredHealth. The client bounds the time and the body.
 func liveHealthProbe(cfg config.VillaConfig) status.HealthState {
-	code, err := inferenceClient(cfg).Health(context.Background())
+	return clientHealth(inferenceClient(cfg))
+}
+
+// liveResidentHealth is liveHealthProbe for one resident slot, on the slot's own
+// loopback port through the one inference client (ADR-0014, ADR-0050). It maps the
+// same way: a slot asked on its own port that does not answer is down.
+func liveResidentHealth(cfg config.VillaConfig, r config.ResidentModel) status.HealthState {
+	return clientHealth(residentClient(cfg, r))
+}
+
+// clientHealth maps one GET /health to a status.HealthState.
+func clientHealth(c inference.Client) status.HealthState {
+	code, err := c.Health(context.Background())
 	if err != nil {
 		return unansweredHealth[installServiceName]
 	}
@@ -811,6 +825,21 @@ func liveOpenWebUIHealth(cfg config.VillaConfig) status.HealthState {
 func weightBytes(cfg config.VillaConfig, host detect.HostProfile) uint64 {
 	cat, _, err := loadCatalog()
 	if err != nil {
+		return 0
+	}
+	return weightBytesFor(cfg, cat, host, serviceUp)
+}
+
+// weightBytesFor is weightBytes over a given catalog and service-state reader. With
+// resident slots configured the floor is the weights of every server that is up
+// (loadedWeightBytes, ADR-0050), because GTT-used is one counter for the whole GPU: a
+// primary-only floor is met by a slot's memory while the primary ran on the CPU.
+// A stack with no slots keeps the served model's own weights.
+func weightBytesFor(cfg config.VillaConfig, cat catalog.Catalog, host detect.HostProfile, up func(string) bool) uint64 {
+	if len(cfg.Resident) > 0 {
+		if total, err := loadedWeightBytes(cfg, cat, host, up); err == nil {
+			return total
+		}
 		return 0
 	}
 	// No reservations ON PURPOSE: this provably keeps status.json.golden
