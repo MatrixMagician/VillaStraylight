@@ -90,3 +90,24 @@ func TestApprovedSkillsThatMatchPassAndNoSkillsIsNoFinding(t *testing.T) {
 		}
 	}
 }
+
+// TestSkillRemediationsEachSayOneThing guards the remediation text: a missing skill
+// names the verb that withdraws the approval or restoring the directory, an
+// unreadable one names the directory to fix, and neither reads as one run-on
+// "run restore ..." sentence.
+func TestSkillRemediationsEachSayOneThing(t *testing.T) {
+	missing := skillsDeps([]skill.Status{{Name: "gone", Verdict: skill.Missing}}, nil)
+	f, _ := findingByID(missing.aggregate(), "skills")
+	if want := "run `villa skill revoke gone`, or restore the directory"; !strings.Contains(f.Remediation, want) {
+		t.Errorf("missing remediation = %q, want it to contain %q", f.Remediation, want)
+	}
+	if strings.Contains(f.Remediation, "run restore") || strings.Contains(f.Remediation, "approve a skill of another name") {
+		t.Errorf("missing remediation is the old run-on text: %q", f.Remediation)
+	}
+
+	unreadable := skillsDeps([]skill.Status{{Name: "notes", Verdict: skill.Unreadable, Err: "permission denied"}}, nil)
+	f, _ = findingByID(unreadable.aggregate(), "skills")
+	if want := "fix the permissions of the notes skill directory"; f.Remediation != want {
+		t.Errorf("unreadable remediation = %q, want %q", f.Remediation, want)
+	}
+}

@@ -48,6 +48,23 @@ func (s State) Approve(a Approval) State {
 	return out
 }
 
+// Revoke returns s without the approval of name, and that approval. ok is false
+// when name has none, so the caller can refuse rather than report a removal that
+// did not happen.
+func (s State) Revoke(name string) (State, Approval, bool) {
+	rec, ok := s.Get(name)
+	if !ok {
+		return s, Approval{}, false
+	}
+	out := State{SchemaVersion: s.SchemaVersion}
+	for _, e := range s.Skills {
+		if e.Name != name {
+			out.Skills = append(out.Skills, e)
+		}
+	}
+	return out, rec, true
+}
+
 // Get returns the approval recorded for name.
 func (s State) Get(name string) (Approval, bool) {
 	for _, e := range s.Skills {

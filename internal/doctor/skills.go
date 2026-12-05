@@ -38,12 +38,13 @@ func (d Deps) skillsFinding() (Finding, bool) {
 		switch r.Verdict {
 		case skill.Changed:
 			changed = append(changed, r.Name+" (changed since it was approved)")
-			fixes = append(fixes, "`villa skill approve "+r.Name+"` if the edit is intended")
+			fixes = append(fixes, "run `villa skill approve "+r.Name+"` if the edit is intended")
 		case skill.Missing:
 			changed = append(changed, r.Name+" (approved, but its directory is gone)")
-			fixes = append(fixes, "restore the directory, or approve a skill of another name")
+			fixes = append(fixes, "run `villa skill revoke "+r.Name+"`, or restore the directory")
 		case skill.Unreadable:
 			unreadable = append(unreadable, fmt.Sprintf("%s (%s)", r.Name, r.Err))
+			fixes = append(fixes, "fix the permissions of the "+r.Name+" skill directory")
 		case skill.Approved:
 			ok = append(ok, r.Name)
 		}
@@ -63,9 +64,8 @@ func (d Deps) skillsFinding() (Finding, bool) {
 	}
 	if len(unreadable) > 0 {
 		detail = append(detail, "could not be read: "+strings.Join(unreadable, "; "))
-		fixes = append(fixes, "fix the permissions of the skill directory")
 	}
 	f.Detail = strings.Join(detail, ". ")
-	f.Remediation = "run " + strings.Join(fixes, "; ")
+	f.Remediation = strings.Join(fixes, "; ")
 	return f, true
 }

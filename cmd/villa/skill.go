@@ -1,12 +1,12 @@
 package main
 
-// skill.go wires `villa skill approve|ls` (ADR-0051): the cmd-tier surface over
+// skill.go wires `villa skill approve|ls|revoke` (ADR-0051): the cmd-tier surface over
 // internal/skill. A workspace task mounts only the skills the operator approved
-// by hash, and these two verbs are how the operator says which.
+// by hash, and these verbs are how the operator says which.
 //
 // Skills live under $XDG_CONFIG_HOME/villa/skills/<name>/, a directory only a task
 // reads; `villa code` keeps Crush's own host directories. approve records the
-// sha256 of the tree in skills.json. Neither verb touches the stack, so neither
+// sha256 of the tree in skills.json. None touches the stack, so none
 // takes the stack lock.
 
 import (
@@ -23,7 +23,7 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/skill"
 )
 
-// skillDeps are the seams the two verbs read and write through, so a test drives
+// skillDeps are the seams the verbs read and write through, so a test drives
 // them with an in-memory directory and skills.json.
 type skillDeps struct {
 	load func() (skill.State, error)
@@ -128,7 +128,7 @@ func newSkill() *cobra.Command {
 			"A skill edited after approval is not mounted until you approve it again.",
 		Args: cobra.NoArgs,
 	}
-	c.AddCommand(newSkillApprove(), newSkillLs())
+	c.AddCommand(newSkillApprove(), newSkillLs(), newSkillRevoke())
 	return c
 }
 
@@ -227,5 +227,43 @@ func runSkillLs(cmd *cobra.Command, d *skillDeps) int {
 		}
 		fmt.Fprintln(out, line)
 	}
+	return exitPass
+}
+
+func newSkillRevoke() *cobra.Command {
+	return &cobra.Command{
+		Use:   "revoke <name>",
+		Short: "Withdraw the approval of a skill",
+		Long: "Remove the approval recorded for a skill from skills.json, so no task mounts it. Use it " +
+			"when a skill's directory is gone or the skill is retired. The directory itself is not touched. " +
+			"Refuses a name that has no approval.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			os.Exit(runSkillRevoke(cmd, args[0], liveSkillDeps()))
+			return nil
+		},
+	}
+}
+
+// runSkillRevoke RETURNS the exit code (no os.Exit) so tests assert output and code.
+// The name is not validated: a hand-edited approval of an odd name must be
+// withdrawable too.
+func runSkillRevoke(cmd *cobra.Command, name string, d *skillDeps) int {
+	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	st, err := d.load()
+	if err != nil {
+		fmt.Fprintf(errOut, "skill revoke: read skills.json: %v\n", err)
+		return exitBlocked
+	}
+	next, rec, ok := st.Revoke(name)
+	if !ok {
+		fmt.Fprintf(errOut, "skill revoke: no approval recorded for %q (`villa skill ls` lists them)\n", name)
+		return exitBlocked
+	}
+	if err := d.save(next); err != nil {
+		fmt.Fprintf(errOut, "skill revoke: write skills.json: %v\n", err)
+		return exitBlocked
+	}
+	fmt.Fprintf(out, "revoked %s (approved %s, sha256 %s); its directory is untouched\n", name, rec.ApprovedAt, rec.SHA256)
 	return exitPass
 }

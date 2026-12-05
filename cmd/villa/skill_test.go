@@ -116,3 +116,38 @@ func TestSkillLsShowsApprovedChangedAndUnapproved(t *testing.T) {
 		t.Errorf("empty ls: exit %d, %q", code, emptyOut.String())
 	}
 }
+
+// TestSkillRevokeWithdrawsAnApprovalAndSaysWhat guards the withdraw verb: it
+// removes the approval of a skill whose directory is gone, prints the name and the
+// hash it removed, and refuses a name that has no approval without writing.
+func TestSkillRevokeWithdrawsAnApprovalAndSaysWhat(t *testing.T) {
+	d, saved := fakeSkillDeps(map[string]fs.FS{"notes": skillTree("notes", "v1"), "other": skillTree("other", "v1")})
+	cmd, _, _ := lifecycleTestCmd()
+	for _, n := range []string{"notes", "other"} {
+		runSkillApprove(cmd, n, d)
+	}
+	hash := saved.Skills[0].SHA256
+	d.list.Names = func() ([]string, error) { return []string{"other"}, nil } // notes is deleted
+
+	revCmd, out, errOut := lifecycleTestCmd()
+	if code := runSkillRevoke(revCmd, "notes", d); code != exitPass {
+		t.Fatalf("exit = %d, stderr %q", code, errOut.String())
+	}
+	for _, want := range []string{"revoked notes", hash} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if len(saved.Skills) != 1 || saved.Skills[0].Name != "other" {
+		t.Errorf("skills.json after revoke = %+v, want only other", saved.Skills)
+	}
+
+	before := len(saved.Skills)
+	nopeCmd, _, nopeErr := lifecycleTestCmd()
+	if code := runSkillRevoke(nopeCmd, "notes", d); code != exitBlocked {
+		t.Errorf("revoking an unapproved name exited %d, want %d", code, exitBlocked)
+	}
+	if !strings.Contains(nopeErr.String(), "no approval") || len(saved.Skills) != before {
+		t.Errorf("stderr %q, skills %+v: want a refusal that names the missing approval and writes nothing", nopeErr.String(), saved.Skills)
+	}
+}

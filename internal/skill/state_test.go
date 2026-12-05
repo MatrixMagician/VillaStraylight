@@ -126,3 +126,23 @@ func TestStatusesWithNoSkillsDirectoryIsEmpty(t *testing.T) {
 		t.Error("an unreadable skills directory was reported as empty")
 	}
 }
+
+// TestRevokeRemovesOneApprovalAndReportsAnUnknownName guards the withdraw path:
+// the named approval is gone, the others are kept in order, and a name with no
+// approval is reported, never silently accepted.
+func TestRevokeRemovesOneApprovalAndReportsAnUnknownName(t *testing.T) {
+	st := State{}.Approve(Approval{Name: "b", SHA256: "bb"}).Approve(Approval{Name: "a", SHA256: "aa"})
+	got, removed, ok := st.Revoke("b")
+	if !ok || removed.SHA256 != "bb" {
+		t.Fatalf("Revoke(b) = %+v, %v", removed, ok)
+	}
+	if len(got.Skills) != 1 || got.Skills[0].Name != "a" {
+		t.Errorf("state after revoke = %+v, want only a", got.Skills)
+	}
+	if len(st.Skills) != 2 {
+		t.Errorf("Revoke changed its receiver: %+v", st.Skills)
+	}
+	if _, _, ok := got.Revoke("b"); ok {
+		t.Error("Revoke found an approval it already removed")
+	}
+}
