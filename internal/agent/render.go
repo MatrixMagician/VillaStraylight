@@ -293,10 +293,37 @@ func ResolveGatewayModel(cfg config.VillaConfig, requested string) (string, erro
 	ids := cfg.GatewayModels()
 	for _, id := range ids {
 		if requested == id || requested == modelIDPrefix+id {
+			if ctx, floor := servedCtx(cfg, id), CtxFloor(); ctx > 0 && ctx < floor {
+				return "", fmt.Errorf("%s is served at ctx %d, below the %d tokens the agent needs (its first request alone can exceed 18,000); pick a model served at %d or more (`villa model resident ls` shows each ctx; the gateway routes: %s), or drop the slot with `villa model resident rm %s`",
+					id, ctx, floor, floor, strings.Join(ids, ", "), id)
+			}
 			return id, nil
 		}
 	}
 	return "", fmt.Errorf("the gateway does not route %q; it routes: %s", requested, strings.Join(ids, ", "))
+}
+
+// CtxFloor is the smallest context window a model must be served at to take the agent's
+// work: the window villa tells Crush about when nothing larger is configured
+// (defaultContextWindow). It is the one number the render already uses, not a second one,
+// so a model below it contradicts what the rendered file claims.
+func CtxFloor() int { return defaultContextWindow }
+
+// servedCtx is the context the gateway serves id at: the served model's cfg.Ctx, or the
+// resident slot's own. 0 is "unknown" (a slot with no ctx recorded), never a refusal.
+func servedCtx(cfg config.VillaConfig, id string) int {
+	if id == cfg.ServedModel() {
+		if cfg.CoderModel != "" {
+			return cfg.CoderAgentCtx
+		}
+		return cfg.Ctx
+	}
+	for _, r := range cfg.Resident {
+		if r.Model == id {
+			return r.Ctx
+		}
+	}
+	return 0
 }
 
 // RenderGateway produces the crush.json `villa code --model` launches Crush with: the

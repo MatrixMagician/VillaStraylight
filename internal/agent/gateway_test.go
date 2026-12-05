@@ -152,6 +152,42 @@ func TestResolveGatewayModel(t *testing.T) {
 	}
 }
 
+// TestResolveGatewayModelRefusesACtxBelowTheAgentFloor: a slot whose served ctx cannot hold
+// the agent's first request is refused before launch, naming the model, its ctx, the floor
+// and the way out (measured: Crush's first request was 18,408 tokens against a slot at
+// 8192, and the slot answered 400). The floor is the window villa tells Crush about
+// (CtxFloor); a ctx villa does not know (0) is typed-unknown and never refused.
+func TestResolveGatewayModelRefusesACtxBelowTheAgentFloor(t *testing.T) {
+	cfg := gatewayTestConfig()
+	cfg.Resident = append(cfg.Resident, config.ResidentModel{Model: "qwen3.5-2b", Quant: "Q8_0", Ctx: 8192, Port: 8082})
+	_, err := ResolveGatewayModel(cfg, "qwen3.5-2b")
+	if err == nil {
+		t.Fatal("a slot at ctx 8192 was accepted; want a refusal")
+	}
+	for _, want := range []string{"qwen3.5-2b", "8192", "32768", "villa model resident ls"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not name %q", err, want)
+		}
+	}
+	if _, err := ResolveGatewayModel(cfg, "villa-qwen3.5-2b"); err == nil {
+		t.Error("the villa- spelling slipped past the floor")
+	}
+	// At the floor, and with an unknown ctx, the model is accepted.
+	cfg.Resident[1].Ctx = CtxFloor()
+	if _, err := ResolveGatewayModel(cfg, "qwen3.5-2b"); err != nil {
+		t.Errorf("a slot at the floor was refused: %v", err)
+	}
+	cfg.Resident[1].Ctx = 0
+	if _, err := ResolveGatewayModel(cfg, "qwen3.5-2b"); err != nil {
+		t.Errorf("an unknown ctx was refused: %v", err)
+	}
+	// The served model is held to the same floor.
+	cfg.CoderModel, cfg.Ctx = "", 8192
+	if _, err := ResolveGatewayModel(cfg, cfg.ServedModel()); err == nil {
+		t.Error("a served model at ctx 8192 was accepted")
+	}
+}
+
 // gatewayRunHarness drives Run with Model set over an in-memory gateway crush.json.
 type gatewayRunHarness struct {
 	onDisk   []byte
