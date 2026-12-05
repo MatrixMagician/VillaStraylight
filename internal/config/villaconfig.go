@@ -119,6 +119,22 @@ const (
 	ToolsRecallAddr = "villa-tools-recall"
 	// ToolsRecallPort is the in-network port villa-tools-recall listens on.
 	ToolsRecallPort = 8093
+
+	// GatewayAddr is the container-DNS name of villa-gateway, the model-routing /v1
+	// gateway (#462, ADR-0049). It joins villa-closed.network only.
+	GatewayAddr = "villa-gateway"
+	// GatewayContainerPort is the in-network port villa-gateway listens on, the one
+	// its loopback publish maps to.
+	GatewayContainerPort = 8094
+	// DefaultGatewayPort is the host loopback port villa-gateway publishes on when
+	// gateway_port is unset. It sits below the resident slots' first port (8081 and up,
+	// the primary on 8080), so the slot allocator cannot reach it.
+	DefaultGatewayPort = 8079
+
+	// ModelIDPrefix namespaces a model id villa hands a client so it cannot collide
+	// with a Catwalk built-in (Crush #2649). `villa code` renders it into crush.json,
+	// and villa-gateway answers to each model id both bare and with it.
+	ModelIDPrefix = "villa-"
 )
 
 // VillaConfig is the persisted recommend selection that later phases (Phase 3

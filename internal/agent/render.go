@@ -44,7 +44,7 @@ const (
 	providerAPIKey = "local"
 	// modelIDPrefix namespaces the rendered model id so it cannot collide with a
 	// Catwalk built-in id (#2649 shadowing fix).
-	modelIDPrefix = "villa-"
+	modelIDPrefix = config.ModelIDPrefix
 	// defaultContextWindow is the rendered context_window when cfg.CoderAgentCtx is
 	// unset (a sane local default).
 	defaultContextWindow = 32768

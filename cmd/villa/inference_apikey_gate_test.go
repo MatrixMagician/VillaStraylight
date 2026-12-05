@@ -78,6 +78,9 @@ var addressCalls = map[string]map[string]string{
 		"cmd/villa/inference.go":  "the in-network client builder",
 		"cmd/villa/inferproxy.go": "villa-inferproxy's forward leg (ADR-0011): it relays a task's requests, it does not originate them",
 	},
+	"internal/orchestrate.GatewayUpstreamRoot": {
+		"cmd/villa/gateway.go": "villa-gateway's forward leg (ADR-0049): it relays a client's requests to the unit the model names, it does not originate them",
+	},
 	"internal/orchestrate.LlamaInNetworkEndpoint": {
 		"cmd/villa/model_resident.go": "Open WebUI's connection list names the unit; Open WebUI calls it",
 	},
@@ -291,6 +294,14 @@ func u(ep string) string { return ep + "/tokenize" }`, 1},
 		{"cmd/villa/probe5.go", `package main
 import "fmt"
 func u(port int) string { return fmt.Sprintf("http://127.0.0.1:%d/props?model=x", port) }`, 1},
+		// villa-gateway (ADR-0049) relays requests the way villa-inferproxy does, so its
+		// one file may compose an upstream root and no other file may.
+		{"cmd/villa/status.go", `package main
+import "github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
+var root = orchestrate.GatewayUpstreamRoot("villa-llama")`, 1},
+		{"cmd/villa/gateway.go", `package main
+import "github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
+var root = orchestrate.GatewayUpstreamRoot("villa-llama")`, 0},
 		// Prose and import paths are not URLs: a help line naming a route, and an
 		// import path that ends in /metrics, must not be findings.
 		{"cmd/villa/prose.go", `package main
