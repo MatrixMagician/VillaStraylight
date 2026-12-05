@@ -164,7 +164,7 @@ func newHarness(t *testing.T) *harness {
 			h.killed = append(h.killed, name)
 			return nil
 		},
-		RenderArgs: func(_ config.VillaConfig, workspace, id string) ([]string, error) {
+		RenderArgs: func(_ config.VillaConfig, workspace, id, _ string) ([]string, error) {
 			return []string{"run", workspace, id}, nil
 		},
 		Registered: func(_ config.VillaConfig, path string) (string, bool) { return path, path == ws },

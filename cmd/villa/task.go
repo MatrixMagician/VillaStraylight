@@ -73,7 +73,7 @@ func newTaskShow() *cobra.Command {
 		Use:   "show <id>",
 		Short: "Show one task record",
 		Long: "Print one task record: its state and exit code, the files it wrote, the approvals it " +
-			"asked for, and what the grounding audit flagged. --json emits the record verbatim.",
+			"asked for, the approved skills it mounted, and what the grounding audit flagged. --json emits the record verbatim.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			os.Exit(runTaskShow(cmd, args[0], asJSON, liveTaskDeps()))
@@ -227,6 +227,9 @@ func runTaskShow(cmd *cobra.Command, id string, asJSON bool, d *taskDeps) int {
 		fmt.Fprintf(tw, "taint\t%s: the report is text derived from web pages; the task itself has no write or execute action\n", t.Taint)
 	} else if t.Taint.Tainted() {
 		fmt.Fprintf(tw, "taint\t%s: write and execute ask in every mode\n", t.Taint)
+	}
+	for _, sk := range t.Skills {
+		fmt.Fprintf(tw, "skill\t%s (sha256 %s)\n", sk.Name, sk.SHA256)
 	}
 	if t.Research != nil {
 		for _, src := range t.Research.Sources {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -227,5 +228,35 @@ func TestRunTaskDashboardDownNamesRemediation(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "systemctl --user start villa-dashboard.service") {
 		t.Errorf("stderr = %q, want the dashboard start remediation", errOut.String())
+	}
+}
+
+// TestRunTaskShowTableListsTheMountedSkills guards the human view against the
+// record: a task that mounted skills names each with its hash (ADR-0051), as --json
+// does, and a task that mounted none prints no skill line.
+func TestRunTaskShowTableListsTheMountedSkills(t *testing.T) {
+	d, f := newTaskFixture(t)
+	golden := readTaskGolden(t, "task-show.golden.json")
+	var rec map[string]any
+	if err := json.Unmarshal(golden, &rec); err != nil {
+		t.Fatal(err)
+	}
+	rec["skills"] = []map[string]string{{"name": "house-signoff", "sha256": strings.Repeat("ab", 32)}}
+	withSkills, _ := json.Marshal(rec)
+	f.showRaw = withSkills
+
+	cmd, out, _ := lifecycleTestCmd()
+	if code := runTaskShow(cmd, "20260910-120115-4f2a", false, d); code != exitPass {
+		t.Fatalf("exit = %d", code)
+	}
+	if want := "house-signoff (sha256 " + strings.Repeat("ab", 32) + ")"; !strings.Contains(out.String(), "skill ") || !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, out.String())
+	}
+
+	f.showRaw = golden
+	bare, plain, _ := lifecycleTestCmd()
+	runTaskShow(bare, "20260910-120115-4f2a", false, d)
+	if strings.Contains(plain.String(), "skill ") {
+		t.Errorf("a task that mounted no skill printed a skill line:\n%s", plain.String())
 	}
 }

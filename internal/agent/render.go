@@ -117,6 +117,10 @@ type crushOptions struct {
 	// applies it to every discovered skill, builtin or on disk, so it cannot
 	// replace the workspace refusal for project skills of any other name.
 	DisabledSkills []string `json:"disabled_skills,omitempty"`
+	// SkillsPaths names the directories Crush discovers skills in beyond its own
+	// (sandbox render only, ADR-0051): the guest path of the staged, approved
+	// skills. Omitted when a task has none, so that render is unchanged.
+	SkillsPaths []string `json:"skills_paths,omitempty"`
 	// RequestTimeout is Crush's idle bound on a request, in seconds (RequestTimeoutSeconds,
 	// ADR-0044). Never omitempty: an omitted key is Crush's 60 s default, which a slow
 	// prefill outlasts, and 0 would disable the bound.
@@ -436,17 +440,23 @@ var sandboxDisabledTools = []string{
 //   - The provider's base_url is baseURL, the sandbox-network address of the
 //     inference server, resolved by the caller. This package holds no host or
 //     port of its own.
+//
 //   - The six web-class tools and the four subagent tools are disabled
 //     (sandboxDisabledTools says why), and no lsp block is rendered
 //     (auto_lsp stays false): the office image ships no language servers, and
 //     probing for them inside a microVM buys nothing.
+//
 //   - No permissions block. Render's allowed_tools exists so villa's own
 //     readiness round-trip does not prompt; a workspace task is the opposite
 //     case — every tool call MUST arrive as a permission request, because
 //     villa's approval table is the thing answering it (spec 3.3).
 //
-// Pure and deterministic: same (cfg, baseURL) gives byte-identical output.
-func RenderSandbox(cfg config.VillaConfig, baseURL string) ([]byte, error) {
+//   - skillsPaths, when given, becomes options.skills_paths: the guest directories
+//     holding the skills the operator approved (ADR-0051). With none the key is
+//     absent and the document is what it was before the feature.
+//
+// Pure and deterministic: same (cfg, baseURL, skillsPaths) gives byte-identical output.
+func RenderSandbox(cfg config.VillaConfig, baseURL string, skillsPaths ...string) ([]byte, error) {
 	if baseURL == "" {
 		return nil, fmt.Errorf("agent: RenderSandbox: no inference base URL")
 	}
@@ -466,6 +476,7 @@ func RenderSandbox(cfg config.VillaConfig, baseURL string) ([]byte, error) {
 			AutoLSP:                   false,
 			DisabledTools:             sandboxDisabledTools,
 			DisabledSkills:            sandboxDisabledSkills,
+			SkillsPaths:               skillsPaths,
 			RequestTimeout:            RequestTimeoutSeconds(ctxWindow),
 		},
 		Providers: map[string]crushProvider{

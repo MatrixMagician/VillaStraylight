@@ -85,13 +85,14 @@ func newSandboxBridge() *cobra.Command {
 		// networks and forwards the two routes a task needs, injecting the real
 		// LLAMA_API_KEY on the leg to villa-llama — so the sandbox side needs no
 		// key of its own (see internal/agent's providerAPIKey, unchanged).
-		baseURL   = orchestrate.InferproxyInNetworkEndpoint()
-		model     string
-		ctxTokens int
-		workspace = "/workspace"
-		socket    = "/tmp/crush.sock"
-		configDir = "/tmp/crushcfg"
-		dataDir   = "/tmp/crushdata"
+		baseURL     = orchestrate.InferproxyInNetworkEndpoint()
+		model       string
+		ctxTokens   int
+		workspace   = "/workspace"
+		socket      = "/tmp/crush.sock"
+		configDir   = "/tmp/crushcfg"
+		dataDir     = "/tmp/crushdata"
+		skillsPaths []string
 	)
 	cmd := &cobra.Command{
 		Use:    "sandbox-bridge",
@@ -100,7 +101,7 @@ func newSandboxBridge() *cobra.Command {
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg := config.VillaConfig{Model: model, Ctx: ctxTokens}
-			return runSandboxBridge(cmdContext(cmd), liveSandboxBridgeDeps(cfg, baseURL, workspace, socket, configDir, dataDir))
+			return runSandboxBridge(cmdContext(cmd), liveSandboxBridgeDeps(cfg, baseURL, workspace, socket, configDir, dataDir, skillsPaths))
 		},
 	}
 	f := cmd.Flags()
@@ -111,12 +112,13 @@ func newSandboxBridge() *cobra.Command {
 	f.StringVar(&socket, "socket", socket, "guest-local unix socket crush server binds")
 	f.StringVar(&configDir, "config-dir", configDir, "guest directory the rendered crush.json is written to")
 	f.StringVar(&dataDir, "data-dir", dataDir, "guest directory Crush keeps its session database in, off the workspace grant")
+	f.StringSliceVar(&skillsPaths, "skills-path", nil, "guest directory holding approved skills, rendered as options.skills_paths (ADR-0051)")
 	return cmd
 }
 
 // liveSandboxBridgeDeps binds the bridge to the guest: a unix-socket HTTP
 // transport, a fixed-arg `crush server` child, a health poll, and one file write.
-func liveSandboxBridgeDeps(cfg config.VillaConfig, baseURL, workspace, socket, configDir, dataDir string) sandboxBridgeDeps {
+func liveSandboxBridgeDeps(cfg config.VillaConfig, baseURL, workspace, socket, configDir, dataDir string, skillsPaths []string) sandboxBridgeDeps {
 	hc := &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -139,7 +141,7 @@ func liveSandboxBridgeDeps(cfg config.VillaConfig, baseURL, workspace, socket, c
 		Now:        time.Now,
 	}
 	d.WriteConfig = func() error {
-		b, err := agent.RenderSandbox(cfg, baseURL)
+		b, err := agent.RenderSandbox(cfg, baseURL, skillsPaths...)
 		if err != nil {
 			return err
 		}

@@ -38,6 +38,7 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/preflight"
 	"github.com/MatrixMagician/VillaStraylight/internal/recall"
+	"github.com/MatrixMagician/VillaStraylight/internal/skill"
 	"github.com/MatrixMagician/VillaStraylight/internal/status"
 	"github.com/MatrixMagician/VillaStraylight/internal/subsystem"
 	"github.com/MatrixMagician/VillaStraylight/internal/verifystate"
@@ -324,6 +325,12 @@ type Deps struct {
 	// builds it. nil emits no built-images finding.
 	BuiltImages func([]orchestrate.Unit) ([]BuiltImage, error)
 
+	// ApprovedSkills folds the skills directory against skills.json (skill.Statuses,
+	// bound by the cmd tier): which approved skill changed or went missing since
+	// approval (ADR-0051). Called only when the workspace agent is on. nil emits no
+	// skills finding; an error is a typed-Unknown WARN.
+	ApprovedSkills func() ([]skill.Status, error)
+
 	// The coding-agent drift inputs (agent), read from the host.
 	//
 	// AgentBinarySHA hashes the villa-owned Crush binary; present is false, with no
@@ -570,6 +577,9 @@ func Aggregate(cfg config.VillaConfig, d Deps) Report {
 			}
 		}
 		findings = append(findings, d.sandboxNetwork())
+		if f, ok := d.skillsFinding(); ok {
+			findings = append(findings, f)
+		}
 	}
 
 	// 2. RUNNING-STACK HEALTH — fold the status read-model. A confident offload FAIL

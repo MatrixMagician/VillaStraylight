@@ -59,7 +59,7 @@ func TestLiveRenderSandboxArgsResolvesTheImageThroughThePinSeam(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 
-	args, err := liveRenderSandboxArgs(config.VillaConfig{}, "/home/dev/reports", "20260910-120115-4f2a")
+	args, err := liveRenderSandboxArgs(config.VillaConfig{}, "/home/dev/reports", "20260910-120115-4f2a", "")
 	if err != nil {
 		t.Fatalf("liveRenderSandboxArgs: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestLiveRenderSandboxArgsRefusesASensitiveWorkspace(t *testing.T) {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 
-	if _, err := liveRenderSandboxArgs(config.VillaConfig{}, ssh, "20260910-120115-4f2a"); err == nil {
+	if _, err := liveRenderSandboxArgs(config.VillaConfig{}, ssh, "20260910-120115-4f2a", ""); err == nil {
 		t.Error("liveRenderSandboxArgs(~/.ssh) = nil error, want a refusal")
 	}
 }
@@ -111,7 +111,7 @@ func TestLiveRenderSandboxArgsRefusesAWorkspaceWithProjectSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := liveRenderSandboxArgs(config.VillaConfig{}, ws, "20260910-120115-4f2a")
+	_, err := liveRenderSandboxArgs(config.VillaConfig{}, ws, "20260910-120115-4f2a", "")
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(ws, ".claude", "skills")) {
 		t.Errorf("liveRenderSandboxArgs = %v, want a refusal naming the skills dir", err)
 	}
