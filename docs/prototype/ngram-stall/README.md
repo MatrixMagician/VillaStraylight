@@ -52,7 +52,9 @@ ctx 131072.
 | 13000, the live `villa-llama` unit | 0 | 2 | 1 | 1 clean |
 
 Two of the build 12881 trials at temperature 0 and one of the build 13000 trials
-were run earlier the same day with the same prompts from a different script.
+were run earlier the same day by a different script that sent the same ten requests.
+The build 13000 one went on to send three more, each with a prompt of about 21,000
+tokens.
 
 All four build 12881 stalls stopped at the same server state. The last log line is
 `spec begin: ngram_mod occupancy = 2829/4194304`, after `created context checkpoint`,
