@@ -294,6 +294,21 @@ func TestRunWithModelHealsOnlyWhatVillaDerives(t *testing.T) {
 	if !slices.ContainsFunc(res.Warnings, func(w Warning) bool { return w.Code == "config_key_healed" }) {
 		t.Errorf("warnings = %v, want the heal named", res.Warnings)
 	}
+	// The warning names what VillaOwnedGatewayDrift covers for this file, and not the
+	// inference key, which the gateway file never holds.
+	for _, w := range res.Warnings {
+		if w.Code != "config_key_healed" {
+			continue
+		}
+		for _, want := range []string{"gateway bearer", "gateway URL", "model list", "model selection", "request_timeout"} {
+			if !strings.Contains(w.Msg, want) {
+				t.Errorf("heal warning %q does not name %q", w.Msg, want)
+			}
+		}
+		if strings.Contains(w.Msg, "inference key") {
+			t.Errorf("heal warning %q names the inference key, which this file never holds", w.Msg)
+		}
+	}
 
 	edited := newGatewayHarness(t)
 	edited.present = true

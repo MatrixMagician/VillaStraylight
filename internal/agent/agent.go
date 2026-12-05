@@ -290,10 +290,11 @@ func healConfig(d Deps, onDisk, reference []byte, res *Result) (stop bool) {
 		res.Reason = "could not write the healed crush.json (the old file is in crush.json.bak)"
 		return true
 	}
-	res.Warnings = append(res.Warnings, Warning{
-		Code: "config_key_healed",
-		Msg:  "rewrote the stale inference key or request_timeout in crush.json (nothing else differed); the previous file is kept as crush.json.bak beside it",
-	})
+	msg := "rewrote the stale inference key or request_timeout in crush.json (nothing else differed); the previous file is kept as crush.json.bak beside it"
+	if d.Model != "" {
+		msg = "rewrote the values villa derives from config.toml in the gateway's crush.json (the gateway bearer, request_timeout, the gateway URL, the model list and the model selection; nothing else differed); the previous file is kept as crush.json.bak beside it"
+	}
+	res.Warnings = append(res.Warnings, Warning{Code: "config_key_healed", Msg: msg})
 	return false
 }
 
