@@ -32,7 +32,9 @@ type host struct {
 	pulled   []string
 	onDisk   map[string]bool
 	proveErr bool
-	calls    []string
+	// down names the services that are stopped; every other one runs.
+	down  map[string]bool
+	calls []string
 }
 
 // slotBytes and the envelope below: primary 20 GiB, coder 30, small 8, in a 64 GiB
@@ -60,6 +62,14 @@ func render(cfg config.VillaConfig) map[string]string {
 		name, _ := orchestrate.ResidentUnitName(r.Model)
 		units[name+".container"] = "serve " + r.Model
 	}
+	if cfg.Gateway {
+		// The gateway's table is every served model id, rendered into its unit (ADR-0049).
+		table := cfg.Model
+		for _, r := range cfg.Resident {
+			table += " " + r.Model
+		}
+		units["villa-gateway.container"] = "route " + table
+	}
 	return units
 }
 
@@ -85,9 +95,14 @@ func (h *host) deps() Deps {
 		},
 		RemoveUnit:   func(name string) error { delete(h.units, name); return nil },
 		DaemonReload: func() error { return nil },
-		IsActive:     func(string) (string, error) { return "active", nil },
-		Restart:      func(svc string) error { h.calls = append(h.calls, "restart:"+svc); return nil },
-		Stop:         func(svc string) error { h.calls = append(h.calls, "stop:"+svc); return nil },
+		IsActive: func(svc string) (string, error) {
+			if h.down[svc] {
+				return "inactive", nil
+			}
+			return "active", nil
+		},
+		Restart: func(svc string) error { h.calls = append(h.calls, "restart:"+svc); return nil },
+		Stop:    func(svc string) error { h.calls = append(h.calls, "stop:"+svc); return nil },
 		Prove: func(context.Context, string) prove.Verdict {
 			if h.proveErr {
 				return prove.Verdict{Status: prove.StatusFail, Detail: "not resident"}
