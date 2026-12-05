@@ -266,7 +266,9 @@ emits through its `Emit` seam.
    the primary (the served model) and each resident slot, from a table rendered into
    its `Exec=`. It joins the closed network only, takes its own bearer
    (`gateway_secret`, never the inference key) from a 0600 env file and injects the real
-   key upstream; the resident verbs restart it when the table changes (ADR-0049).
+   key upstream. A resident add or rm, a `layout apply` or a model swap that changes
+   the served model rewrites the table, and the swap transaction restarts the gateway
+   when it is running (ADR-0049, ADR-0050).
 6. **Reconcile**: `orchestrate.Reconcile(units, unitDir)` (pure) does a sha256
    render-vs-disk diff, classifying each unit Changed or Unchanged. An empty Changed
    slice is a true no-op, which is what makes the apply idempotent.

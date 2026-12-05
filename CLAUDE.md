@@ -36,7 +36,7 @@ inference + Open WebUI chat + a control dashboard, strictly local, with zero
 telemetry. Go is the control plane only; AI services are integrated OSS
 containers, not rebuilt.
 
-**Shipped:** v1.0 through v1.23.2 (v1.23.2: the ROCm 10.0 pin moves to llama.cpp build 13000, because build 12881 still stalled a slot under ngram-mod at temperature 0 (#523), and the stall sequence in `docs/prototype/ngram-stall/` joins the re-vet of a ROCm image; v1.23.1: the ROCm 10.0 pin moves to llama.cpp build 12881, ending the ngram-mod stall (#459), shipped by release because `backend-rocm-10.0` is in no signed manifest (ADR-0053); v1.23: ROCm 10.0 as the only GPU runtime with the legacy backends removed, villa-built ROCm images for image and STT through `villa build` (ADR-0052), the last Vulkan code removed behind a build gate, `villa-manifest-sign build --from` (ADR-0053), ADR-0054, and the bug backlog (#446, #456, #458, #488, #491, #498, #499, #500, #514); v1.22: the dashboard resident rail with add/remove and an Admit fit preview, Needs attention (doctor), Benchmarks and Journal filters panels, amdgpu hwmon readings, the draft acceptance rate, the mid-request busy guard (`--force`), a CI/release gate on the published pin manifest, ADR-0048 ROCm 10.0 as the only GPU runtime; v1.21: villa's own tool server, `villa-tools-web` and `villa-tools-recall` (ADR-0042) with `verify tools`, `villa research` (ADR-0045), per-source taint (ADR-0040), `villa catalog add` (ADR-0041), fresh-host install fixed (#450), mwmbl as a third SearXNG result engine (#454)), each tagged on `main`, the v1.18.1 patch (every catalog-reading verb honors `catalog_path`; Go 1.26.10 for GO-2026-6809) the v1.18.2 patch (uninstall removes a gated-off state volume, install restarts a rewritten dashboard, the voice proof honors its deadline, update proofs wait for restarted services) and the v1.18.3 patch (opt-in `villa code --agent qwen`, ADR-0039 launched-agent telemetry captures, a vetted-version launch warning); the tags, their GitHub
+**Shipped:** v1.0 through v1.24 (v1.24: layouts, `villa layout save|apply|ls`, a named snapshot of the six model fields applied in one swap transaction, with `model resident add|rm` moved onto the frame, a residency proof for every resident slot the frame starts and a GTT floor summed over every loaded server (ADR-0050, #463); approved skills, `villa skill approve|ls|revoke`, which a workspace task mounts read-only only when its staged copy matches the approved hash (ADR-0051, #438); the gateway, `villa install --gateway`, one loopback `/v1` endpoint that routes by the request's `model` to the served model and every resident slot behind its own bearer, with `villa code --model` (ADR-0049, #462); no pin moved; v1.23.2: the ROCm 10.0 pin moves to llama.cpp build 13000, because build 12881 still stalled a slot under ngram-mod at temperature 0 (#523), and the stall sequence in `docs/prototype/ngram-stall/` joins the re-vet of a ROCm image; v1.23.1: the ROCm 10.0 pin moves to llama.cpp build 12881, ending the ngram-mod stall (#459), shipped by release because `backend-rocm-10.0` is in no signed manifest (ADR-0053); v1.23: ROCm 10.0 as the only GPU runtime with the legacy backends removed, villa-built ROCm images for image and STT through `villa build` (ADR-0052), the last Vulkan code removed behind a build gate, `villa-manifest-sign build --from` (ADR-0053), ADR-0054, and the bug backlog (#446, #456, #458, #488, #491, #498, #499, #500, #514); v1.22: the dashboard resident rail with add/remove and an Admit fit preview, Needs attention (doctor), Benchmarks and Journal filters panels, amdgpu hwmon readings, the draft acceptance rate, the mid-request busy guard (`--force`), a CI/release gate on the published pin manifest, ADR-0048 ROCm 10.0 as the only GPU runtime; v1.21: villa's own tool server, `villa-tools-web` and `villa-tools-recall` (ADR-0042) with `verify tools`, `villa research` (ADR-0045), per-source taint (ADR-0040), `villa catalog add` (ADR-0041), fresh-host install fixed (#450), mwmbl as a third SearXNG result engine (#454)), each tagged on `main`, the v1.18.1 patch (every catalog-reading verb honors `catalog_path`; Go 1.26.10 for GO-2026-6809) the v1.18.2 patch (uninstall removes a gated-off state volume, install restarts a rewritten dashboard, the voice proof honors its deadline, update proofs wait for restarted services) and the v1.18.3 patch (opt-in `villa code --agent qwen`, ADR-0039 launched-agent telemetry captures, a vetted-version launch warning); the tags, their GitHub
 release notes and `docs/adr/` are the history. The compiled-in pins were re-vetted on hardware on 2026-09-11 (#205; the rebuilt `rocm-7.2.4` tag was refused, see `docs/RELEASING.md`) and the first signed pin manifest is published (#207: serial 2, valid until 2027-09-11, first attached to the v1.11 release and carried forward by the release workflow), so `--check` returns a real verdict. The fetch URL names the *latest* release, so the release workflow carries `pins.json` and `pins.json.sig` forward to each new tag (`docs/RELEASING.md` § 2); a new manifest is signed offline and uploaded over that copy only when a pin moved. The `villa` control plane is implemented under `cmd/villa/` + `internal/`.
 
 ## Build, run & test
@@ -65,12 +65,16 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
 - `cmd/villa/`: cobra CLI, one file per subcommand. The tree is assembled in one
   place, `newRoot` in `root.go`: detect, recommend, preflight, model, inference,
   install (`--coding-agent`, `--web-search`, `--workspace-agent`, `--voice`, `--image`,
-  `--tool-server`),
+  `--tool-server`, `--gateway`),
   up/down/restart/logs, config, status, doctor, verify, recall, dashboard,
   websafe, inferproxy (the hidden `inferproxy-serve` subcommand mirrors websafe-serve's
-  bind-mounted-binary shape, GHSA-gvp9, ADR-0011), tools-serve (hidden, the same shape:
+  bind-mounted-binary shape, GHSA-gvp9, ADR-0011), gateway-serve (hidden, the same shape:
+  the `villa-gateway` process, ADR-0049), tools-serve (hidden, the same shape:
   the tool-server process, ADR-0042), backend (`show` only, ADR-0048), speculation, coding-mode,
-  code (Crush, or Claude Code / Qwen Code via --agent claude / qwen; opt-in --offline), tools-mode, workspace, work, research
+  code (Crush, or Claude Code / Qwen Code via --agent claude / qwen; opt-in --offline;
+  `--model <id>` starts Crush on the served model or a resident model through the gateway, ADR-0049),
+  layout (`save|apply|ls`: a saved layout applied in one swap transaction, ADR-0050),
+  tools-mode, workspace, skill (`approve|ls|revoke`: the skills a task may mount, ADR-0051), work, research
   (a bounded host-side research task, ADR-0045), task,
   build (builds a villa-built service image on this host and moves the subsystem onto
   it through the update transaction, ADR-0052),
@@ -84,14 +88,20 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
 - `internal/`: `detect` (host probe -> typed-Unknown HostProfile; AMD seam in `gpu_amd.go`),
   `recommend` (pure memory-fit `Pick`), `preflight` (reusable BLOCK/WARN gate + `go:embed`
   `rocm-policy.json`), `inference` (`BackendFor` resolver + Backend/Runner/ResidencyProof
-  seam; ROCm 10.0 is the one backend, ADR-0048), `orchestrate` (Quadlet Render/Reconcile/WriteUnits, the
+  seam; ROCm 10.0 is the one backend, ADR-0048; and `GatewayTable.Decide`, the gateway's pure
+  route decision beside `ProxyAllowed`, ADR-0049), `orchestrate` (Quadlet Render/Reconcile/WriteUnits, the
   `podman`/`systemctl` seam), `stackapply` (the one path from a target config to written units:
-  every render input, the inference-secret heal, then crush.json's stale copy of that key through
+  every render input, the inference-secret heal, the gateway bearer and its 0600 env file while
+  that gate is on (ADR-0049), then crush.json's stale copy of the inference key through
   `HealAgentConfig` (ADR-0019), write, stop and remove the orphaned units + reload, ADR-0013,
   ADR-0035; and `Transact`,
-  the swap transaction frame that owns the stack lock, restart set, proof and rollback,
+  the swap transaction frame that owns the stack lock, the resident delta (it stops and removes
+  a resident slot the target drops and starts one it adds, ADR-0050), the restart set, the proof
+  of the served unit and of every resident slot it started or restarted, and the rollback,
   ADR-0015), `backendswap` (the speculation / tools-mode swap changes), `bench` (pure throughput core for the running backend),
-  `residentset` (pure admission control for holding several models loaded at once), plus `status`,
+  `residentset` (pure admission control for holding several models loaded at once),
+  `layout` (the saved layouts in `layouts.json` and the one Change `layout apply` runs in the
+  frame, ADR-0050), plus `status`,
   `dashboard`, `metrics`, `config`, `catalog`, `download`, `modelswap`, `llm`, and `inprobe` (the one
   home for the in-network curl-probe doctrine, that is exit-code mapping and typed-Unknown health mapping,
   shared by `status`'s memory/web-search health checks and `install`'s memory probe).
@@ -113,7 +123,11 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   change; crush.json drift is reported and never written over the operator's edits, AGENT-04,
   except a drift that is only the values villa alone writes, its inference key and
   `options.request_timeout` (sized from the served ctx, ADR-0044), which `villa code` and every
-  stack apply rewrite after keeping `crush.json.bak`, ADR-0019), `websafe` (the web-search injection guard:
+  stack apply rewrite after keeping `crush.json.bak`, ADR-0019; `villa code --model` never reads
+  or writes that file: it renders the gateway provider into a file of villa's own,
+  `~/.config/villa/crush-gateway/crush.json`, where a drift in only the values villa derives,
+  the gateway bearer, the URL, the model list, the selection and `request_timeout`, is healed
+  the same way, ADR-0049), `websafe` (the web-search injection guard:
   sanitize/normalize/fence/classify; it reduces and FLAGS, and never claims safe),
   `doctor` (read-only runtime twin of preflight; it decides from the loaded config,
   ADR-0017, and its seams are raw reads), `backup` (the one ordered entry
@@ -131,12 +145,24 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   refusals), `approval` (the Action × Mode table; deletion asks in every mode, as a
   pattern, not a proof; a task tainted by web content, ADR-0040, asks for every write
   and execute, `--auto` included), `taskstore` (the record, its state machine, the log; never
-  deletes), `crushapi` (the Crush server client + the bridge's stdio protocol),
+  deletes; record schema 5 lists the skills the task mounted), `crushapi` (the Crush server client + the bridge's stdio protocol),
   `grounding` (the post-run claim audit; it flags, never edits, and a clean audit is
   "the auditor found none") and `taskrun` (the runner, hosted by the dashboard service;
   `villa work` and `villa task` are its loopback HTTP clients; the dashboard answers the
   workspace-agent gate per request, `Config.TasksOn`, so turning `workspace_agent` on or
   off needs no dashboard restart).
+  `skill` (ADR-0051, #438) is the approved-skill core: the tree hash an approval records
+  (each regular file's path, executable bit and bytes; a symlink is refused), the refusals
+  `villa skill approve` applies, `skills.json` (jsonstore, fail-closed to no approvals, not
+  a backup entry), `Statuses` (approved, changed, unapproved, missing, refused, unreadable)
+  and `Stage`. Skills live under `$XDG_CONFIG_HOME/villa/skills/<name>/`. A launch copies
+  each approved skill beside the task record, hashes the copy, and mounts read-only at
+  `/skills` only a copy that matches; a changed skill is left out, named in the task log,
+  and a doctor `skills` WARN. A name in `skills.json` that fails `ValidName` is skipped
+  before it reaches a path. The runner reads a guest path under `/skills` from the staged
+  copy for the observations and the grounding audit, never from the workspace. An approved
+  skill does not taint the task, and the workspace refusal of project skill directories
+  stands.
   `research` (ADR-0045) is `villa research`'s round loop, a pure core the same runner
   hosts as a `kind: research` task: no sandbox, no file tool, no shell and no tool
   call. It plans queries, searches through SearXNG, reads pages only inside the websafe
@@ -176,6 +202,44 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   `refusals`, `registration`, `web`, `scope`, `closed-network`, `chat`), recorded in
   `verify-tools-state.json` and read back by doctor's `tool-server-proof` finding; a
   leg it could not conduct is a REJECT, never a pass.
+
+  Layouts (#463, ADR-0050) are `layout`: `layouts.json` (jsonstore, schema 1, a backup
+  entry, which moved the backup manifest to schema 7) holds each named snapshot of the
+  six fields `model`, `quant`, `ctx`, `speculation`, `vision` and the whole `resident`
+  list, ports included. `layout.Apply` is one Change in `stackapply.Transact`: it refuses
+  coding mode, an id the catalog lacks and a layout that does not fit (the primary as the
+  render serves it, then each slot through `residentset.Admit` in saved order with
+  eviction off), pulls missing weights, and never changes a saved value. `layout save`
+  takes the stack lock for its config read, and `layout ls` marks a layout whose six
+  fields equal the live config. `model resident add|rm` (CLI and dashboard) are Changes
+  on the same frame, with no capture or rollback of their own: each restarts and proves
+  `villa-llama`, because the frame always restarts the proven service (#251), and `add`
+  also proves the slot it started (`TxDeps.ProveSlot`, wired to `liveProveSlot`: the
+  residency proof on the slot's own service, journal and loopback port). Every proof's
+  GTT floor is `loadedWeightBytes`, the weights of every server that is up, because
+  GTT-used is one counter for the whole GPU; with a resident slot configured, status's
+  offload row, doctor's residency findings and bench compare against the same sum
+  (`weightBytesFor`). Each rendered resident slot has its own health probe
+  (`status.Deps.ResidentHealth`).
+
+  The gateway (#462, ADR-0049) is `subsystem.Gateway` (gate `gateway`, written by
+  `install --gateway`): the `villa-gateway` unit (`orchestrate/gateway.go` +
+  `gateway.container.tmpl`) runs the hidden `villa gateway-serve` (`cmd/villa/gateway.go`)
+  from the bind-mounted binary on the websafe pin. Its routing table is rendered into the
+  unit as one `--route <id>=<unit>` token per model, the served model to `villa-llama`
+  and each `resident` entry to its slot, and `inference.GatewayTable.Decide` is the one
+  pure route decision: the proxy's two routes, each id bare and `villa-` prefixed, the
+  model list answered from the table, and an id the table lacks a 404 that lists the ids,
+  never a fallback. Every request needs the gateway's own bearer (`gateway_secret`, which
+  every stack apply heals together with the 0600 `~/.config/villa/gateway/gateway.env`),
+  and the gateway injects the inference key on the upstream leg; as a relay it holds one
+  `TestInferenceReachedOnlyThroughClient` entry. A change to the served model or the
+  resident set changes the unit's text, so the swap transaction restarts a running
+  gateway. `villa code --model <id>` (Crush only) launches Crush with
+  `CRUSH_GLOBAL_CONFIG` on `~/.config/villa/crush-gateway/`, and refuses an id the table
+  lacks and a model served below `agent.CtxFloor` (32768 tokens). A task stays on
+  `villa-inferproxy` and the primary. `status --json` is schema 16: it gained the
+  `villa-gateway.service` row and `ports[].host_port`.
   Deeper detail: `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`.
 
 **Conventions & gotchas (non-obvious; read before editing):**
@@ -190,8 +254,9 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
   those (`orchestrate.Orphans`, ADR-0035).
 
 - Dynamic binary trap: `make build` links `./villa` dynamically, and `villa-websafe`,
-  `villa-inferproxy`, and every task VM bind-mount that file into a distroless image, so
-  after a plain `make build` a websafe/inferproxy restart crash-loops with "No such file
+  `villa-inferproxy`, `villa-gateway`, the two tool-server units and every task VM
+  bind-mount that file into a distroless image, so
+  after a plain `make build` a restart of one of them crash-loops with "No such file
   or directory". On the dev host build with `make build-static`; it is the same gate CI
   enforces.
 
@@ -234,7 +299,7 @@ Go 1.26+. Single module, single static binary built from `./cmd/villa`.
 - Offload is offload-asserting, never liveness: a silent/partial CPU fallback is a FAIL
   (`ResidencyProof`), never a false-green.
 
-- ROCm 10.0 is the only inference backend (ADR-0048). `inference.BackendFor` resolves `""`, `"rocm"` and `"rocm-10.0"`, and every other name fails closed. `"rocm"` is the default's name, not a version (ADR-0022). `config.LoadVilla` reads a removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) as `rocm` and records it in `VillaConfig.RemovedBackend`. A save keeps writing the removed name until a `stackapply.Transact` commits the migration: it saves `backend = "rocm"`, restarts `villa-llama` and runs the residency proof even when no unit file changed, and a failed proof rolls back and re-saves the removed name. `villa up` and `villa restart` run that migration first (`stackapply.MigrateRemovedBackend`), a swap verb that applies a change commits it too, and doctor's `backend` finding WARNs until then. There is no `villa backend set`, no `villa bench --ab` and no `config set backend=`. No unit runs Vulkan: `villa-image` and `villa-stt` moved to villa-built ROCm 10.0 images (#474, #475, ADR-0052); the offload scrapes' Vulkan branches remain until #476.
+- ROCm 10.0 is the only inference backend (ADR-0048). `inference.BackendFor` resolves `""`, `"rocm"` and `"rocm-10.0"`, and every other name fails closed. `"rocm"` is the default's name, not a version (ADR-0022). `config.LoadVilla` reads a removed name (`rocm-7.2.4`, `rocm-6.4.4`, `rocm-6.4.4-rocwmma`, `vulkan`) as `rocm` and records it in `VillaConfig.RemovedBackend`. A save keeps writing the removed name until a `stackapply.Transact` commits the migration: it saves `backend = "rocm"`, restarts `villa-llama` and runs the residency proof even when no unit file changed, and a failed proof rolls back and re-saves the removed name. `villa up` and `villa restart` run that migration first (`stackapply.MigrateRemovedBackend`), a swap verb that applies a change commits it too, and doctor's `backend` finding WARNs until then. There is no `villa backend set`, no `villa bench --ab` and no `config set backend=`. No unit runs Vulkan: `villa-image` and `villa-stt` moved to villa-built ROCm 10.0 images (#474, #475, ADR-0052), and #476 removed the offload scrapes' Vulkan branches.
 
 ## Project
 
@@ -246,7 +311,7 @@ Core value: run a capable local AI workspace that works after install. Hardware-
 
 ### Constraints
 
-- Tech stack: the `villa` binary is Go (CLI, detection, orchestration, dashboard server, and the bind-mounted `websafe-serve` / `inferproxy-serve` helpers): one static, CGO-free binary, easy self-hosted distribution. Other first-party code may be any language when it integrates through that binary: villa ships it (embedded or sha256-pinned), runs it, renders its config from `config.toml`, proves it, and runs it on a pinned runtime (ADR-0046).
+- Tech stack: the `villa` binary is Go (CLI, detection, orchestration, dashboard server, and the bind-mounted `websafe-serve` / `inferproxy-serve` / `tools-serve` / `gateway-serve` helpers): one static, CGO-free binary, easy self-hosted distribution. Other first-party code may be any language when it integrates through that binary: villa ships it (embedded or sha256-pinned), runs it, renders its config from `config.toml`, proves it, and runs it on a pinned runtime (ADR-0046).
 - Orchestration: Podman (rootless) via Quadlet/systemd units, native to Fedora; no Docker dependency.
 - Platform (v1): Fedora Workstation 44 and 45 (the tested set) on AMD Strix Halo only. Architecture must not hard-code assumptions that block a later macOS/Apple-Silicon/Metal inference backend.
 - Inference: llama.cpp `llama-server` on ROCm 10.0, the only inference backend (ADR-0048), with the OpenAI-compatible API as the integration contract.
@@ -299,7 +364,7 @@ convenience.
 - Core fields: `model`, `quant`, `ctx` (a `model swap` resets it to the target's `default_ctx` when the target does not fit at it, ADR-0024), `speculation` (`off`/`ngram`/`draft`, unset renders
   off; written by `villa speculation set`, never `config set`), `vision` (bool,
   absent renders no projector flag; written by `recommend --save`/`install` and by
-  `model swap` for its target, ADR-0023, each of which pulls the projector first), `backend` (default `rocm`, which is ROCm 10.0; `rocm-10.0` names the same image and nothing else resolves, ADR-0048. A removed name loads as `rocm` with `RemovedBackend` set and is rewritten by the next transaction. No `config set` key writes it. `internal/catalog/seed.json`'s per-entry `backend_default` OVERRIDES `recommend.defaultBackend`, so the two must be kept in step), `catalog_path`, `dashboard_port` (default `8888`), `chat_port` (default `3000`). The subsystem fields (`memory_enabled`/`embedding_*`/`reranker` (the memory stack's reranker gate, read as `subsystem.RerankOn`, written by `install` once the weights are staged, ADR-0028), `coding_mode`/`coder_*`, `agent_enabled`, `web_search_*`), `resident []ResidentModel`, and the v1.11 fields (`tools_mode` written by `tools-mode enter|exit` and `install --workspace-agent`; `workspace_agent` by `install --workspace-agent`; `workspace []string` by `workspace add|remove`; `sandbox_memory` default `4g` and `sandbox_cpus` default `4`, hand-edited, read at task launch) are all `omitempty`; `VillaConfig` in `internal/config/villaconfig.go` is the list, not this line. `inference_secret` (GHSA-qxg9, ADR-0011) is the one exception to "opt-in only": it is generated once via `config.GenerateInferenceSecret` and persisted UNCONDITIONALLY (inference has no opt-in gate, unlike `web_loader_secret`/`searxng_secret`), on `install`'s first render and self-healed, before the render, by every stack apply (`internal/stackapply`, ADR-0013) for an existing config.toml that predates it (see `internal/orchestrate.InferenceSecretEnvFilePath`).
+  `model swap` for its target, ADR-0023, each of which pulls the projector first), `backend` (default `rocm`, which is ROCm 10.0; `rocm-10.0` names the same image and nothing else resolves, ADR-0048. A removed name loads as `rocm` with `RemovedBackend` set and is rewritten by the next transaction. No `config set` key writes it. `internal/catalog/seed.json`'s per-entry `backend_default` OVERRIDES `recommend.defaultBackend`, so the two must be kept in step), `catalog_path`, `dashboard_port` (default `8888`), `chat_port` (default `3000`). The subsystem fields (`memory_enabled`/`embedding_*`/`reranker` (the memory stack's reranker gate, read as `subsystem.RerankOn`, written by `install` once the weights are staged, ADR-0028), `coding_mode`/`coder_*`, `agent_enabled`, `web_search_*`), `resident []ResidentModel`, and the v1.11 fields (`tools_mode` written by `tools-mode enter|exit` and `install --workspace-agent`; `workspace_agent` by `install --workspace-agent`; `workspace []string` by `workspace add|remove`; `sandbox_memory` default `4g` and `sandbox_cpus` default `4`, hand-edited, read at task launch) are all `omitempty`; `VillaConfig` in `internal/config/villaconfig.go` is the list, not this line. The gateway fields (ADR-0049) are `gateway` (the gate, written by `install --gateway`, never self-healed), `gateway_secret` (the gateway's own bearer, never the inference key, generated with the gate by `install` or the next stack apply) and `gateway_port` (default `8079`, hand-edited; while the gate is on the resident port allocator skips it and the render refuses it on the primary's or a slot's port); the secret and the port are dropped from the file while the gate is off. No `config.toml` key holds a layout or a skill approval: `layouts.json` and `skills.json` are jsonstore documents under the data root, and the skills themselves sit under `$XDG_CONFIG_HOME/villa/skills/`. `inference_secret` (GHSA-qxg9, ADR-0011) is the one exception to "opt-in only": it is generated once via `config.GenerateInferenceSecret` and persisted UNCONDITIONALLY (inference has no opt-in gate, unlike `web_loader_secret`/`searxng_secret`), on `install`'s first render and self-healed, before the render, by every stack apply (`internal/stackapply`, ADR-0013) for an existing config.toml that predates it (see `internal/orchestrate.InferenceSecretEnvFilePath`).
 - Read-only by default: `LoadVilla` returns typed defaults when the file is absent; `SaveVilla` (invoked by `recommend --save` / model swap) writes strictly under the XDG dir with mode `0600`, dir `0700`, and a path-traversal guard. Self-heals zeroed dashboard/chat fields on load (never widens the bind off loopback).
 - `internal/catalog/seed.json` - the seed model catalog (`//go:embed seed.json` in `internal/catalog/load.go`). Catalog has a schema version window; an external override path may be supplied via `catalog_path`.
 - `internal/preflight/rocm-policy.json` - ROCm pin policy: image-tag allow/deny, kernel floor, firmware floor/deny, required `HSA_OVERRIDE_GFX_VERSION` (`//go:embed rocm-policy.json` in `internal/preflight/floors.go`).
@@ -427,12 +492,13 @@ images in `internal/orchestrate/{memory,searxng,websafe,extract,image}.go`, and
 | catalog | Embedded model catalog (`go:embed seed.json`) + external override w/ fallback | `internal/catalog/catalog.go`, `load.go` |
 | gguf | The GGUF header + KV section reader, never the tensors: the witness the catalog's fit dimensions are cross-checked against (ADR-0007) | `internal/gguf/gguf.go` |
 | preflight | Reusable host-prep gate -> `[]CheckResult` (BLOCK/WARN tiers, fail-soft) | `internal/preflight/preflight.go` |
-| inference | Backend-neutral seam: `BackendFor`, `Backend` iface, offload/residency proof; `Client`, the one authenticated caller of llama-server (address, api key, every route; ADR-0014) | `internal/inference/*.go`, `client.go` |
+| inference | Backend-neutral seam: `BackendFor`, `Backend` iface, offload/residency proof; `Client`, the one authenticated caller of llama-server (address, api key, every route; ADR-0014); `ProxyAllowed` and `GatewayTable.Decide`, the route decisions of the two relays | `internal/inference/*.go`, `client.go`, `proxy.go` |
 | orchestrate | Render Quadlet units (pure) + reconcile + host-touching systemd seam | `internal/orchestrate/*.go` |
-| stackapply | Stack apply: derive every render input from the config (served model, coding descriptor, resident slots), heal the inference secret and then crush.json's stale copy of it (`HealAgentConfig`, ADR-0019), render, write what changed, stop and remove the registry units it no longer renders (`orchestrate.Orphans`, ADR-0035), reload; every unit-writing verb but install goes through it (ADR-0013). `Transact` is the swap transaction frame: stack lock, capture, apply, restart of every changed running unit, proof, rollback (ADR-0015) | `internal/stackapply/stackapply.go`, `transact.go` |
+| stackapply | Stack apply: derive every render input from the config (served model, coding descriptor, resident slots), heal the inference secret, the gateway bearer while its gate is on (ADR-0049), and then crush.json's stale copy of the inference key (`HealAgentConfig`, ADR-0019), render, write what changed, stop and remove the registry units it no longer renders (`orchestrate.Orphans`, ADR-0035), reload; every unit-writing verb but install goes through it (ADR-0013). `Transact` is the swap transaction frame: stack lock, the resident delta and the busy guard, capture, apply, stop and removal of each dropped resident slot, restart of every changed running unit, the proven service and each added slot, proof of the served unit and of every slot it started or restarted, rollback (ADR-0015, ADR-0050) | `internal/stackapply/stackapply.go`, `transact.go` |
 | backendswap | The `speculation set` / `tools-mode` swap changes: no-op test, guards, the field written; run through `stackapply.Transact` | `internal/backendswap/backendswap.go` |
+| layout | Saved layouts (ADR-0050): the `layouts.json` store, `List`'s match marking, and `Apply`, one Change in `stackapply.Transact` that resolves and fit-checks the whole layout before anything is saved | `internal/layout/*.go` |
 | bench | Pure throughput core: warmup, residency-checked runs, pp and tg kept separate; it measures the running backend and never switches it | `internal/bench/bench.go` |
-| residentset | Pure `Admit()` -> `Plan`/`Refusal` for the resident model set (LRU evict, no host I/O) | `internal/residentset/admit.go` |
+| residentset | Pure `Admit()` -> `Plan`/`Refusal` for the resident model set (LRU evict, no host I/O); `model resident add|rm` run as Changes in `stackapply.Transact` (ADR-0050) | `internal/residentset/admit.go`, `cmd/villa/model_resident.go` |
 | modelswap | Guarded `villa model swap` ordering core (shared by CLI + dashboard) | `internal/modelswap/modelswap.go` |
 | status | Read-model aggregation -> frozen `Report` (shared by CLI + dashboard) | `internal/status/status.go` |
 | doctor | Read-only health verdict: `Aggregate(cfg, Deps)` decides from the loaded config which subsystems it reports on, the unit drift plan, SBX-02 and tools/agent drift; its seams are raw reads plus the four proofs and the preflight gates (ADR-0017) | `internal/doctor/doctor.go`, `decide.go` |
@@ -463,12 +529,15 @@ images in `internal/orchestrate/{memory,searxng,websafe,extract,image}.go`, and
 | crushapi | The Crush server client + the bridge's one-object-per-line stdio protocol | `internal/crushapi/*.go` |
 | grounding | The post-run claim audit: one completion per document, reports, never edits; a clean audit is "the auditor found none" | `internal/grounding/grounding.go` |
 | backendswap.RunTools | The `tools-mode enter` / `exit` swap: a boolean axis, the ctx-floor fit guard, one real tool call in the proof (`liveToolsProve`) | `internal/backendswap/backendswap.go` |
-| taskrun | The runner: one task at a time, hosted by the dashboard service; every decision through `approval`, every terminal state through `taskstore` | `internal/taskrun/*.go` |
+| taskrun | The runner: one task at a time, hosted by the dashboard service; every decision through `approval`, every terminal state through `taskstore`; it stages the approved skills before the sandbox starts | `internal/taskrun/*.go` |
+| skill | Approved skills (ADR-0051): the tree hash, `approve`'s refusals, `skills.json`, `Statuses`, and `Stage`, which copies each approved skill and keeps only a copy that matches its approved hash | `internal/skill/*.go` |
+| inference.GatewayTable + orchestrate/gateway.go | The gateway (ADR-0049): the pure route decision (two routes, each id in two spellings, a 404 for an unknown id, no fallback), the `villa-gateway` unit with its table rendered as `--route` tokens, and the `gateway-serve` relay, which requires the gateway bearer and injects the inference key upstream | `internal/inference/proxy.go`, `internal/orchestrate/gateway.go`, `cmd/villa/gateway.go` |
 | catalog.Image + inference.ImageOffloadVerdict | Image generation (ADR-0032): the compiled-in image table, the eager-loaded `villa-image` sd-server unit rendered from the seam's flags and device access, and the two-signal placement proof (any param byte in RAM is a FAIL) | `internal/catalog/image.go`, `internal/orchestrate/image.go`, `internal/inference/image_server.go`, `internal/inference/image_offload.go` |
 
 Packages missing from the table (`memory`, `recall`, `agent`, `codingmode`, `websafe`,
 `backup`, `usage`, `pathsafe`, `jsonstore`, `benchstore`, `verifystate`, `voice`, `eval`,
-`evalstore`, `llm`, `stacklock`, `uninstall`) follow the same pure-core + `Deps` shape; see the code map above and `docs/ARCHITECTURE.md`.
+`evalstore`, `llm`, `stacklock`, `uninstall`, `busyguard`, `catalogadd`, `research`,
+`toolserver`, `toolproof`) follow the same pure-core + `Deps` shape; see the code map above and `docs/ARCHITECTURE.md`.
 
 ### Pattern overview
 
@@ -478,7 +547,7 @@ Packages missing from the table (`memory`, `recall`, `agent`, `codingmode`, `web
 - Honesty-by-construction. Every probe degrades to a typed `Unknown` (`detect.Bool`/`detect.Bytes`) -> WARN, which is DISTINCT from a confident negative -> FAIL. CPU fallback is never reported as success.
 - Composition over re-implementation. `dashboard` composes `status` and `modelswap`; nothing forks a proven core. The residency proof, the Open WebUI protocol, the subsystem gates, the verify shape and install's decisions each have one home; extend it rather than copying it.
 - A gate is answered once. The `subsystem` package's `*On` predicates (`MemoryOn`, `WebSearchOn`, `ImageOn`, …) are the only places a subsystem flag is read as a predicate; a test fails the build if that is bypassed. Enablement is a pure function of an already-loaded config, so one command cannot observe two answers in a single run.
-- Every stack-mutating flow is transactional and holds the stack lock. Every swap runs in one frame, `stackapply.Transact` (ADR-0015), which takes the lock (ADR-0010) and restarts every changed running unit; `villa install` (ADR-0003) AND `villa update` capture before mutating and restore on failure, reporting honestly when a rollback could not complete. `update` adds a step the swaps never needed: it proves the CURRENT state first, so a pre-existing failure is a refusal rather than an update failure villa did not cause.
+- Every stack-mutating flow is transactional and holds the stack lock. Every swap runs in one frame, `stackapply.Transact` (ADR-0015), which takes the lock (ADR-0010) and restarts every changed running unit; `model resident add|rm` and `layout apply` run in it too (ADR-0050), so the frame also stops, starts and proves resident slots, and no verb carries a capture and rollback of its own for them; `villa install` (ADR-0003) AND `villa update` capture before mutating and restore on failure, reporting honestly when a rollback could not complete. `update` adds a step the swaps never needed: it proves the CURRENT state first, so a pre-existing failure is a refusal rather than an update failure villa did not cause.
 
 - The image is not always the state being changed. Chat and memory own a mutable data volume (`subsystem.OwnsPersistentState`), so their update is a stopped window (stop -> snapshot -> mutate -> start) and their rollback restores the data as well as the pin. The stop is required: a volume exported from under a running service is a torn copy. A failed capture REFUSES, unlike the failed prune/cleanup that WARNs, because a capture failure happens before any mutation while cleanup happens after the update already succeeded.
 
@@ -505,7 +574,11 @@ distroless container, so those units need the CGO-free build the gate enforces. 
 rendered after the web-search block and before `villa-inferproxy`. The tool server
 (ADR-0042) adds `villa-tools-web` on `villa.network` only and `villa-tools-recall` on
 `villa-closed.network` only, each under its derived gate, after the voice units; both
-bind-mount the `villa` binary on the websafe pin and publish no host port. The
+bind-mount the `villa` binary on the websafe pin and publish no host port. The gateway
+(ADR-0049) adds `villa-gateway` under `subsystem.GatewayOn`, rendered after the tool
+units and before `villa-sandbox.network`: it joins `villa-closed.network` only,
+bind-mounts the `villa` binary on the websafe pin, and publishes one loopback port,
+`127.0.0.1:<gateway_port>` (default 8079), onto its container port 8094. The
 v1.11 workspace agent adds one long-lived unit, `villa-sandbox.network`
 (`Internal=true`), rendered UNCONDITIONALLY like `villa.network`, and, when
 `subsystem.SandboxOn`, a managed `villa-inferproxy` unit (issue #199 / GHSA-gvp9,
@@ -518,7 +591,7 @@ injecting the real `LLAMA_API_KEY` bearer on that leg, so a task's
 own request never needs a valid key of its own. `villa-closed.network`
 (`Internal=true`, ADR-0036) also renders unconditionally, last: `villa-llama`, the
 resident slots, `villa-qdrant`, `villa-embed`, `villa-rerank`, `villa-extract`,
-`villa-stt`, `villa-tts`, `villa-image` and `villa-tools-recall` join it and nothing else, so they have no
+`villa-stt`, `villa-tts`, `villa-image`, `villa-tools-recall` and `villa-gateway` join it and nothing else, so they have no
 route off-box; Open WebUI joins both it and `villa.network`. An in-network probe runs
 on its target's network (`probeCurl` takes it; inference and the proxy are probed on
 `villa-closed`, while `verify agent`'s egress control stays routed and uses Open
@@ -528,7 +601,9 @@ security option (#343, re-measured on ROCm in #474); the ROCm chat units keep
 `seccomp=unconfined`. No container unit for the task
 itself: each task is one `podman run --runtime=krun` named `villa-task-<id>`,
 rendered by `orchestrate.RenderSandboxRun`, which bind-mounts the `villa` binary
-the same way (the second thing that needs the CGO-free build).
+the same way (the second thing that needs the CGO-free build) and, when the launch
+staged an approved skill, adds one read-only volume at `/skills` and passes the bridge
+`--skills-path /skills` (ADR-0051); with none staged it adds neither.
 
 Persistent state lives in `config.toml` (the single source of truth) and in on-disk
 Quadlet units regenerated from it. Cores hold no global mutable state; the dashboard
@@ -559,7 +634,7 @@ the cumulative-usage write.
 
 - Typed-Unknown degradation: missing tool / unparseable output -> `Unknown` -> WARN, never a false hard block (`internal/preflight`, `internal/detect`).
 - Typed tool errors: `orchestrate.ErrToolNotFound` (missing binary -> soft) vs `ErrCommandFailed` (ran non-zero with no output -> hard) (`internal/orchestrate/systemd.go`).
-- Transactional rollback: any mutate error or non-pass prove -> verbatim restore, with honest rollback-incomplete reporting (`internal/stackapply/transact.go`).
+- Transactional rollback: any mutate error or non-pass prove -> verbatim restore, plus the stop and removal of every resident slot the change added, with honest rollback-incomplete reporting (`internal/stackapply/transact.go`).
 
 ## Agent skills
 
