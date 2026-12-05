@@ -369,6 +369,17 @@ speculation mode, with vision and tools, in
 The 7.2.4 digest (`llama-server --version` reports build 9536) stays in the table
 as `rocm-7.2.4`.
 
+On 2026-11-30 the `rocm-10.0` pin moved to kyuz0's rebuild of the tag on llama.cpp
+build 12881 (`sha256:5fcbd4a8…`, #459), shipped as v1.23.1. Build 11430 stalled a
+slot for minutes under `--spec-type ngram-mod` when it re-processed or restored a
+prompt it had served. Step 4 on the dev host: the residency proof and doctor's
+offload finding passed, `villa bench` measured pp 83.9 and tg 55.5 tok/s with
+speculation off, and `villa eval` passed in 4 of 5 runs (one tool-choose flip).
+With ngram on, 12 bench requests with 11 checkpoint restores finished without a
+stall, at tg 360 tok/s. The move shipped as a release and the signed manifest
+stayed at serial 3: `backend-rocm-10.0` is in no signed manifest, so
+`villa-manifest-sign build --from` cannot move it (ADR-0053).
+
 The tree now encodes what the re-vet found. llama.cpp replaced
 `--no-mmap` with `--load-mode` between those builds, so the resident-weights flag
 is spelled per image (`internal/inference`, `TestLoadFlagIsSpelledPerImage`). Open
