@@ -637,6 +637,19 @@ func liveInferproxyHealth() status.HealthState {
 	})
 }
 
+// gatewayHealthCache is the gateway row's TTL-bounded probe, like the proxy's.
+var gatewayHealthCache = &inprobe.Cache{TTL: memoryHealthTTL}
+
+// liveGatewayHealth is a liveness probe of villa-gateway's root from villa-closed, the
+// network it joins (ADR-0049). The gateway answers every request without its bearer 401
+// before it decides anything, and the probe holds no credential, so reaching that answer
+// proves the listener is up without a route being served or an upstream being called.
+func liveGatewayHealth() status.HealthState {
+	return gatewayHealthCache.Get(func() status.HealthState {
+		return statusProber(closedNetwork).Liveness("http://" + net.JoinHostPort(config.GatewayAddr, strconv.Itoa(config.GatewayContainerPort)) + "/")
+	})
+}
+
 // voiceHealthCache refreshes villa-stt and villa-tts together, the memory pair's
 // discipline.
 var voiceHealthCache = &inprobe.PairCache{TTL: memoryHealthTTL}
@@ -922,6 +935,14 @@ func liveStatusServices() []status.Service {
 			Unit:  unitServiceName(orchestrate.ToolsRecallContainerUnitName()),
 			Kind:  status.Managed,
 			Probe: func(config.VillaConfig) status.HealthState { return liveToolsRecallHealth() },
+		},
+		{
+			// The gateway answers 401 to a probe with no bearer, which is the proof the
+			// listener is up; whether a model routes is `villa verify`-class work, not a
+			// status probe (ADR-0049).
+			Unit:  unitServiceName(orchestrate.GatewayContainerUnitName()),
+			Kind:  status.Managed,
+			Probe: func(config.VillaConfig) status.HealthState { return liveGatewayHealth() },
 		},
 		{
 			// The dashboard is a native systemd --user service, not a Quadlet

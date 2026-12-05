@@ -290,7 +290,10 @@ type Report struct {
 // Version 15 (#464) tail-appends the primary's draft acceptance ABOVE SchemaVersion;
 // omitted when Unknown, so a speculation-off report differs from v14 only in
 // schema_version.
-const reportSchemaVersion = 15
+// Version 16 (#462, ADR-0049) adds the villa-gateway.service row when the gateway is
+// rendered; no field changed shape, and a gateway-off report differs from v15 only in
+// schema_version.
+const reportSchemaVersion = 16
 
 // SchemaVersion exposes the Report contract's own version to downstream readers
 // (the dashboard serves this same document), so a consumer binds one symbol rather

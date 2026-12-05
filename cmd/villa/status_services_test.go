@@ -100,3 +100,21 @@ func TestVoiceAndInferproxyProbes(t *testing.T) {
 		t.Errorf("want one probe per unit (the voice pair refreshes once), got %q", probed)
 	}
 }
+
+// TestGatewayProbeReadsItsOwn401AsUp: the gateway answers every unauthenticated request
+// 401 before it decides anything, so the status row asks only whether the listener
+// answers, on villa-closed, with no credential and no upstream call (ADR-0049).
+func TestGatewayProbeReadsItsOwn401AsUp(t *testing.T) {
+	var probed []string
+	swapMemoryProbeExec(t, func(_ context.Context, _ string, curlArgs ...string) ([]byte, int, error) {
+		url := probeURLOf(curlArgs)
+		probed = append(probed, url)
+		if url != "http://villa-gateway:8094/" {
+			return nil, 7, errors.New("exit status 7")
+		}
+		return []byte("401"), 0, nil
+	})
+	if got := liveGatewayHealth(); got != status.HealthReady {
+		t.Errorf("liveGatewayHealth = %q, want ready; probed %q", got, probed)
+	}
+}

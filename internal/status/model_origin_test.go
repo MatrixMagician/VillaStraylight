@@ -49,11 +49,12 @@ func TestReportOmitsTheOriginForASeedModel(t *testing.T) {
 	}
 }
 
-// TestReportSchemaVersionIsFifteen: the additive key is a contract change, so the
+// TestReportSchemaVersionIsSixteen: the additive key is a contract change, so the
 // report's own version moves with it (every additive change bumps it). v13 was the
-// tool server's rows (ADR-0042), v14 the model origin, v15 the draft acceptance (#464).
-func TestReportSchemaVersionIsFifteen(t *testing.T) {
-	if got := Run(newDeps(t, loopbackUnits(t))).SchemaVersion; got != 15 || SchemaVersion() != 15 {
-		t.Fatalf("schema_version = %d, SchemaVersion() = %d, want 15", got, SchemaVersion())
+// tool server's rows (ADR-0042), v14 the model origin, v15 the draft acceptance (#464),
+// v16 the gateway's row (#462, ADR-0049).
+func TestReportSchemaVersionIsSixteen(t *testing.T) {
+	if got := Run(newDeps(t, loopbackUnits(t))).SchemaVersion; got != 16 || SchemaVersion() != 16 {
+		t.Fatalf("schema_version = %d, SchemaVersion() = %d, want 16", got, SchemaVersion())
 	}
 }
