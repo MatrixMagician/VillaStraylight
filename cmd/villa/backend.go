@@ -73,10 +73,33 @@ func liveTxDeps(lock func() (*stacklock.Lock, error)) stackapply.TxDeps {
 		DaemonReload: sys.DaemonReload,
 		IsActive:     sys.IsActive,
 		Restart:      sys.Restart,
+		Stop:         sys.Stop,
+		RemoveUnit:   removeUnitFile(stack),
 		Prove:        liveProve,
+		ProveSlot:    liveProveSlot,
 		Service:      installServiceName,
 		Busy:         servedBusy,
+		BusySlot:     residentBusy,
 		Warn:         warnToStderr,
+	}
+}
+
+// removeUnitFile removes one unit file from the unit dir, refusing a name that would
+// resolve outside it. An absent file is already removed.
+func removeUnitFile(stack stackapply.Deps) func(name string) error {
+	return func(name string) error {
+		dir, err := stack.UnitDir()
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, name)
+		if err := assertWithinDir(path, dir); err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
 }
 
@@ -221,6 +244,50 @@ func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.
 		WeightBytes:   rec.WeightBytes + rec.DraftBytes,
 		Markers:       backend.ResidencyProof(),
 		DraftExpected: draft,
+	}, nil
+}
+
+// liveProveSlot is the cutover gate for one resident slot the transaction started or
+// restarted (stackapply.TxDeps.ProveSlot, ADR-0050): the same residency protocol
+// liveProve drives, on the slot's own service, journal and loopback port. A slot that
+// started and was never proven could be a CPU fallback reported as a working layout.
+// Resolution failures are FAILs, as in liveProve.
+func liveProveSlot(ctx context.Context, cfg config.VillaConfig, slot config.ResidentModel) prove.Verdict {
+	backend, err := inference.BackendFor(cfg.Backend)
+	if err != nil {
+		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
+	}
+	proven, err := slotTarget(cfg, slot, backend, detect.Probe())
+	if err != nil {
+		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
+	}
+	return residency.ProveCutover(ctx, liveResidencyDeps(residentClient(cfg, slot)), proven)
+}
+
+// slotTarget resolves what a slot's proof drives: its service, model id and catalog
+// file, the ctx its unit serves, and its weight footprint. A resident unit serves no
+// draft and no projector, so neither is counted.
+func slotTarget(cfg config.VillaConfig, slot config.ResidentModel, backend inference.Backend, host detect.HostProfile) (residency.Target, error) {
+	cat, _, err := loadCatalog()
+	if err != nil {
+		return residency.Target{}, fmt.Errorf("resolve model file: load model catalog: %w", err)
+	}
+	m, ok := cat.FindByID(slot.Model)
+	if !ok {
+		return residency.Target{}, fmt.Errorf("resolve model file: resident model %q is not in the catalog — cannot resolve its weight file", slot.Model)
+	}
+	service, err := residentServiceName(slot.Model, false)
+	if err != nil {
+		return residency.Target{}, err
+	}
+	rec := recommend.Pick(host, cat, recommend.Overrides{Model: slot.Model, Ctx: slot.Ctx, Speculation: config.SpeculationOff}, nil)
+	return residency.Target{
+		Service:     service,
+		ModelID:     slot.Model,
+		ModelFile:   m.PrimaryFile(),
+		ContextLen:  slot.Ctx,
+		WeightBytes: rec.WeightBytes,
+		Markers:     backend.ResidencyProof(),
 	}, nil
 }
 
