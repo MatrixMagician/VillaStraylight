@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
@@ -115,5 +117,31 @@ func TestResidentVerbsLeaveTheGatewayAloneWhenTheyShould(t *testing.T) {
 		if contains(rec.restarted, gatewayServiceName) {
 			t.Errorf("%s: touched the gateway: restarted %v", name, rec.restarted)
 		}
+	}
+}
+
+// TestResidentAddRollbackRestoresTheGatewayUnitAndRestartsIt: a slot that fails to start
+// rolls the add back through the frame, which writes the gateway's captured unit back
+// and restarts the running gateway on it, so it ends on the old table, not the new one.
+func TestResidentAddRollbackRestoresTheGatewayUnitAndRestartsIt(t *testing.T) {
+	f := gatewayResidentFixture()
+	f.diskUnits[orchestrate.GatewayContainerUnitName()] = "old-gateway"
+	f.startErr = errors.New("slot did not start")
+	d, rec := f.deps()
+	cmd, _, errOut := newResidentCmd()
+	if code := runResidentAdd(cmd, testCandidate, d); code == exitPass || !strings.Contains(errOut.String(), "rolled back") {
+		t.Fatalf("exit = %d (stderr %q), want a rollback", code, errOut.String())
+	}
+	if got := rec.restored[orchestrate.GatewayContainerUnitName()]; got != "old-gateway" {
+		t.Errorf("restored gateway unit = %q, want the captured old-gateway", got)
+	}
+	n := 0
+	for _, s := range rec.restarted {
+		if s == gatewayServiceName {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("gateway restarted %d times (%v), want twice: on the new table, then on the old", n, rec.restarted)
 	}
 }
