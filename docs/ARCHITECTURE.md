@@ -300,28 +300,42 @@ proofs that drive real workloads and the preflight gates, and decides nothing.
 
 Since ADR-0015 every swap
 (`speculation set`, `tools-mode`, `coding-mode`, and `model swap`
-from the CLI or the dashboard) runs in ONE frame, the **swap transaction**
+from the CLI or the dashboard; since ADR-0050 also `model resident add|rm` from the
+CLI or the dashboard and `layout apply`) runs in ONE frame, the **swap transaction**
 `stackapply.Transact` (`internal/stackapply/transact.go`). The swap
-cores (`backendswap`, `codingmode`, `modelswap`) supply only a change: the no-op test,
-the guards, and the config fields they write. The frame owns the rest:
+cores (`backendswap`, `codingmode`, `modelswap`, `layout`, and the resident verbs in
+`cmd/villa/model_resident.go`) supply only a change: the no-op test, the guards, and
+the config fields they write. The frame owns the rest:
 
 1. **Lock**: the stack lock (ADR-0010) is taken before the config is read and held
    until the frame returns: blocking for the CLI, `TryAcquire` -> 409 for the dashboard.
 2. **Change**: the swap refuses (fit, unknown model), is a no-op, or
    names the target config, with zero mutation on a refusal.
-3. **Capture**: the prior config and the verbatim bytes of every unit the prior
+3. **Resident delta and busy guard** (ADR-0050, #461): the frame compares the prior
+   and target resident lists by model id. A slot the target adds, drops, or keeps
+   with a changed entry is named here, and every running unit the change will stop or
+   restart (villa-llama, each dropped slot, each changed slot) is asked whether it is
+   mid-request; `--force` skips the ask.
+4. **Capture**: the prior config and the verbatim bytes of every unit the prior
    config renders are snapshotted **strictly before** any mutation.
-4. **Mutate**: persist the target, apply it through the stack-apply module, and
-   restart every changed service that is running, plus villa-llama, which the proof
-   needs serving.
-5. **Prove**: the cutover depends on an injected `Prove` verdict: a real
+5. **Mutate**: persist the target and apply it through the stack-apply module. A
+   resident slot is outside the unit registry, so no apply removes one (ADR-0035):
+   the frame stops each dropped slot and removes its unit. It then restarts every
+   changed service that is running, villa-llama, which the proof needs serving, and
+   each added slot, which has never run.
+6. **Prove**: the cutover depends on an injected `Prove` verdict: a real
    generation-probe **and** a positive residency proof over the now-running server
    (`inference.Client`'s `PollHealth` + `GenerationProbe` + `RunningOffloadVerdict`),
-   against the served target the render used (`stackapply.ServedTarget`, #261).
-6. **Rollback**: any mutate error or non-pass verdict restores every captured unit
-   and the prior config, reloads, and restarts what the cutover restarted, naming
-   every rollback step that failed, so a failed or degraded swap is a no-op to the
-   running stack.
+   against the served target the render used (`stackapply.ServedTarget`, #261). Then
+   `ProveSlot` runs the same protocol for every resident slot the cutover started or
+   restarted, on the slot's own service and port. Every proof compares GTT-used with
+   the weights of every server that is up, since GTT-used is one counter for the
+   whole GPU (`loadedWeightBytes`, ADR-0050).
+7. **Rollback**: any mutate error or non-pass verdict stops and removes the slots the
+   target added, restores every captured unit (a dropped slot's included) and the
+   prior config, reloads, and restarts what the cutover restarted and what the apply
+   and the delta stopped, naming every rollback step that failed, so a failed or
+   degraded swap is a no-op to the running stack.
 
 The frame also commits a pending backend migration (ADR-0048). When the loaded config
 carries `RemovedBackend`, the frame saves `backend = "rocm"`, restarts villa-llama and
@@ -331,8 +345,9 @@ commit the migration. `villa up` and `villa restart` run that migration through 
 first (`stackapply.MigrateRemovedBackend`), before their own apply, and `villa doctor`
 WARNs with the finding id `backend` until it is committed.
 
-The verbs that are not swaps (`up`, `restart`, `restore`, `update`, `install`, the
-resident verbs) keep their own flows and take the same lock in their cobra caller;
+The verbs that are not swaps (`up`, `restart`, `restore`, `update`, `install`) keep
+their own flows and take the same lock in their cobra caller, and so does
+`layout save`, for its config read;
 `TestEveryStackMutationHoldsTheLock` fails the build when a new caller of the
 stack-apply module takes neither.
 
@@ -502,10 +517,14 @@ other kind of job the same runner hosts, with the same record, state machine and
   impure "carry out the `Plan`" counterpart in the package. It decides what MAY join and
   nothing else: `recommend.Pick` owns what a candidate COSTS and
   `orchestrate.ResidentUnitName` owns what its unit is called. `cmd/villa/model_resident.go`
-  composes all three under the shared `install` transaction and re-derives none of them.
+  composes all three as a Change in the swap transaction frame (ADR-0050) and
+  re-derives none of them. `villa layout apply` admits a whole layout's slots through
+  the same `Admit`, in saved order with eviction off.
 - **`stackapply.Transact`** + `TxDeps` / `Change` / `Outcome`
   (`internal/stackapply/transact.go`), the one swap transaction frame: stack lock,
-  capture, apply, restart of every changed running unit, proof, rollback (ADR-0015).
+  capture, apply, the resident delta (stop and remove a dropped slot, start an added
+  one, ADR-0050), restart of every changed running unit, proof of the primary and of
+  every slot it started, rollback (ADR-0015).
   `backendswap.RunSpeculation` (`internal/backendswap/backendswap.go`) is one of its
   changes, for `villa speculation set`; its `Result` embeds the `Outcome`. `Transact`
   also commits a pending backend migration (`MigrateRemovedBackend`, ADR-0048).
@@ -522,7 +541,9 @@ other kind of job the same runner hosts, with the same record, state machine and
   mutations routed through the shared cores: `POST /api/models/switch` through
   `modelswap.Run`, and `POST /api/models/resident` and `.../{id}/remove` through the
   `villa model resident add|rm` cores (`residentDeps.add` / `.remove`), each behind
-  `requireSameOrigin` and the non-blocking stack lock. `GET /api/models` carries each
+  `requireSameOrigin`; the resident cores run in the swap frame bound to the
+  non-blocking lock (`tryStackLock`), which answers 409 `conflict` while a CLI verb
+  holds it. `GET /api/models` carries each
   model's `admit` verdict (`residentset.Admit` against the live resident set, schema 2
   in the `X-Villa-Schema` header, as the body is a bare array), and a remove of a unit
   that is mid-request answers 409 `busy` until the UI repeats it with `force`.
@@ -666,6 +687,9 @@ internal/
                       systemd seam; Open WebUI managed-service render path.
   modelswap/          Guarded swap core (ordering-is-the-security-contract).
   backendswap/        The speculation and tools-mode swap changes (run through stackapply.Transact).
+  layout/             Saved model layouts (ADR-0050): layouts.json on jsonstore (the six
+                      model fields per name), List's match marking, and Apply, one
+                      Change in stackapply.Transact that fits the whole layout first.
   bench/              Pure honest benchmark core for the running backend.
   eval/               Pure capability-suite core (ADR-0018): the embedded capability
                       cases, the grader table, Compare onto verify.Status, Record.
