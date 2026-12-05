@@ -158,8 +158,8 @@ incomplete rather than as a clean rollback.
 
 ### The workspace agent
 
-The keys below drive `villa work`. Each has exactly one writer, and none of them is a
-`config set` key.
+The keys below drive `villa work`. Only the writers in the table set them, and none of
+them is a `config set` key.
 
 | Key | Type | Default | Written by | Read by |
 |-----|------|---------|------------|---------|
@@ -645,7 +645,7 @@ env are owned exclusively by the backend seam (`internal/inference/backend_rocm.
 
 | Backend | Image (digest-pinned) | Devices | Extra env |
 |---------|-----------------------|---------|-----------|
-| `rocm` / `rocm-10.0` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:3893b3…` | `/dev/kfd` and `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
+| `rocm` / `rocm-10.0` | `docker.io/kyuz0/amd-strix-halo-toolboxes:rocm-10.0@sha256:5fcbd4a8…` | `/dev/kfd` and `/dev/dri` | `HSA_OVERRIDE_GFX_VERSION=11.5.1` then `ROCBLAS_USE_HIPBLASLT=1` (order preserved) |
 
 The two ROCm env vars are required for ROCm on gfx1151: `HSA_OVERRIDE_GFX_VERSION=11.5.1`
 makes the HIP runtime target RDNA 3.5, and `ROCBLAS_USE_HIPBLASLT=1` enables the
