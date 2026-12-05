@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/approval"
@@ -64,6 +65,9 @@ type job struct {
 	runComplete  bool
 	filesRead    []string
 	seen         map[string]bool
+	// skillsDir is the staged skills directory this launch mounted at /skills, empty
+	// when none was; the host side of a guest path under the mount (readGuest).
+	skillsDir string
 }
 
 func (r *Runner) run(a *active) {
@@ -112,6 +116,7 @@ func (r *Runner) run(a *active) {
 	// What the task was given is recorded only once the sandbox exists, so a
 	// refusal before launch never claims a skill it did not mount.
 	j.t.Skills = staging.Mounted
+	j.skillsDir = staging.Dir
 	for _, s := range staging.Mounted {
 		j.narrate("skill mounted: " + s.Name + " (sha256 " + s.SHA256 + ")")
 	}
@@ -371,7 +376,7 @@ func (j *job) observe() map[string][]byte {
 			continue
 		}
 		done[f.Path] = true
-		data, err := j.r.d.ReadFile(j.t.Workspace, f.Path)
+		data, err := j.readGuest(f.Path)
 		o := taskstore.Observation{Path: f.Path, ObservedAt: stamp(j.r.d.Now())}
 		switch {
 		case err == nil:
@@ -403,7 +408,7 @@ func (j *job) audit(ctx context.Context, contents map[string][]byte) {
 		if j.seen[rel] {
 			continue
 		}
-		data, err := j.r.d.ReadFile(j.t.Workspace, rel)
+		data, err := j.readGuest(rel)
 		if err != nil {
 			j.narrate("audit source unreadable: " + rel + ": " + err.Error())
 			continue
@@ -553,10 +558,34 @@ func commandParam(params json.RawMessage) string {
 	return p.Command
 }
 
-// guestRel turns a sandbox path into the workspace-relative path the record
-// and the host-side read use.
+// guestRel turns a sandbox path into the name the record carries: workspace-
+// relative for a path under the grant, the cleaned absolute guest path for
+// anything else (the skills mount, /tmp). A recorded name that starts with "/"
+// is therefore never a workspace path, and readGuest relies on that.
 func guestRel(guestPath string) string {
-	return strings.TrimPrefix(guestPath, guestWorkspace)
+	p := path.Clean(guestPath)
+	if rel, ok := strings.CutPrefix(p, guestWorkspace); ok {
+		return rel
+	}
+	return p
+}
+
+// readGuest reads one recorded name from the host side of the mount it names
+// (ADR-0047, ADR-0051). A workspace-relative name is read from the workspace. A
+// name under the skills mount is read from the task's STAGED copy, the bytes the
+// task was given, and never from the workspace. A name under neither root has
+// no host file villa can vouch for, so it is an error, not an absence.
+func (j *job) readGuest(name string) ([]byte, error) {
+	if !strings.HasPrefix(name, "/") {
+		return j.r.d.ReadFile(j.t.Workspace, name)
+	}
+	if rel, ok := strings.CutPrefix(name, orchestrate.SandboxSkillsMount+"/"); ok {
+		if j.skillsDir == "" {
+			return nil, fmt.Errorf("no skills were mounted into this task: %w", fs.ErrNotExist)
+		}
+		return j.r.d.ReadFile(j.skillsDir, rel)
+	}
+	return nil, fmt.Errorf("%s is outside the workspace and the skills mount; not read", name)
 }
 
 func errText(err error) string {

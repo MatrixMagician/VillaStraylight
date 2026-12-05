@@ -94,6 +94,10 @@ type SandboxRunInput struct {
 // told the same path and renders it as crush.json's options.skills_paths.
 const sandboxSkillsMount = "/skills"
 
+// SandboxSkillsMount is sandboxSkillsMount for the runner, which maps a guest path
+// under it to the staged copy on the host.
+const SandboxSkillsMount = sandboxSkillsMount
+
 // RenderSandboxRun renders the arguments after the podman binary for one task's
 // microVM. Pure: no filesystem, no exec.
 func RenderSandboxRun(in SandboxRunInput) ([]string, error) {
