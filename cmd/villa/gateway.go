@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -154,6 +155,10 @@ func runGateway(cmd *cobra.Command, _ []string, d *gatewayDeps) int {
 	return exitPass
 }
 
+// gatewayLog is the gateway process's own log (stderr, so the unit's journal): what a
+// client must not be told, such as a transport error, lands here instead.
+var gatewayLog = log.New(os.Stderr, "villa-gateway: ", log.LstdFlags)
+
 // buildGatewayHandler wires the one pure decision to an httputil.ReverseProxy. Order is
 // load-bearing: the bearer first, so an unauthenticated probe learns nothing about which
 // routes exist; the allowlist second; then the body is read, capped, and its model decides
@@ -205,7 +210,10 @@ func buildGatewayHandler(table inference.GatewayTable, root func(string) *url.UR
 				pr.Out.Header.Set("Authorization", "Bearer "+apiKey)
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-				http.Error(w, "gateway: upstream unreachable: "+err.Error(), http.StatusBadGateway)
+				// The transport error names the upstream's DNS name and the resolver, so it
+				// goes to the process's own log and the client is told only which model.
+				gatewayLog.Printf("upstream %s for model %q: %v", d.Upstream, req.Model, err)
+				http.Error(w, fmt.Sprintf("gateway: the unit serving %q is not answering", req.Model), http.StatusBadGateway)
 			},
 		}
 		if transport != nil {

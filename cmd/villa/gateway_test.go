@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -221,6 +222,34 @@ func TestGatewayStopsASlotThatIsDownWith502(t *testing.T) {
 	rec := gatewayDo(h, http.MethodPost, "/v1/chat/completions", "gateway-key", `{"model":"gemma-3-12b"}`)
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", rec.Code)
+	}
+}
+
+// TestGatewayBadGatewayBodyHidesTheUpstream: the 502 a client with the bearer reads names
+// the model it asked for and says its unit is not answering, and nothing of the transport
+// error (the upstream's DNS name, the resolver address); the error goes to the process's
+// own log instead.
+func TestGatewayBadGatewayBodyHidesTheUpstream(t *testing.T) {
+	var logged bytes.Buffer
+	prev := gatewayLog
+	gatewayLog = log.New(&logged, "", 0)
+	t.Cleanup(func() { gatewayLog = prev })
+
+	h, _, slot := gatewayTestHandler(t, gatewayMaxBodyBytes)
+	addr := strings.TrimPrefix(slot.srv.URL, "http://")
+	slot.srv.Close()
+	rec := gatewayDo(h, http.MethodPost, "/v1/chat/completions", "gateway-key", `{"model":"gemma-3-12b"}`)
+	body := rec.Body.String()
+	if rec.Code != http.StatusBadGateway || !strings.Contains(body, "gemma-3-12b") || !strings.Contains(body, "not answering") {
+		t.Errorf("502 body = %d %q, want the model id and that its unit is not answering", rec.Code, body)
+	}
+	for _, leak := range []string{addr, "dial", "connect", "villa-llama", "lookup"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("502 body %q leaks %q", body, leak)
+		}
+	}
+	if !strings.Contains(logged.String(), addr) {
+		t.Errorf("the underlying error was not logged: %q", logged.String())
 	}
 }
 
