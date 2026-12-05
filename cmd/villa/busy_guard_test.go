@@ -27,8 +27,8 @@ func busyResident(t *testing.T, v busyguard.Verdict, force bool) (code int, errO
 	f.diskUnits[unitName+".container"] = "resident"
 	f.active = map[string]bool{unitName + ".service": true}
 	d, rec := f.deps()
-	d.force = force
-	d.busy = func(_ config.VillaConfig, slot config.ResidentModel) busyguard.Verdict {
+	d.Tx.Force = force
+	d.Tx.BusySlot = func(_ config.VillaConfig, slot config.ResidentModel) busyguard.Verdict {
 		v.Model = slot.Model
 		return v
 	}
@@ -85,7 +85,7 @@ func TestResidentRmStoppedSlotIsNotProbed(t *testing.T) {
 	f := newResidentFixture()
 	f.cfg.Resident = []config.ResidentModel{{Model: testCandidate, Quant: "Q8", Ctx: 4096, Port: 8081}}
 	d, _ := f.deps()
-	d.busy = func(config.VillaConfig, config.ResidentModel) busyguard.Verdict {
+	d.Tx.BusySlot = func(config.VillaConfig, config.ResidentModel) busyguard.Verdict {
 		t.Error("a stopped slot must not be probed")
 		return busyguard.Verdict{}
 	}

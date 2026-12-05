@@ -47,14 +47,31 @@ var acquireStackLock = func() (*stacklock.Lock, error) {
 	return lockConfigDir(filepath.Dir(cfgPath))
 }
 
-// lockConfigDir takes the stack lock in dir, creating dir at SaveVilla's 0700 first:
-// before the first install it does not exist yet, and the lock is taken before the
-// config is ever written (#450).
+// tryStackLock is the non-blocking twin of acquireStackLock, the dashboard's binding of
+// the frame's lock: a change while another holds it fails at once with
+// stacklock.ErrBusy, which the dashboard answers 409, rather than hanging a request.
+// A package-level var for the same reason acquireStackLock is one.
+var tryStackLock = func() (*stacklock.Lock, error) {
+	cfgPath, err := config.Path()
+	if err != nil {
+		return nil, fmt.Errorf("resolve config path: %w", err)
+	}
+	return lockIn(filepath.Dir(cfgPath), stacklock.TryAcquire)
+}
+
+// lockConfigDir takes the stack lock in dir, blocking.
 func lockConfigDir(dir string) (*stacklock.Lock, error) {
+	return lockIn(dir, stacklock.Acquire)
+}
+
+// lockIn takes the stack lock in dir with acquire, creating dir at SaveVilla's 0700
+// first: before the first install it does not exist yet, and the lock is taken before
+// the config is ever written (#450).
+func lockIn(dir string, acquire func(path string) (*stacklock.Lock, error)) (*stacklock.Lock, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create the villa config directory: %w", err)
 	}
-	return stacklock.Acquire(filepath.Join(dir, stacklock.FileName))
+	return acquire(filepath.Join(dir, stacklock.FileName))
 }
 
 // liveTxDeps wires the swap transaction frame (ADR-0015) to the real host: the stack
