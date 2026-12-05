@@ -29,6 +29,7 @@ func TestEveryRenderedContainerHasAStatusRow(t *testing.T) {
 		ImageEnabled:     true,
 		ImageModel:       "z-image-turbo",
 		ToolServer:       true,
+		Gateway:          true,
 	}
 	for _, k := range subsystem.All {
 		if !subsystem.On(cfg, k) {

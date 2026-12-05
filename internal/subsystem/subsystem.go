@@ -92,6 +92,10 @@ const (
 	// villa-tools-recall, registered with Open WebUI (ADR-0042). It needs web search
 	// for the first unit and memory for the second, and owns no persistent state.
 	ToolServer
+	// Gateway is villa-gateway: one loopback /v1 endpoint that routes by the request's
+	// model to the primary and every resident slot (ADR-0049). It owns no persistent
+	// state: its routing table is rendered from config.
+	Gateway
 )
 
 // String renders the subsystem's name for messages and logs.
@@ -117,6 +121,8 @@ func (k Kind) String() string {
 		return "image generation"
 	case ToolServer:
 		return "tool server"
+	case Gateway:
+		return "gateway"
 	}
 	return "unknown"
 }
@@ -141,6 +147,8 @@ func (k Kind) ConfigKey() string {
 		return "image_enabled"
 	case ToolServer:
 		return "tool_server"
+	case Gateway:
+		return "gateway"
 	case Inference, Chat:
 		// DELIBERATE: an always-on subsystem has no config key, because there is no
 		// flag an operator could edit to change the answer. The empty string is the
@@ -160,7 +168,7 @@ func (k Kind) AlwaysOn() bool {
 	switch k {
 	case Inference, Chat:
 		return true
-	case Memory, WebSearch, Agent, CodingMode, Sandbox, Voice, Image, ToolServer:
+	case Memory, WebSearch, Agent, CodingMode, Sandbox, Voice, Image, ToolServer, Gateway:
 		return false
 	}
 	return false
@@ -236,7 +244,7 @@ func Stateful() []Kind {
 // on?" — a question whose honest answer never includes inference. Widening it would
 // have made status, doctor and install each report two subsystems nobody enabled,
 // silently, with no compile error to catch it. Every is the all-subsystems list.
-var All = []Kind{Memory, WebSearch, Agent, CodingMode, Sandbox, Voice, Image, ToolServer}
+var All = []Kind{Memory, WebSearch, Agent, CodingMode, Sandbox, Voice, Image, ToolServer, Gateway}
 
 // Every is every subsystem, optional and always-on alike, in stack order:
 // inference first because nothing runs without it, then chat, then the addons.
@@ -245,7 +253,7 @@ var All = []Kind{Memory, WebSearch, Agent, CodingMode, Sandbox, Voice, Image, To
 // ask which are enabled — the pin table keys its entries by this vocabulary. The
 // order here is presentation order and is deliberately NOT the iota order, which
 // exists only to keep stored values stable.
-var Every = []Kind{Inference, Chat, Memory, WebSearch, Agent, CodingMode, Sandbox, Voice, Image, ToolServer}
+var Every = []Kind{Inference, Chat, Memory, WebSearch, Agent, CodingMode, Sandbox, Voice, Image, ToolServer, Gateway}
 
 // On reports whether the named subsystem is enabled in this config.
 //
@@ -270,6 +278,8 @@ func On(cfg config.VillaConfig, k Kind) bool {
 		return cfg.ImageEnabled
 	case ToolServer:
 		return cfg.ToolServer
+	case Gateway:
+		return cfg.Gateway
 	case Inference, Chat:
 		// TRUE BY CONSTRUCTION, not a stub. Inference and chat have no config bool
 		// because `villa install` renders both units unconditionally: there is no
@@ -309,6 +319,10 @@ func ImageOn(cfg config.VillaConfig) bool { return On(cfg, Image) }
 // ToolServerOn reports whether villa's own tool server is enabled. It is the gate
 // alone: each unit also needs what it searches, which ToolWebOn and ToolRecallOn add.
 func ToolServerOn(cfg config.VillaConfig) bool { return On(cfg, ToolServer) }
+
+// GatewayOn reports whether villa-gateway renders (ADR-0049). The gate alone: the table
+// it routes always has the served model, so it needs no other subsystem.
+func GatewayOn(cfg config.VillaConfig) bool { return On(cfg, Gateway) }
 
 // ToolWebOn reports whether villa-tools-web renders. It is a DERIVED gate like
 // RerankOn: the unit searches through SearXNG and fetches through the web guard, so
