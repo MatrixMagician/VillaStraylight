@@ -135,8 +135,14 @@ func fit(d Deps, target config.VillaConfig) string {
 		}
 		candidate := residentset.Slot{Model: r.Model, Quant: r.Quant, Ctx: r.Ctx, Port: r.Port, Unit: unit + ".service", Bytes: bytes}
 		if _, refusal := residentset.Admit(set, candidate, policy); refusal.Reason != "" {
+			remediation := refusal.Remediation
+			if refusal.Reason == residentset.ReasonEvictionDisallowed {
+				// A layout is applied with eviction off, so the admission text's own
+				// "retry with eviction allowed" names an option the operator does not have.
+				remediation = "remove a slot from the layout, or save one with smaller models"
+			}
 			return fmt.Sprintf("resident %s (%s) needs %s, and %s is free beside the models before it — %s",
-				r.Model, refusal.Reason, gibs(bytes), gibs(residentset.Free(set, policy)), refusal.Remediation)
+				r.Model, refusal.Reason, gibs(bytes), gibs(residentset.Free(set, policy)), remediation)
 		}
 		set.Slots = append(set.Slots, candidate)
 	}
