@@ -1,0 +1,118 @@
+package main
+
+import (
+	"errors"
+	"io/fs"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/MatrixMagician/VillaStraylight/internal/skill"
+)
+
+// fakeSkillDeps is an in-memory skills directory and skills.json.
+func fakeSkillDeps(trees map[string]fs.FS) (*skillDeps, *skill.State) {
+	var saved skill.State
+	var names []string
+	for n := range trees {
+		names = append(names, n)
+	}
+	return &skillDeps{
+		load: func() (skill.State, error) { return saved, nil },
+		save: func(s skill.State) error { saved = s; return nil },
+		list: skill.ListDeps{
+			Names: func() ([]string, error) { return names, nil },
+			Open: func(n string) (fs.FS, error) {
+				if t, ok := trees[n]; ok {
+					return t, nil
+				}
+				return nil, errors.New("no such skill directory")
+			},
+		},
+		now: func() time.Time { return time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC) },
+	}, &saved
+}
+
+func skillTree(name, body string) fstest.MapFS {
+	return fstest.MapFS{
+		"SKILL.md":   &fstest.MapFile{Data: []byte("---\nname: " + name + "\ndescription: d\n---\n" + body), Mode: 0o644},
+		"scripts/go": &fstest.MapFile{Data: []byte("#!/bin/sh\n"), Mode: 0o755},
+	}
+}
+
+// TestSkillApproveRecordsTheHashAndPrintsWhatItCovers guards ADR-0051's approve
+// verb: it prints the file list and the hash it recorded, and skills.json then
+// holds that hash for the name.
+func TestSkillApproveRecordsTheHashAndPrintsWhatItCovers(t *testing.T) {
+	d, saved := fakeSkillDeps(map[string]fs.FS{"notes": skillTree("notes", "v1")})
+	cmd, out, errOut := lifecycleTestCmd()
+
+	if code := runSkillApprove(cmd, "notes", d); code != exitPass {
+		t.Fatalf("exit = %d, stderr %q", code, errOut.String())
+	}
+	rec, ok := saved.Get("notes")
+	if !ok || len(rec.SHA256) != 64 || rec.ApprovedAt != "2026-12-05T10:00:00Z" {
+		t.Fatalf("recorded %+v, %v", rec, ok)
+	}
+	for _, want := range []string{"SKILL.md", "scripts/go", "executable", rec.SHA256} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output does not show %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// TestSkillApproveRefusesAndRecordsNothing guards the refusal path: a skill with a
+// symlink exits blocked, names the path on stderr and leaves skills.json empty.
+func TestSkillApproveRefusesAndRecordsNothing(t *testing.T) {
+	tree := skillTree("notes", "v1")
+	tree["scripts/link"] = &fstest.MapFile{Mode: fs.ModeSymlink | 0o777}
+	d, saved := fakeSkillDeps(map[string]fs.FS{"notes": tree})
+	cmd, _, errOut := lifecycleTestCmd()
+
+	if code := runSkillApprove(cmd, "notes", d); code != exitBlocked {
+		t.Fatalf("exit = %d, want %d", code, exitBlocked)
+	}
+	if !strings.Contains(errOut.String(), "scripts/link") {
+		t.Errorf("stderr %q does not name the symlink", errOut.String())
+	}
+	if len(saved.Skills) != 0 {
+		t.Errorf("a refused skill was recorded: %+v", saved.Skills)
+	}
+	if code := runSkillApprove(cmd, "ghost", d); code != exitBlocked {
+		t.Errorf("approving a name with no directory exited %d", code)
+	}
+}
+
+// TestSkillLsShowsApprovedChangedAndUnapproved guards ls: each directory with its
+// state, and the command that resolves a changed or unapproved one.
+func TestSkillLsShowsApprovedChangedAndUnapproved(t *testing.T) {
+	d, saved := fakeSkillDeps(map[string]fs.FS{"notes": skillTree("notes", "v1"), "other": skillTree("other", "v1")})
+	cmd, _, _ := lifecycleTestCmd()
+	for _, n := range []string{"notes", "other"} {
+		if code := runSkillApprove(cmd, n, d); code != exitPass {
+			t.Fatalf("approve %s: %d", n, code)
+		}
+	}
+	trees := map[string]fs.FS{"notes": skillTree("notes", "v1"), "other": skillTree("other", "EDITED"), "new": skillTree("new", "v1")}
+	d.list.Names = func() ([]string, error) { return []string{"new", "notes", "other"}, nil }
+	d.list.Open = func(n string) (fs.FS, error) { return trees[n], nil }
+	_ = saved
+
+	lsCmd, out, _ := lifecycleTestCmd()
+	if code := runSkillLs(lsCmd, d); code != exitPass {
+		t.Fatalf("ls exit = %d", code)
+	}
+	got := out.String()
+	for _, want := range []string{"notes", "approved", "other", "changed", "new", "unapproved", "villa skill approve"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ls output lacks %q:\n%s", want, got)
+		}
+	}
+
+	empty, _ := fakeSkillDeps(nil)
+	emptyCmd, emptyOut, _ := lifecycleTestCmd()
+	if code := runSkillLs(emptyCmd, empty); code != exitPass || !strings.Contains(emptyOut.String(), "no skills") {
+		t.Errorf("empty ls: exit %d, %q", code, emptyOut.String())
+	}
+}
