@@ -10,6 +10,7 @@ package main
 // takes the stack lock.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -190,17 +191,35 @@ func newSkillLs() *cobra.Command {
 		Long: "Show each directory under the skills directory as approved, changed since approval, " +
 			"refused (approve would reject it, with the reason), " +
 			"unapproved or unreadable, and each approval whose directory is gone. Only an approved skill " +
-			"is mounted into a task.",
+			"is mounted into a task. --json emits the same rows as a schema-versioned document.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			os.Exit(runSkillLs(cmd, liveSkillDeps()))
+			os.Exit(runSkillLs(cmd, jsonOut, liveSkillDeps()))
 			return nil
 		},
 	}
 }
 
+// skillLsSchema is `villa skill ls --json`'s own version, frozen by
+// testdata/skill-ls.golden.json. Evolve append-only and bump it.
+const skillLsSchema = 1
+
+// skillLsJSON is the --json document: the same rows the table prints.
+type skillLsJSON struct {
+	SchemaVersion int          `json:"schema_version"`
+	Skills        []skillLsRow `json:"skills"`
+}
+
+// skillLsRow is one directory or approval. Reason is the cause of an unreadable or
+// refused verdict and is absent otherwise.
+type skillLsRow struct {
+	Name    string `json:"name"`
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason,omitempty"`
+}
+
 // runSkillLs RETURNS the exit code (no os.Exit) so tests assert output and code.
-func runSkillLs(cmd *cobra.Command, d *skillDeps) int {
+func runSkillLs(cmd *cobra.Command, asJSON bool, d *skillDeps) int {
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 	st, err := d.load()
 	if err != nil {
@@ -211,6 +230,19 @@ func runSkillLs(cmd *cobra.Command, d *skillDeps) int {
 	if err != nil {
 		fmt.Fprintf(errOut, "skill ls: %v\n", err)
 		return exitBlocked
+	}
+	if asJSON {
+		doc := skillLsJSON{SchemaVersion: skillLsSchema, Skills: []skillLsRow{}}
+		for _, r := range rows {
+			doc.Skills = append(doc.Skills, skillLsRow{Name: r.Name, Verdict: string(r.Verdict), Reason: r.Err})
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(doc); err != nil {
+			fmt.Fprintf(errOut, "skill ls: encode: %v\n", err)
+			return exitBlocked
+		}
+		return exitPass
 	}
 	if len(rows) == 0 {
 		fmt.Fprintln(out, "no skills")

@@ -100,7 +100,7 @@ func TestSkillLsShowsApprovedChangedAndUnapproved(t *testing.T) {
 	_ = saved
 
 	lsCmd, out, _ := lifecycleTestCmd()
-	if code := runSkillLs(lsCmd, d); code != exitPass {
+	if code := runSkillLs(lsCmd, false, d); code != exitPass {
 		t.Fatalf("ls exit = %d", code)
 	}
 	got := out.String()
@@ -112,7 +112,7 @@ func TestSkillLsShowsApprovedChangedAndUnapproved(t *testing.T) {
 
 	empty, _ := fakeSkillDeps(nil)
 	emptyCmd, emptyOut, _ := lifecycleTestCmd()
-	if code := runSkillLs(emptyCmd, empty); code != exitPass || !strings.Contains(emptyOut.String(), "no skills") {
+	if code := runSkillLs(emptyCmd, false, empty); code != exitPass || !strings.Contains(emptyOut.String(), "no skills") {
 		t.Errorf("empty ls: exit %d, %q", code, emptyOut.String())
 	}
 }
@@ -157,7 +157,7 @@ func TestSkillRevokeWithdrawsAnApprovalAndSaysWhat(t *testing.T) {
 func TestSkillLsDoesNotOfferToApproveWhatApproveRefuses(t *testing.T) {
 	d, _ := fakeSkillDeps(map[string]fs.FS{"jq": skillTree("jq", "v1"), "fresh": skillTree("fresh", "v1")})
 	cmd, out, _ := lifecycleTestCmd()
-	if code := runSkillLs(cmd, d); code != exitPass {
+	if code := runSkillLs(cmd, false, d); code != exitPass {
 		t.Fatalf("exit = %d", code)
 	}
 	var jqLine string
@@ -171,5 +171,30 @@ func TestSkillLsDoesNotOfferToApproveWhatApproveRefuses(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "villa skill approve fresh") {
 		t.Errorf("a valid unapproved skill lost its suggestion:\n%s", out.String())
+	}
+}
+
+// TestSkillLsJSONGolden freezes `villa skill ls --json` (schema 1): every verdict,
+// the reason only where there is one, and an empty list as [] rather than null.
+// --json is a persistent root flag, so ls accepts it and must honor it.
+func TestSkillLsJSONGolden(t *testing.T) {
+	d, _ := fakeSkillDeps(map[string]fs.FS{"notes": skillTree("notes", "v1"), "other": skillTree("other", "v1"), "jq": skillTree("jq", "v1"), "fresh": skillTree("fresh", "v1")})
+	cmd, _, _ := lifecycleTestCmd()
+	runSkillApprove(cmd, "notes", d)
+	runSkillApprove(cmd, "other", d)
+	d.list.Names = func() ([]string, error) { return []string{"fresh", "jq", "notes", "other"}, nil }
+	edited := map[string]fs.FS{"notes": skillTree("notes", "v1"), "other": skillTree("other", "EDITED"), "jq": skillTree("jq", "v1"), "fresh": skillTree("fresh", "v1")}
+	d.list.Open = func(n string) (fs.FS, error) { return edited[n], nil }
+
+	lsCmd, out, errOut := lifecycleTestCmd()
+	if code := runSkillLs(lsCmd, true, d); code != exitPass {
+		t.Fatalf("exit = %d, stderr %q", code, errOut.String())
+	}
+	assertGolden(t, "skill-ls.golden.json", out.Bytes())
+
+	empty, _ := fakeSkillDeps(nil)
+	emptyCmd, emptyOut, _ := lifecycleTestCmd()
+	if code := runSkillLs(emptyCmd, true, empty); code != exitPass || !strings.Contains(emptyOut.String(), `"skills": []`) {
+		t.Errorf("empty --json: exit %d, %q", code, emptyOut.String())
 	}
 }
