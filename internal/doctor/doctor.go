@@ -1062,7 +1062,7 @@ func healthFinding(s status.ServiceStatus) Finding {
 	}
 	// villa-gateway has no /health: its liveness probe passes on the 401 it answers an
 	// unauthenticated request with, so the finding says that and not a /health 200.
-	gateway := s.Service == orchestrate.GatewayContainerUnitName()+".service"
+	gateway := s.Service == strings.TrimSuffix(orchestrate.GatewayContainerUnitName(), ".container")+".service"
 	switch s.Health {
 	case status.HealthReady:
 		f.Status = statusPass
