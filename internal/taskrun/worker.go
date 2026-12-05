@@ -91,7 +91,15 @@ func (r *Runner) run(a *active) {
 		j.finish(taskstore.Refused, "refused: load config: "+err.Error())
 		return
 	}
-	args, err := r.d.RenderArgs(cfg, j.t.Workspace, j.t.ID)
+	staging, err := r.stageSkills(j.t.ID)
+	if err != nil {
+		j.finish(taskstore.Refused, "refused: could not stage the approved skills: "+err.Error())
+		return
+	}
+	for _, s := range staging.Skipped {
+		j.narrate("skill not mounted: " + s)
+	}
+	args, err := r.d.RenderArgs(cfg, j.t.Workspace, j.t.ID, staging.Dir)
 	if err != nil {
 		j.finish(taskstore.Refused, "refused: "+err.Error())
 		return
@@ -100,6 +108,12 @@ func (r *Runner) run(a *active) {
 	if err != nil {
 		j.finish(taskstore.Refused, "refused: the sandbox could not start: "+err.Error())
 		return
+	}
+	// What the task was given is recorded only once the sandbox exists, so a
+	// refusal before launch never claims a skill it did not mount.
+	j.t.Skills = staging.Mounted
+	for _, s := range staging.Mounted {
+		j.narrate("skill mounted: " + s.Name + " (sha256 " + s.SHA256 + ")")
 	}
 
 	if !j.awaitReady(b) {
@@ -463,6 +477,7 @@ func (j *job) transition(to taskstore.State, extra func(*taskstore.Task)) {
 		t.Grounding = j.t.Grounding
 		t.Observations = j.t.Observations
 		t.Research = j.t.Research
+		t.Skills = j.t.Skills
 		if extra != nil {
 			extra(t)
 		}
@@ -490,6 +505,7 @@ func (j *job) finish(to taskstore.State, text string) {
 		t.Grounding = j.t.Grounding
 		t.Observations = j.t.Observations
 		t.Research = j.t.Research
+		t.Skills = j.t.Skills
 		t.FinishedAt = finished
 	})
 	if err != nil {

@@ -79,24 +79,33 @@ func liveSkillListDeps() skill.ListDeps {
 	}
 }
 
-// liveOpenSkill opens one skill directory as a filesystem rooted at it.
+// liveOpenSkill opens one skill directory under the real skills directory.
 func liveOpenSkill(name string) (fs.FS, error) {
 	dir, err := config.SkillsDir()
 	if err != nil {
 		return nil, err
 	}
-	if name == "" || name != filepath.Base(name) {
-		return nil, fmt.Errorf("%q is not a skill directory name", name)
+	return liveOpenSkillAt(dir)(name)
+}
+
+// liveOpenSkillAt opens one skill directory under dir as a filesystem rooted at
+// it, refusing a name that is not a single path element and a root that is a
+// symlink or not a directory.
+func liveOpenSkillAt(dir string) func(string) (fs.FS, error) {
+	return func(name string) (fs.FS, error) {
+		if name == "" || name != filepath.Base(name) {
+			return nil, fmt.Errorf("%q is not a skill directory name", name)
+		}
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%s is not a directory (a skill directory must not be a symlink)", path)
+		}
+		return os.DirFS(path), nil
 	}
-	path := filepath.Join(dir, name)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory (a skill directory must not be a symlink)", path)
-	}
-	return os.DirFS(path), nil
 }
 
 // newSkill builds the `villa skill` noun.

@@ -19,10 +19,10 @@ import (
 
 // schemaVersion is the task record's own self-version. New fields append above
 // Schema, which stays last, and every append bumps it (2: observations,
-// ADR-0047; 3: taint, ADR-0040; 4: kind and research, ADR-0045). Every write
-// stamps it, because the bytes written are always the current shape, a
-// pre-upgrade record rewritten by Recover included.
-const schemaVersion = 4
+// ADR-0047; 3: taint, ADR-0040; 4: kind and research, ADR-0045; 5: skills,
+// ADR-0051). Every write stamps it, because the bytes written are always the
+// current shape, a pre-upgrade record rewritten by Recover included.
+const schemaVersion = 5
 
 // listSchemaVersion is the list view's own version. It is separate from the
 // record's because the list does not grow with every record field: it stayed 1
@@ -64,7 +64,17 @@ type Task struct {
 	Kind Kind `json:"kind,omitempty"`
 	// Research is the research task's own data, nil for every other kind.
 	Research *Research `json:"research,omitempty"`
-	Schema   int       `json:"schema"`
+	// Skills lists the approved skills the task was given (ADR-0051): each one's
+	// name and the sha256 villa read over the staged bytes it mounted. Omitted
+	// when the task mounted none, so a record from before the field is unchanged.
+	Skills []SkillRef `json:"skills,omitempty"`
+	Schema int        `json:"schema"`
+}
+
+// SkillRef is one skill a task mounted.
+type SkillRef struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
 }
 
 // Kind is the sort of work a task is (ADR-0045). The zero value is the
@@ -307,6 +317,13 @@ func New(root string) Store {
 
 func (s Store) tasksDir() string            { return filepath.Join(s.root, "tasks") }
 func (s Store) recordPath(id string) string { return filepath.Join(s.tasksDir(), id+".json") }
+
+// SkillsDir is where a task's staged copy of its approved skills lives, beside the
+// task record and its log (ADR-0051): the text the task was given, kept the way the
+// log is. Store never creates or removes it.
+func (s Store) SkillsDir(id string) string {
+	return filepath.Join(s.tasksDir(), id+".skills")
+}
 
 // ErrNotFound reports a task id with no record on disk.
 var ErrNotFound = errors.New("taskstore: task not found")

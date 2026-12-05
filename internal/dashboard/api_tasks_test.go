@@ -111,7 +111,7 @@ func newTestRunner(t *testing.T, fx *taskFixture) *taskrun.Runner {
 			}
 		},
 		KillByName: func(string) error { return nil },
-		RenderArgs: func(_ config.VillaConfig, ws, id string) ([]string, error) { return []string{"run", ws, id}, nil },
+		RenderArgs: func(_ config.VillaConfig, ws, id, _ string) ([]string, error) { return []string{"run", ws, id}, nil },
 		Registered: func(_ config.VillaConfig, path string) (string, bool) { return path, path == fx.ws },
 		ToolsOn:    func(config.VillaConfig) bool { return fx.toolsOn },
 		// The research route tests submit and read the record; the scripted web
