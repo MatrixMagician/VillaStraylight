@@ -1050,13 +1050,22 @@ func healthFinding(s status.ServiceStatus) Finding {
 		Tier:       tierWarn,
 		Provenance: "status.Report.Services[].Health",
 	}
+	// villa-gateway has no /health: its liveness probe passes on the 401 it answers an
+	// unauthenticated request with, so the finding says that and not a /health 200.
+	gateway := s.Service == orchestrate.GatewayContainerUnitName()+".service"
 	switch s.Health {
 	case status.HealthReady:
 		f.Status = statusPass
 		f.Detail = "/health is ready (200)"
+		if gateway {
+			f.Detail = "answered and refused an unauthenticated request (it has no /health; that refusal is what up means)"
+		}
 	case status.HealthDown:
 		f.Status = statusWarn
 		f.Detail = "/health is unreachable — the service is not running"
+		if gateway {
+			f.Detail = "did not answer a request (it has no /health) — the service is not running"
+		}
 		f.Remediation = "run `villa up` if the stack is stopped; otherwise check `villa status` / `villa logs`"
 	default: // loading / unknown
 		f.Status = statusWarn

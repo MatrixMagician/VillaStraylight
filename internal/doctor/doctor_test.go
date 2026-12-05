@@ -2193,3 +2193,26 @@ func TestHealthyResidentSlotIsAPassFinding(t *testing.T) {
 		}
 	}
 }
+
+// TestGatewayHealthFindingSaysWhatWasObserved: villa-gateway has no /health, and its
+// liveness probe passes on the 401 it answers an unauthenticated request with. A ready
+// finding must say that, not "/health is ready (200)", which the probe never observed;
+// a down or unknown gateway keeps the generic typed-Unknown wording.
+func TestGatewayHealthFindingSaysWhatWasObserved(t *testing.T) {
+	svc := orchestrate.GatewayContainerUnitName() + ".service"
+	f := healthFinding(status.ServiceStatus{Service: svc, Health: status.HealthReady})
+	if f.Status != statusPass {
+		t.Fatalf("ready gateway: status = %s, want PASS", f.Status)
+	}
+	if strings.Contains(f.Detail, "/health") || strings.Contains(f.Detail, "200") {
+		t.Errorf("detail %q claims a /health 200 the gateway never answered", f.Detail)
+	}
+	if !strings.Contains(f.Detail, "refused an unauthenticated request") {
+		t.Errorf("detail %q does not say what the probe observed", f.Detail)
+	}
+	for _, h := range []status.HealthState{status.HealthDown, status.HealthUnknown, status.HealthLoading} {
+		if got := healthFinding(status.ServiceStatus{Service: svc, Health: h}); got.Status != statusWarn {
+			t.Errorf("gateway health %q: status = %s, want WARN", h, got.Status)
+		}
+	}
+}
