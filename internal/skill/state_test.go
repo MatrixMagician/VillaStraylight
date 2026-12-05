@@ -146,3 +146,30 @@ func TestRevokeRemovesOneApprovalAndReportsAnUnknownName(t *testing.T) {
 		t.Error("Revoke found an approval it already removed")
 	}
 }
+
+// TestStatusesRefusesWhatApproveWouldRefuse guards `villa skill ls` and doctor
+// against suggesting an approval that cannot succeed: a directory whose name
+// approve rejects, or an unapproved one whose tree it rejects, is refused with
+// the reason, while an unreadable one stays the typed-Unknown.
+func TestStatusesRefusesWhatApproveWouldRefuse(t *testing.T) {
+	linked := goodSkill("linked")
+	linked["ref.txt"] = &fstest.MapFile{Mode: fs.ModeSymlink | 0o777}
+	wrong := goodSkill("other-name")
+	h := fakeHost{
+		trees: map[string]fs.FS{"jq": goodSkill("jq"), "Bad_Name": goodSkill("Bad_Name"), "linked": linked, "wrong": wrong, "fresh": goodSkill("fresh")},
+		names: []string{"Bad_Name", "fresh", "jq", "linked", "locked", "wrong"},
+	}
+	got, err := Statuses(h.deps(), State{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Verdict{"Bad_Name": Refused, "fresh": Unapproved, "jq": Refused, "linked": Refused, "locked": Unreadable, "wrong": Refused}
+	for _, s := range got {
+		if want[s.Name] != s.Verdict {
+			t.Errorf("%s = %s, want %s", s.Name, s.Verdict, want[s.Name])
+		}
+		if s.Verdict == Refused && s.Err == "" {
+			t.Errorf("%s: a refused skill carries no reason", s.Name)
+		}
+	}
+}

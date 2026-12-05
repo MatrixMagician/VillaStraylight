@@ -151,3 +151,25 @@ func TestSkillRevokeWithdrawsAnApprovalAndSaysWhat(t *testing.T) {
 		t.Errorf("stderr %q, skills %+v: want a refusal that names the missing approval and writes nothing", nopeErr.String(), saved.Skills)
 	}
 }
+
+// TestSkillLsDoesNotOfferToApproveWhatApproveRefuses guards ls: a directory named
+// jq is listed as refused with the reason and no suggested command.
+func TestSkillLsDoesNotOfferToApproveWhatApproveRefuses(t *testing.T) {
+	d, _ := fakeSkillDeps(map[string]fs.FS{"jq": skillTree("jq", "v1"), "fresh": skillTree("fresh", "v1")})
+	cmd, out, _ := lifecycleTestCmd()
+	if code := runSkillLs(cmd, d); code != exitPass {
+		t.Fatalf("exit = %d", code)
+	}
+	var jqLine string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(l, "jq") {
+			jqLine = l
+		}
+	}
+	if !strings.Contains(jqLine, "refused") || !strings.Contains(jqLine, "embedded") || strings.Contains(jqLine, "villa skill approve") {
+		t.Errorf("jq line = %q, want refused with the reason and no approve suggestion", jqLine)
+	}
+	if !strings.Contains(out.String(), "villa skill approve fresh") {
+		t.Errorf("a valid unapproved skill lost its suggestion:\n%s", out.String())
+	}
+}

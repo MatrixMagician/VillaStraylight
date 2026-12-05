@@ -5,6 +5,7 @@ package skill
 // approvals, so a lost or corrupt file mounts nothing rather than everything.
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
@@ -105,6 +106,10 @@ const (
 	Unapproved Verdict = "unapproved"
 	// Missing is an approval whose directory is gone.
 	Missing Verdict = "missing"
+	// Refused is a directory `villa skill approve` would refuse, by name or, when
+	// nothing is approved under it, by content. It is not mounted and ls offers
+	// no approval for it; Err is the reason.
+	Refused Verdict = "refused"
 	// Unreadable is a directory villa could not read, the typed-Unknown: it is
 	// not mounted and not called changed.
 	Unreadable Verdict = "unreadable"
@@ -114,7 +119,7 @@ const (
 type Status struct {
 	Name    string
 	Verdict Verdict
-	// Err is the cause of an Unreadable verdict.
+	// Err is the cause of an Unreadable or Refused verdict.
 	Err string
 }
 
@@ -139,10 +144,24 @@ func Statuses(d ListDeps, st State) ([]Status, error) {
 	for _, n := range names {
 		s := Status{Name: n}
 		rec, approved := st.Get(n)
+		if err := ValidName(n); err != nil {
+			s.Verdict, s.Err = Refused, err.Error()
+			out = append(out, s)
+			continue
+		}
 		fsys, err := d.Open(n)
 		var tr Tree
-		if err == nil {
+		if err == nil && approved {
 			tr, err = HashTree(fsys)
+		} else if err == nil {
+			// Never approved: ask approve's own question, so ls never offers a
+			// command that would refuse. A permission error stays Unknown.
+			tr, err = Check(n, fsys)
+			if err != nil && !errors.Is(err, fs.ErrPermission) {
+				s.Verdict, s.Err = Refused, err.Error()
+				out = append(out, s)
+				continue
+			}
 		}
 		switch {
 		case err != nil:

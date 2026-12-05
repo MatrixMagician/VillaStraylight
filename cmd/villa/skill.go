@@ -188,6 +188,7 @@ func newSkillLs() *cobra.Command {
 		Use:   "ls",
 		Short: "List skill directories and whether each is approved",
 		Long: "Show each directory under the skills directory as approved, changed since approval, " +
+			"refused (approve would reject it, with the reason), " +
 			"unapproved or unreadable, and each approval whose directory is gone. Only an approved skill " +
 			"is mounted into a task.",
 		Args: cobra.NoArgs,
@@ -224,6 +225,8 @@ func runSkillLs(cmd *cobra.Command, d *skillDeps) int {
 			line += "  (no directory under the skills directory)"
 		case skill.Unreadable:
 			line += "  (" + r.Err + ")"
+		case skill.Refused:
+			line += "  (cannot be approved: " + r.Err + ")"
 		}
 		fmt.Fprintln(out, line)
 	}
