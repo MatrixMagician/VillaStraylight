@@ -80,7 +80,7 @@ func TestBackendFor(t *testing.T) {
 			if b.Name() != wantName {
 				t.Errorf("BackendFor(%q).Name() = %q, want %q", name, b.Name(), wantName)
 			}
-			if !strings.Contains(b.Image(), "rocm-10.0@sha256:5fcbd4a8") || !digestRe.MatchString(b.Image()) {
+			if !strings.Contains(b.Image(), "rocm-10.0@sha256:7f6a1a4a") || !digestRe.MatchString(b.Image()) {
 				t.Errorf("BackendFor(%q).Image() = %q, want the digest-pinned rocm-10.0 image", name, b.Image())
 			}
 		})
