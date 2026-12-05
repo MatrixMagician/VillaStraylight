@@ -10,11 +10,12 @@ package main
 // orchestrate.ResidentUnitName. This file resolves inputs, sequences effects, and
 // renders — it re-derives none of the three.
 //
-// add and rm are stack-mutating, so both run under the internal/install transaction
-// (CapturePrior → Mutations → Rollback) the swap cores and install already share: the
-// capture is taken before the config save, every later effect is recorded, and any
-// failure restores the config AND the unit files verbatim. A restore that itself
-// failed is reported as incomplete rather than as a clean rollback.
+// add and rm are stack-mutating, so each is a Change run in the swap transaction frame
+// (stackapply.Transact, ADR-0015, ADR-0050), the one every swap runs in: it holds the
+// stack lock, captures, saves, applies, starts an added slot or stops and removes a
+// dropped one, proves the served unit and every slot it started, and on any failure
+// restores the config and the unit files verbatim. A restore that itself failed is
+// reported as incomplete rather than as a clean rollback.
 
 import (
 	"context"
@@ -25,7 +26,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,12 +35,12 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
-	"github.com/MatrixMagician/VillaStraylight/internal/install"
 	"github.com/MatrixMagician/VillaStraylight/internal/openwebui"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/recommend"
 	"github.com/MatrixMagician/VillaStraylight/internal/residentset"
 	"github.com/MatrixMagician/VillaStraylight/internal/stackapply"
+	"github.com/MatrixMagician/VillaStraylight/internal/stacklock"
 )
 
 // residentPortBase is the lowest host loopback port a resident slot may claim. The
@@ -57,11 +57,13 @@ const residentPortCeiling = 65535
 const residentListSchemaVersion = 1
 
 // residentDeps is the injectable seam set the three resident verbs drive. Every host
-// effect — config, catalog, memory probe, weight download, unit render/write, systemd
-// — is a func field, so model_resident_test.go exercises all three off-hardware.
+// effect — config, catalog, memory probe, weight download, the transaction frame,
+// systemd — is a func field, so model_resident_test.go exercises all three
+// off-hardware.
 type residentDeps struct {
-	loadConfig     func() (config.VillaConfig, error)
-	saveConfig     func(config.VillaConfig) error
+	// Tx is the swap transaction frame add and rm run in. ls reads the config through
+	// its LoadConfig.
+	Tx             stackapply.TxDeps
 	resolveCatalog func(id string) (catalog.Model, bool)
 	// fit returns the recommend fit math for m at ctx (ctx 0 = the catalog default).
 	// It is the ONLY footprint estimator these verbs use.
@@ -70,15 +72,8 @@ type residentDeps struct {
 	primaryPort  func() int
 	isDownloaded func(m catalog.Model) bool
 	pull         func(m catalog.Model) error
-	// stack renders, writes and reloads the unit files (ADR-0013).
-	stack        stackapply.Deps
-	readUnit     func(dir, name string) (string, bool)
-	removeUnit   func(dir, name string) error
-	daemonReload func() error
-	start        func(service string) error
-	stop         func(service string) error
-	restart      func(service string) error
-	isActive     func(service string) (string, error)
+	// isActive reads a unit's state for ls and for the chat-UI reconcile.
+	isActive func(service string) (string, error)
 	// syncEndpoints reconciles Open WebUI's STORED connection list to want.
 	// Rendering the env var is not enough on an existing install: Open WebUI reads
 	// OPENAI_API_BASE_URLS from the environment only on first launch and serves it
@@ -91,11 +86,6 @@ type residentDeps struct {
 	// while it comes back, so a single attempt reports a failure that is really just
 	// a race. Zero in tests.
 	syncRetryDelay time.Duration
-	// busy reads one resident slot's /slots through the inference client (#461). nil
-	// skips the busy guard (tests of the other verbs).
-	busy func(cfg config.VillaConfig, slot config.ResidentModel) busyguard.Verdict
-	// force is `rm --force`: stop a slot that is mid-request anyway.
-	force bool
 }
 
 // owuiSyncTimeout bounds the chat-UI reconcile. It runs right after a restart, so it
@@ -124,22 +114,6 @@ type residentEntry struct {
 type residentListReport struct {
 	Slots         []residentEntry `json:"slots"`
 	SchemaVersion int             `json:"schema_version"`
-}
-
-// residentChange is what a mutating resident verb wants done, as data rather than as
-// two near-identical effect sequences. add and rm differ only in which unit is started
-// and which is orphaned, so both build one of these and hand it to a single applier.
-type residentChange struct {
-	// verb prefixes every message this change emits.
-	verb string
-	// prior is the config as it was; next is the config to persist.
-	prior, next config.VillaConfig
-	// startUnit is the .container filename whose service to start after the reload
-	// (add). Empty for rm.
-	startUnit string
-	// orphan is the .container filename the change leaves unrendered, to be stopped
-	// and deleted (rm). Empty for add.
-	orphan string
 }
 
 // newModelResident builds the `villa model resident` noun and its three subcommands.
@@ -176,19 +150,25 @@ func newModelResidentLs() *cobra.Command {
 
 // newModelResidentAdd builds `villa model resident add <model-id>`.
 func newModelResidentAdd() *cobra.Command {
-	return &cobra.Command{
+	var force bool
+	cmd := &cobra.Command{
 		Use:   "add <model-id>",
-		Short: "Admit a model into the resident set: fit-guard, auto-pull, persist, start",
+		Short: "Admit a model into the resident set: fit-guard, auto-pull, persist, start, prove",
 		Long: "Resolve <model-id> through the catalog, REFUSE it when the resident set plus the candidate " +
 			"would not fit the usable memory envelope, allocate the lowest free loopback port, auto-pull its " +
 			"weights if absent, persist the slot to config.toml BEFORE any unit work, then regenerate the " +
-			"units and start the new one. Transactional: any failure after the first mutation is rolled back.",
+			"units, start the new one and prove it and the primary resident on the GPU. Transactional: any " +
+			"failure after the first mutation is rolled back.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			os.Exit(runResidentAdd(cmd, args[0], liveResidentDeps(cmdContext(cmd))))
+			d := liveResidentDeps(cmdContext(cmd))
+			d.Tx.Force = force
+			os.Exit(runResidentAdd(cmd, args[0], d))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&force, "force", false, "restart the primary even if it is mid-request (the request is cut)")
+	return cmd
 }
 
 // newModelResidentRm builds `villa model resident rm <model-id>`.
@@ -203,12 +183,12 @@ func newModelResidentRm() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			d := liveResidentDeps(cmdContext(cmd))
-			d.force = force
+			d.Tx.Force = force
 			os.Exit(runResidentRm(cmd, args[0], d))
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "stop the slot even if it is mid-request (the request is cut)")
+	cmd.Flags().BoolVar(&force, "force", false, "stop the slot and restart the primary even if mid-request (the request is cut)")
 	return cmd
 }
 
@@ -217,7 +197,7 @@ func newModelResidentRm() *cobra.Command {
 func runResidentLs(cmd *cobra.Command, asJSON bool, d *residentDeps) int {
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 
-	cfg, err := d.loadConfig()
+	cfg, err := d.Tx.LoadConfig()
 	if err != nil {
 		fmt.Fprintf(errOut, "model resident ls: load config: %v\n", err)
 		return exitBlocked
@@ -287,8 +267,12 @@ const (
 	// resRefused: a refusal that wrote nothing — admission, the primary, a model
 	// that is not a slot, or one that could not be sized.
 	resRefused
-	// resBusy: a remove of a slot that is mid-request; nothing was stopped.
+	// resBusy: a unit the change would stop or restart is mid-request; nothing was
+	// written.
 	resBusy
+	// resConflict: another stack change holds the lock (the dashboard's non-blocking
+	// acquire); nothing ran.
+	resConflict
 	// resFailed: a step failed after the change began; the rollback's report is
 	// on errOut.
 	resFailed
@@ -326,46 +310,97 @@ func residentFailer(errOut io.Writer, verb, model string) func(kind residentKind
 	}
 }
 
-// runResidentAdd admits a candidate and RETURNS the exit code. Everything up to and
-// including the admission decision is side-effect free, so an unknown id, an
-// unresolvable slot, or a Refusal leaves config and units untouched.
+// runResidentAdd admits a candidate and RETURNS the exit code. The frame holds the
+// stack lock (ADR-0010) from the config read to the last restart.
 func runResidentAdd(cmd *cobra.Command, id string, d *residentDeps) int {
-	// A read-modify-write of config.toml and the units: hold the stack lock
-	// (ADR-0010) from the first config read to the last restart.
-	lock, err := acquireStackLock()
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "model resident add: %v\n", err)
-		return exitBlocked
-	}
-	defer func() { _ = lock.Release() }()
-
 	return d.add(cmd.OutOrStdout(), cmd.ErrOrStderr(), id).code()
 }
 
-// add is `villa model resident add` with the stack lock already held by the caller:
-// the CLI verb and the dashboard's POST both run it.
+// add is `villa model resident add`, which the CLI verb and the dashboard's POST both
+// run. Everything up to and including the admission decision is side-effect free, so
+// an unknown id, an unresolvable slot, or a refusal stops the Change before the frame
+// captures or writes anything.
 func (d *residentDeps) add(out, errOut io.Writer, id string) residentResult {
-	fail := residentFailer(errOut, "model resident add", id)
-
-	cfg, err := d.loadConfig()
-	if err != nil {
-		return fail(resFailed, "load config: %v", err)
+	const verb = "model resident add"
+	fail := residentFailer(errOut, verb, id)
+	var stopped *residentResult
+	var slot residentset.Slot
+	var target config.VillaConfig
+	o := stackapply.Transact(d.tx(errOut), func(cfg config.VillaConfig) (config.VillaConfig, *stackapply.Outcome) {
+		halt := func(r residentResult) (config.VillaConfig, *stackapply.Outcome) {
+			stopped = &r
+			return cfg, &stackapply.Outcome{Refused: true, Reason: r.reason}
+		}
+		adm, err := d.admitResident(cfg, id)
+		switch {
+		case errors.Is(err, errUnknownModel):
+			return halt(fail(resUnknown, "%v", err))
+		case err != nil:
+			return halt(fail(resRefused, "%v", err))
+		case adm.refusal.Reason != "":
+			return halt(fail(resRefused, "refused %s (%s) — %s", adm.m.ID, adm.refusal.Reason, adm.refusal.Remediation))
+		case adm.plan.NoOp:
+			fmt.Fprintf(out, "%s is already resident — nothing to do\n", adm.m.ID)
+			return halt(residentResult{kind: resNoOp, model: adm.m.ID})
+		}
+		if !d.isDownloaded(adm.m) {
+			fmt.Fprintf(out, "pulling %s (not yet downloaded)...\n", adm.m.ID)
+			if err := d.pull(adm.m); err != nil {
+				return halt(fail(resFailed, "auto-pull %s failed: %v", adm.m.ID, err))
+			}
+		}
+		slot, target = adm.candidate, cfg
+		target.Resident = append(slices.Clone(cfg.Resident), config.ResidentModel{
+			Model: slot.Model, Quant: slot.Quant, Ctx: slot.Ctx, Port: slot.Port,
+		})
+		return target, nil
+	})
+	if stopped != nil {
+		return *stopped
 	}
+	if r, failed := frameFailure(errOut, verb, id, o); failed {
+		return r
+	}
+	d.reconcileChatEndpoints(out, errOut, target)
+	fmt.Fprintf(out, "%s is resident on 127.0.0.1:%d (%s.service)\n", slot.Model, slot.Port, slot.Unit)
+	return residentResult{kind: resAdded, model: slot.Model, port: slot.Port}
+}
 
-	adm, err := d.admitResident(cfg, id)
+// tx is the frame for one change, with its guard warnings (an unreadable /slots) sent
+// to errOut, where the CLI prints them and the dashboard carries them as a note.
+func (d *residentDeps) tx(errOut io.Writer) stackapply.TxDeps {
+	tx := d.Tx
+	tx.Warn = func(msg string) { fmt.Fprintln(errOut, msg) }
+	return tx
+}
+
+// frameFailure reports a frame outcome that is not a switch: the lock held by another
+// change, a unit mid-request, a refusal past the Change (a capture that failed) or a
+// rollback, whose own words say whether it completed. failed is false on a switch.
+func frameFailure(errOut io.Writer, verb, model string, o stackapply.Outcome) (r residentResult, failed bool) {
 	switch {
-	case errors.Is(err, errUnknownModel):
-		return fail(resUnknown, "%v", err)
-	case err != nil:
-		return fail(resRefused, "%v", err)
-	case adm.refusal.Reason != "":
-		return fail(resRefused, "refused %s (%s) — %s", adm.m.ID, adm.refusal.Reason, adm.refusal.Remediation)
+	case errors.Is(o.Err, stacklock.ErrBusy):
+		return residentFailer(errOut, verb, model)(resConflict, "another stack change is in progress — retry once it ends"), true
+	case o.Busy.Busy:
+		fmt.Fprintf(errOut, "%s: refusing — %s\n", verb, o.Busy.Refusal(true))
+		return residentResult{kind: resBusy, model: model, busy: o.Busy}, true
+	case o.RolledBack:
+		msg := fmt.Sprintf("failed at %q — rolled back", o.FailedStep)
+		if o.Reason != "" {
+			msg += "; " + o.Reason
+		}
+		if o.Err != nil {
+			msg += ": " + o.Err.Error()
+		}
+		return residentFailer(errOut, verb, model)(resFailed, "%s", msg), true
+	case o.Refused, o.Err != nil:
+		why := o.Reason
+		if o.Err != nil {
+			why = o.Err.Error()
+		}
+		return residentFailer(errOut, verb, model)(resFailed, "refusing — %s failed: %s", o.FailedStep, why), true
 	}
-	if adm.plan.NoOp {
-		fmt.Fprintf(out, "%s is already resident — nothing to do\n", adm.m.ID)
-		return residentResult{kind: resNoOp, model: adm.m.ID}
-	}
-	return d.applyAdmitted(out, errOut, cfg, adm)
+	return residentResult{}, false
 }
 
 // residentAdmission is what `model resident add` knows once admission has answered:
@@ -463,225 +498,51 @@ func (d *residentDeps) sizeResident(id string) (catalog.Model, recommend.Recomme
 	return m, rec, nil
 }
 
-// applyAdmitted carries out an admitted add: pull the weights if they are not on disk,
-// persist the slot and apply the unit change, and report where the slot is serving.
-func (d *residentDeps) applyAdmitted(out, errOut io.Writer, cfg config.VillaConfig, adm residentAdmission) residentResult {
-	m, candidate := adm.m, adm.candidate
-	if !d.isDownloaded(m) {
-		fmt.Fprintf(out, "pulling %s (not yet downloaded)...\n", m.ID)
-		if err := d.pull(m); err != nil {
-			return residentFailer(errOut, "model resident add", m.ID)(resFailed, "auto-pull %s failed: %v", m.ID, err)
-		}
-	}
-
-	next := cfg
-	next.Resident = append(slices.Clone(cfg.Resident), config.ResidentModel{
-		Model: candidate.Model,
-		Quant: candidate.Quant,
-		Ctx:   candidate.Ctx,
-		Port:  candidate.Port,
-	})
-
-	code := d.applyResidentChange(out, errOut, residentChange{
-		verb:      "model resident add",
-		prior:     cfg,
-		next:      next,
-		startUnit: candidate.Unit + ".container",
-	})
-	if code != exitPass {
-		return residentResult{kind: resFailed, model: candidate.Model}
-	}
-	fmt.Fprintf(out, "%s is resident on 127.0.0.1:%d (%s.service)\n", candidate.Model, candidate.Port, candidate.Unit)
-	return residentResult{kind: resAdded, model: candidate.Model, port: candidate.Port}
-}
-
-// runResidentRm drops a slot and RETURNS the exit code. The primary is refused before
-// anything is read or written, with the command that actually changes it.
+// runResidentRm drops a slot and RETURNS the exit code. The frame holds the stack
+// lock (ADR-0010) from the config read to the last restart.
 func runResidentRm(cmd *cobra.Command, id string, d *residentDeps) int {
-	// A read-modify-write of config.toml and the units: hold the stack lock
-	// (ADR-0010) from the first config read to the last restart.
-	lock, err := acquireStackLock()
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "model resident rm: %v\n", err)
-		return exitBlocked
-	}
-	defer func() { _ = lock.Release() }()
-
 	return d.remove(cmd.OutOrStdout(), cmd.ErrOrStderr(), id).code()
 }
 
-// remove is `villa model resident rm` with the stack lock already held by the caller:
-// the CLI verb and the dashboard's POST both run it. d.force stops a slot that is
-// mid-request anyway.
+// remove is `villa model resident rm`, which the CLI verb and the dashboard's POST both
+// run. The primary and an id that is not a slot are refused before anything is
+// captured or written. The frame asks the slot whether it is mid-request (#461) before
+// it stops it; Tx.Force stops it anyway.
 func (d *residentDeps) remove(out, errOut io.Writer, id string) residentResult {
-	fail := residentFailer(errOut, "model resident rm", id)
-
-	cfg, err := d.loadConfig()
-	if err != nil {
-		return fail(resFailed, "load config: %v", err)
-	}
-
-	if cfg.Model != "" && id == cfg.Model {
-		return fail(resRefused, "%s is the primary model, not a resident slot — change it with `villa model swap <name>`", id)
-	}
-
-	next := cfg
-	next.Resident = nil
-	var slot config.ResidentModel
-	found := false
-	for _, r := range cfg.Resident {
-		if r.Model == id {
-			found, slot = true, r
-			continue
+	const verb = "model resident rm"
+	fail := residentFailer(errOut, verb, id)
+	var stopped *residentResult
+	var unitName string
+	var target config.VillaConfig
+	o := stackapply.Transact(d.tx(errOut), func(cfg config.VillaConfig) (config.VillaConfig, *stackapply.Outcome) {
+		halt := func(r residentResult) (config.VillaConfig, *stackapply.Outcome) {
+			stopped = &r
+			return cfg, &stackapply.Outcome{Refused: true, Reason: r.reason}
 		}
-		next.Resident = append(next.Resident, r)
-	}
-	if !found {
-		return fail(resRefused, "%q is not a resident slot — run `villa model resident ls`", id)
-	}
-
-	unitName, err := orchestrate.ResidentUnitName(id)
-	if err != nil {
-		return fail(resFailed, "%v", err)
-	}
-
-	// A slot that is up and mid-request loses its stream when it stops (#461); a
-	// stopped one has nothing to cut.
-	if d.busy != nil {
-		if state, err := d.isActive(unitName + ".service"); err == nil && state == "active" {
-			v, proceed := busyguard.Guard(d.force, func() busyguard.Verdict { return d.busy(cfg, slot) },
-				func(msg string) { fmt.Fprintln(errOut, msg) })
-			if !proceed {
-				fmt.Fprintf(errOut, "model resident rm: refusing — %s\n", v.Refusal(true))
-				return residentResult{kind: resBusy, model: id, busy: v}
-			}
+		if cfg.Model != "" && id == cfg.Model {
+			return halt(fail(resRefused, "%s is the primary model, not a resident slot — change it with `villa model swap <name>`", id))
 		}
-	}
-
-	code := d.applyResidentChange(out, errOut, residentChange{
-		verb:   "model resident rm",
-		prior:  cfg,
-		next:   next,
-		orphan: unitName + ".container",
+		target = cfg
+		target.Resident = slices.DeleteFunc(slices.Clone(cfg.Resident), func(r config.ResidentModel) bool { return r.Model == id })
+		if len(target.Resident) == len(cfg.Resident) {
+			return halt(fail(resRefused, "%q is not a resident slot — run `villa model resident ls`", id))
+		}
+		name, err := orchestrate.ResidentUnitName(id)
+		if err != nil {
+			return halt(fail(resFailed, "%v", err))
+		}
+		unitName = name
+		return target, nil
 	})
-	if code != exitPass {
-		return residentResult{kind: resFailed, model: id}
+	if stopped != nil {
+		return *stopped
 	}
+	if r, failed := frameFailure(errOut, verb, id, o); failed {
+		return r
+	}
+	d.reconcileChatEndpoints(out, errOut, target)
 	fmt.Fprintf(out, "%s is no longer resident — config persisted and %s.service stopped\n", id, unitName)
 	return residentResult{kind: resRemoved, model: id}
-}
-
-// applyResidentChange is the transactional half add and rm share.
-//
-// The capture is taken before the first mutation, the config is persisted BEFORE any
-// unit work (config is the single source of truth and must never lag the running
-// units), and every effect after the capture is recorded so install.Rollback can undo
-// exactly what was done. A restore that itself failed is reported as incomplete: a
-// wrong "rolled back" claim tells the operator to stop looking.
-func (d *residentDeps) applyResidentChange(out, errOut io.Writer, ch residentChange) int {
-	dir, err := d.stack.UnitDir()
-	if err != nil {
-		fmt.Fprintf(errOut, "%s: resolve unit dir: %v\n", ch.verb, err)
-		return exitBlocked
-	}
-	// The plan names every unit the apply below can write, so the capture covers it.
-	plan, err := stackapply.Plan(d.stack, ch.next)
-	if err != nil {
-		fmt.Fprintf(errOut, "%s: %v\n", ch.verb, err)
-		return exitBlocked
-	}
-
-	prior, mutated := d.capturePrior(ch, dir, plan), install.Mutations{}
-
-	refuse := func(format string, args ...any) int {
-		fmt.Fprintf(errOut, format, args...)
-		res := install.Rollback(install.RollbackDeps{
-			StopService: d.stop,
-			// Restart, not start: a service that was running before is being brought
-			// back against its RESTORED unit file, and `start` on an already-active
-			// unit would leave the stale one running.
-			StartService: d.restart,
-			WriteUnit:    func(name, text string) error { return writeUnitText(dir, name, text) },
-			RemoveUnit:   func(name string) error { return d.removeUnit(dir, name) },
-			SaveConfig:   d.saveConfig,
-			DaemonReload: d.daemonReload,
-		}, prior, mutated)
-		fmt.Fprintf(errOut, "%s: %s\n", ch.verb, res.Reason())
-		return exitBlocked
-	}
-
-	if err := d.saveConfig(ch.next); err != nil {
-		fmt.Fprintf(errOut, "%s: persist config: %v\n", ch.verb, err)
-		return exitBlocked // the save IS the first mutation; there is nothing to undo
-	}
-	mutated.RecordConfigSave()
-
-	if ch.orphan != "" {
-		orphanService := unitServiceName(ch.orphan)
-		// Recorded before the stop so a later failure restarts it even if the stop
-		// itself half-succeeded.
-		mutated.RecordStart(orphanService)
-		if err := d.stop(orphanService); err != nil {
-			return refuse("%s: stop %s failed: %v\n", ch.verb, orphanService, err)
-		}
-		if err := d.removeUnit(dir, ch.orphan); err != nil {
-			return refuse("%s: remove unit %s failed: %v\n", ch.verb, ch.orphan, err)
-		}
-		mutated.RecordUnit(ch.orphan)
-	}
-
-	// Apply reloads when it wrote or removed a unit, and reports what it did even
-	// when a later step fails, so the rollback restores it and restarts what it
-	// stopped. A run that touched nothing still reloads once: a removed orphan unit
-	// must drop out of the manager.
-	applied, err := stackapply.Apply(d.stack, ch.next)
-	for _, u := range slices.Concat(applied.Changed, applied.Removed) {
-		mutated.RecordUnit(u.Name)
-	}
-	for _, svc := range applied.Stopped {
-		mutated.RecordStart(svc)
-	}
-	if err != nil {
-		return refuse("%s: apply units failed: %v\n", ch.verb, err)
-	}
-	if len(applied.Changed) > 0 {
-		fmt.Fprintf(out, "wrote %d unit(s) to %s\n", len(applied.Changed), dir)
-	}
-	if applied.Empty() {
-		if err := d.daemonReload(); err != nil {
-			return refuse("%s: daemon-reload failed: %v\n", ch.verb, err)
-		}
-	}
-
-	if ch.startUnit != "" {
-		service := unitServiceName(ch.startUnit)
-		mutated.RecordStart(service)
-		if err := d.start(service); err != nil {
-			return refuse("%s: start %s failed: %v\n", ch.verb, service, err)
-		}
-	}
-
-	// The chat UI's connection env lists every resident endpoint, so its unit changes
-	// whenever the set does. Without this restart the new slot is reachable on its port
-	// but invisible in the chat UI, which is the whole point of admitting it.
-	if unitsContain(applied.Changed, orchestrate.OpenWebUIContainerUnitName()) && prior.WasRunning(openWebUIServiceName) {
-		mutated.RecordStart(openWebUIServiceName)
-		if err := d.restart(openWebUIServiceName); err != nil {
-			return refuse("%s: restart %s failed: %v\n", ch.verb, openWebUIServiceName, err)
-		}
-		d.reconcileChatEndpoints(out, errOut, ch.next)
-	}
-
-	// The gateway's routing table is the resident set, rendered into its unit, so it
-	// restarts when the set changes, as the chat UI does (ADR-0049).
-	if unitsContain(applied.Changed, orchestrate.GatewayContainerUnitName()) && prior.WasRunning(gatewayServiceName) {
-		mutated.RecordStart(gatewayServiceName)
-		if err := d.restart(gatewayServiceName); err != nil {
-			return refuse("%s: restart %s failed: %v\n", ch.verb, gatewayServiceName, err)
-		}
-	}
-
-	return exitPass
 }
 
 // reconcileChatEndpoints points Open WebUI's STORED connection list at the resident
@@ -689,9 +550,13 @@ func (d *residentDeps) applyResidentChange(out, errOut io.Writer, ch residentCha
 // units are written and every slot is serving, so the stack is correct and only the
 // chat UI's own record of it lags. Tearing down a correct stack because a UI-side
 // write failed would be the worse outcome, so the failure is reported with the command
-// that repairs it instead.
+// that repairs it instead. A chat UI that is not running has no API to write to, so it
+// is skipped.
 func (d *residentDeps) reconcileChatEndpoints(out, errOut io.Writer, cfg config.VillaConfig) {
 	if d.syncEndpoints == nil {
+		return
+	}
+	if state, err := d.isActive(openWebUIServiceName); err != nil || state != "active" {
 		return
 	}
 	want, err := residentEndpoints(cfg)
@@ -729,50 +594,6 @@ func residentEndpoints(cfg config.VillaConfig) ([]string, error) {
 		want = append(want, url)
 	}
 	return want, nil
-}
-
-// capturePrior reads the pre-mutation state the rollback restores: the config, the
-// text of every unit this change could touch, and which of the affected services were
-// running. Model weights are deliberately not captured — the same reasoning install
-// records in ADR-0003: they are large, inert on their own, and a retry should not
-// re-download them.
-func (d *residentDeps) capturePrior(ch residentChange, dir string, plan orchestrate.Plan) install.Prior {
-	names := make([]string, 0, len(plan.Changed)+len(plan.Unchanged)+len(plan.Removed)+1)
-	for _, u := range plan.Changed {
-		names = append(names, u.Name)
-	}
-	for _, u := range plan.Unchanged {
-		names = append(names, u.Name)
-	}
-	for _, u := range plan.Removed {
-		names = append(names, u.Name)
-	}
-	if ch.orphan != "" {
-		names = append(names, ch.orphan)
-	}
-
-	priorUnits := map[string]string{}
-	services := map[string]bool{installServiceName: true, openWebUIServiceName: true}
-	for _, name := range names {
-		if text, ok := d.readUnit(dir, name); ok {
-			priorUnits[name] = text
-		}
-		if strings.HasSuffix(name, ".container") {
-			services[unitServiceName(name)] = true
-		}
-	}
-
-	priorRunning := map[string]bool{}
-	for service := range services {
-		if state, err := d.isActive(service); err == nil && state == "active" {
-			priorRunning[service] = true
-		}
-	}
-	// hadConfig is unconditionally true: both verbs refuse before this point unless
-	// config.toml already names a primary model or a resident slot, and LoadVilla only
-	// reports those from a file that exists. There is therefore no "config this command
-	// created" case for the rollback to clean up.
-	return install.CapturePrior(ch.prior, true, priorUnits, priorRunning)
 }
 
 // slotBytes is one resident server's footprint in the admission core: its weights,
@@ -876,17 +697,10 @@ func allocResidentPort(primaryPort int, slots []config.ResidentModel, reserved .
 	return 0
 }
 
-// unitsContain reports whether a rendered unit slice holds the named unit file. It is
-// deliberately narrower than install.UnitPresent, which also scans the unchanged half:
-// the chat UI is restarted only when its unit ACTUALLY changed.
-func unitsContain(units []orchestrate.Unit, name string) bool {
-	return slices.ContainsFunc(units, func(u orchestrate.Unit) bool { return u.Name == name })
-}
-
 // liveResidentDeps wires the resident verbs to the real host, reusing the seams the
 // rest of the CLI already uses: the catalog, recommend.Pick, the verified downloader
-// behind pullFn, config.SaveVilla, the orchestrate render/reconcile/write core, and
-// the systemd seam. Nothing here is new machinery.
+// behind pullFn, the live transaction frame (whose lock blocks), and the systemd
+// state read. Nothing here is new machinery.
 //
 // ctx is the command's SIGINT/SIGTERM-cancelled context, captured by the pull
 // closure so Ctrl-C can interrupt the multi-GB transfer `resident add` may start.
@@ -894,8 +708,7 @@ func unitsContain(units []orchestrate.Unit, name string) bool {
 func liveResidentDeps(ctx context.Context) *residentDeps {
 	sys := orchestrate.NewSystemd()
 	return &residentDeps{
-		loadConfig: config.LoadVilla,
-		saveConfig: config.SaveVilla,
+		Tx: liveTxDeps(acquireStackLock),
 		resolveCatalog: func(id string) (catalog.Model, bool) {
 			cat, _, err := loadCatalog()
 			if err != nil {
@@ -916,36 +729,6 @@ func liveResidentDeps(ctx context.Context) *residentDeps {
 			}
 			return pullFn(ctx, m, dir)
 		},
-		stack: liveStackDeps(),
-		busy:  residentBusy,
-		readUnit: func(dir, name string) (string, bool) {
-			// Containment is checked, not asserted: removeUnit directly below takes the
-			// same dir and name and guards them, and a read that only claims safety in a
-			// comment drifts from its sibling the moment either caller changes.
-			path := filepath.Join(dir, name)
-			if err := assertWithinDir(path, dir); err != nil {
-				return "", false
-			}
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return "", false
-			}
-			return string(b), true
-		},
-		removeUnit: func(dir, name string) error {
-			if err := assertWithinDir(filepath.Join(dir, name), dir); err != nil {
-				return err
-			}
-			err := os.Remove(filepath.Join(dir, name))
-			if err != nil && !os.IsNotExist(err) {
-				return err
-			}
-			return nil
-		},
-		daemonReload:   sys.DaemonReload,
-		start:          sys.Start,
-		stop:           sys.Stop,
-		restart:        sys.Restart,
 		isActive:       sys.IsActive,
 		syncRetryDelay: time.Second,
 		syncEndpoints: func(ctx context.Context, chatPort int, want []string, apiKey string) (openwebui.EndpointSync, error) {

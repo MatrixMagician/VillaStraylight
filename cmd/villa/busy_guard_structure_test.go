@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,13 +15,14 @@ import (
 // refuse for a busy unit must have the flag.
 func TestEveryGuardedVerbOffersForce(t *testing.T) {
 	for name, cmd := range map[string]*cobra.Command{
-		"model swap":        newModelSwap(),
-		"model resident rm": newModelResidentRm(),
-		"speculation set":   newSpeculationSet(),
-		"tools-mode enter":  newToolsModeEnter(),
-		"tools-mode exit":   newToolsModeExit(),
-		"coding-mode enter": newCodingModeEnter(),
-		"coding-mode exit":  newCodingModeExit(),
+		"model swap":         newModelSwap(),
+		"model resident add": newModelResidentAdd(),
+		"model resident rm":  newModelResidentRm(),
+		"speculation set":    newSpeculationSet(),
+		"tools-mode enter":   newToolsModeEnter(),
+		"tools-mode exit":    newToolsModeExit(),
+		"coding-mode enter":  newCodingModeEnter(),
+		"coding-mode exit":   newCodingModeExit(),
 	} {
 		if cmd.Flags().Lookup("force") == nil {
 			t.Errorf("%s has no --force flag", name)
@@ -32,15 +32,15 @@ func TestEveryGuardedVerbOffersForce(t *testing.T) {
 
 // TestEveryUnitStoppingInferenceVerbGuardsBusy is the structural guard for #461: a verb
 // that stops or restarts an inference unit reaches the busy guard, or it can cut a
-// live request without saying so. Three facts hold the line:
+// live request without saying so. Two facts hold the line:
 //
-//   - every swap verb (speculation set, tools-mode, coding-mode,
-//     model swap, the dashboard's switch) runs through stackapply.Transact, whose frame
-//     runs busyRefusal; the frame is tested in internal/stackapply;
+//   - every swap verb (speculation set, tools-mode, coding-mode, model swap, the
+//     dashboard's switch, `model resident add|rm` and `layout apply`, ADR-0050) runs
+//     through stackapply.Transact, whose frame runs busyRefusal for the served unit and
+//     every slot the change stops; the frame is tested in internal/stackapply;
 //   - the frame's host, stackapply.TxDeps, is built in exactly one place in cmd/villa,
-//     liveTxDeps, and that literal binds Busy, so no verb can ship an unguarded frame;
-//   - `model resident rm`, the one verb that stops a unit outside the frame, calls
-//     busyguard.Guard itself.
+//     liveTxDeps, and that literal binds Busy and BusySlot, so no verb can ship an
+//     unguarded frame.
 //
 // A new unit-stopping verb that does neither fails here and must say why it is exempt.
 func TestEveryUnitStoppingInferenceVerbGuardsBusy(t *testing.T) {
@@ -71,27 +71,21 @@ func TestEveryUnitStoppingInferenceVerbGuardsBusy(t *testing.T) {
 					t.Errorf("%s builds a stackapply.TxDeps outside liveTxDeps; an unguarded frame can cut a live request (#461)", name)
 					return true
 				}
-				bound := false
+				bound := map[string]bool{}
 				for _, el := range lit.Elts {
 					if kv, ok := el.(*ast.KeyValueExpr); ok {
-						if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Busy" {
-							bound = true
+						if k, ok := kv.Key.(*ast.Ident); ok {
+							bound[k.Name] = true
 						}
 					}
 				}
-				if !bound {
-					t.Errorf("%s: liveTxDeps must bind Busy", name)
+				for _, field := range []string{"Busy", "BusySlot"} {
+					if !bound[field] {
+						t.Errorf("%s: liveTxDeps must bind %s", name, field)
+					}
 				}
 				return true
 			})
 		}
-	}
-
-	rm, err := os.ReadFile("model_resident.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(rm), "busyguard.Guard(") {
-		t.Error("`model resident rm` stops a unit outside the frame and must call busyguard.Guard")
 	}
 }

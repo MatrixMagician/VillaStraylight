@@ -527,7 +527,7 @@ func manifestBlock(m Manifest, cur CurrentInstall) string {
 	if cur.ChecksumFailed {
 		return "archive integrity check failed (SHA-256 mismatch) — refusing to restore a corrupt backup"
 	}
-	if m.SchemaVersion <= 0 || m.SchemaVersion > backupSchemaVersion {
+	if !schemaAccepted(m.SchemaVersion, backupSchemaVersion) {
 		return fmt.Sprintf(
 			"manifest schema_version %d is unreadable or newer than this villa supports (%d) — cannot safely restore an incompatible manifest",
 			m.SchemaVersion, backupSchemaVersion)

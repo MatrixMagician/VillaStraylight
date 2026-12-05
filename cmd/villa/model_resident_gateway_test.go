@@ -8,8 +8,10 @@ import (
 )
 
 // model_resident_gateway_test.go covers how the resident verbs meet villa-gateway
-// (ADR-0049): a slot is never given the gateway's port, and the gateway restarts when its
-// unit changes, as the chat UI does, because its routing table is the resident set.
+// (ADR-0049): a slot is never given the gateway's port, and a running gateway whose unit
+// changed is restarted by the swap frame (stackapply.RestartChanged, ADR-0015), because its
+// routing table is the resident set. The verbs carry no restart of their own; these tests
+// prove the frame gives them one.
 
 // TestAllocResidentPortNeverTakesAReservedPort: a reserved port (the gateway's) is skipped
 // like a configured slot's, so no resident slot is ever allocated gateway_port.
@@ -44,8 +46,8 @@ func TestResidentAddSkipsTheGatewayPort(t *testing.T) {
 		{"gateway off", false, 8081},
 	} {
 		f := newResidentFixture()
-		f.cfg.Gateway, f.cfg.GatewayPort = tc.gateway, 8081
-		d, rec := f.gatewayDeps()
+		f.cfg.Gateway, f.cfg.GatewayPort, f.cfg.GatewaySecret = tc.gateway, 8081, "gateway-secret"
+		d, rec := f.deps()
 		cmd, _, errOut := newResidentCmd()
 		if code := runResidentAdd(cmd, testCandidate, d); code != exitPass {
 			t.Fatalf("%s: exit = %d (stderr %q)", tc.name, code, errOut.String())
@@ -56,20 +58,11 @@ func TestResidentAddSkipsTheGatewayPort(t *testing.T) {
 	}
 }
 
-// gatewayDeps is deps() with the gateway heal's two inputs a healthy host has: the bearer
-// in config (so the heal saves nothing) and the env writer wired (so it can rewrite the file).
-func (f *residentFixture) gatewayDeps() (*residentDeps, *residentRecorder) {
-	f.cfg.GatewaySecret = "gateway-secret"
-	d, rec := f.deps()
-	d.stack.WriteGatewayEnv = func(string, string) error { return nil }
-	return d, rec
-}
-
 // gatewayResidentFixture is a stack whose gateway unit changes with the resident set and
 // is running, so the verbs must restart it.
 func gatewayResidentFixture() *residentFixture {
 	f := newResidentFixture()
-	f.cfg.Gateway = true
+	f.cfg.Gateway, f.cfg.GatewaySecret = true, "gateway-secret"
 	f.rendered = append(f.rendered, orchestrate.Unit{Name: orchestrate.GatewayContainerUnitName(), Text: "new-gateway"})
 	f.changed = append(f.changed, orchestrate.GatewayContainerUnitName())
 	f.active[gatewayServiceName] = true
@@ -81,7 +74,7 @@ func gatewayResidentFixture() *residentFixture {
 // unroutable until something else does.
 func TestResidentAddRestartsAChangedRunningGateway(t *testing.T) {
 	f := gatewayResidentFixture()
-	d, rec := f.gatewayDeps()
+	d, rec := f.deps()
 	cmd, _, errOut := newResidentCmd()
 	if code := runResidentAdd(cmd, testCandidate, d); code != exitPass {
 		t.Fatalf("exit = %d (stderr %q)", code, errOut.String())
@@ -95,7 +88,7 @@ func TestResidentAddRestartsAChangedRunningGateway(t *testing.T) {
 func TestResidentRmRestartsAChangedRunningGateway(t *testing.T) {
 	f := gatewayResidentFixture()
 	f.cfg.Resident = []config.ResidentModel{{Model: testCandidate, Quant: "Q8", Ctx: 4096, Port: 8081}}
-	d, rec := f.gatewayDeps()
+	d, rec := f.deps()
 	cmd, _, errOut := newResidentCmd()
 	if code := runResidentRm(cmd, testCandidate, d); code != exitPass {
 		t.Fatalf("exit = %d (stderr %q)", code, errOut.String())
@@ -114,13 +107,13 @@ func TestResidentVerbsLeaveTheGatewayAloneWhenTheyShould(t *testing.T) {
 	stopped.active[gatewayServiceName] = false
 	off := newResidentFixture()
 	for name, f := range map[string]*residentFixture{"unit unchanged": unchanged, "gateway stopped": stopped, "gateway off": off} {
-		d, rec := f.gatewayDeps()
+		d, rec := f.deps()
 		cmd, _, errOut := newResidentCmd()
 		if code := runResidentAdd(cmd, testCandidate, d); code != exitPass {
 			t.Fatalf("%s: exit = %d (stderr %q)", name, code, errOut.String())
 		}
-		if contains(rec.restarted, gatewayServiceName) || contains(rec.started, gatewayServiceName) {
-			t.Errorf("%s: touched the gateway: restarted %v started %v", name, rec.restarted, rec.started)
+		if contains(rec.restarted, gatewayServiceName) {
+			t.Errorf("%s: touched the gateway: restarted %v", name, rec.restarted)
 		}
 	}
 }

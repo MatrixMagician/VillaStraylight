@@ -33,6 +33,7 @@ import (
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/evalstore"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
+	"github.com/MatrixMagician/VillaStraylight/internal/layout"
 	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/pathsafe"
 	"github.com/MatrixMagician/VillaStraylight/internal/recall"
@@ -66,7 +67,8 @@ func newBackup() *cobra.Command {
 			"(recall-state.json). Archived when the coding agent is on: crush.json. Archived when web search is on: " +
 			"the SearXNG settings (searxng-settings.yml). Archived when the file exists: the eval baselines " +
 			"(eval-baselines.json), and the catalog `villa catalog add` manages beside config.toml " +
-			"(catalog-local.json; a catalog_path naming a file elsewhere is yours to back up). " +
+			"(catalog-local.json; a catalog_path naming a file elsewhere is yours to back up), and the saved model " +
+			"layouts (layouts.json). " +
 			"Alongside them goes a manifest of versions, image digests, store schema versions, " +
 			"per-entry SHA-256 checksums, and the identities of the EXCLUDED model weights (re-pullable, recorded for " +
 			"re-pull). Model weights themselves are not backed up. Default output is villa-backup-<timestamp>.tar in " +
@@ -140,6 +142,9 @@ var fileEntrySites = []fileEntrySite{
 	// catalog_path naming a file elsewhere is not archived. Restore writes it before the
 	// restart, which resolves the restored config's model through this file.
 	{entry: backup.EntryCatalogLocal, path: config.LocalCatalogPath},
+	// layouts.json (ADR-0050, #463): ungated, an absent file skipped, under the data root
+	// so the store-root writer restores it.
+	{entry: backup.EntryLayouts, path: func() (string, error) { return layout.Path(), nil }},
 }
 
 // fileEntryPaths resolves the path of every file entry the verb's rule puts in
@@ -345,6 +350,12 @@ var (
 		absent:   "catalog: not included (no catalog-local.json; no model was added with `villa catalog add`)",
 		included: "catalog: included (" + backup.EntryCatalogLocal + ")",
 	}
+	// The saved layouts are ungated, so this entry is never "off".
+	layoutsBackupNarration = entryNarration{
+		entry:    backup.EntryLayouts,
+		absent:   "layouts: not included (no layouts.json; no layout was saved with `villa layout save`)",
+		included: "layouts: included (" + backup.EntryLayouts + ")",
+	}
 )
 
 func fileExists(path string) bool {
@@ -381,6 +392,7 @@ func narrateBackup(out, errOut io.Writer, in backup.Input, res backup.Result) {
 	narrateBackupEntry(out, searxngBackupNarration, in.Sources)
 	narrateBackupEntry(out, evalBackupNarration, in.Sources)
 	narrateBackupEntry(out, catalogBackupNarration, in.Sources)
+	narrateBackupEntry(out, layoutsBackupNarration, in.Sources)
 	narrateExcludedAgent(out, in)
 }
 

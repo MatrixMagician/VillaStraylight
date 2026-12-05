@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/backendswap"
+	"github.com/MatrixMagician/VillaStraylight/internal/catalog"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
 	"github.com/MatrixMagician/VillaStraylight/internal/detect"
 	"github.com/MatrixMagician/VillaStraylight/internal/inference"
@@ -46,14 +47,31 @@ var acquireStackLock = func() (*stacklock.Lock, error) {
 	return lockConfigDir(filepath.Dir(cfgPath))
 }
 
-// lockConfigDir takes the stack lock in dir, creating dir at SaveVilla's 0700 first:
-// before the first install it does not exist yet, and the lock is taken before the
-// config is ever written (#450).
+// tryStackLock is the non-blocking twin of acquireStackLock, the dashboard's binding of
+// the frame's lock: a change while another holds it fails at once with
+// stacklock.ErrBusy, which the dashboard answers 409, rather than hanging a request.
+// A package-level var for the same reason acquireStackLock is one.
+var tryStackLock = func() (*stacklock.Lock, error) {
+	cfgPath, err := config.Path()
+	if err != nil {
+		return nil, fmt.Errorf("resolve config path: %w", err)
+	}
+	return lockIn(filepath.Dir(cfgPath), stacklock.TryAcquire)
+}
+
+// lockConfigDir takes the stack lock in dir, blocking.
 func lockConfigDir(dir string) (*stacklock.Lock, error) {
+	return lockIn(dir, stacklock.Acquire)
+}
+
+// lockIn takes the stack lock in dir with acquire, creating dir at SaveVilla's 0700
+// first: before the first install it does not exist yet, and the lock is taken before
+// the config is ever written (#450).
+func lockIn(dir string, acquire func(path string) (*stacklock.Lock, error)) (*stacklock.Lock, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create the villa config directory: %w", err)
 	}
-	return stacklock.Acquire(filepath.Join(dir, stacklock.FileName))
+	return acquire(filepath.Join(dir, stacklock.FileName))
 }
 
 // liveTxDeps wires the swap transaction frame (ADR-0015) to the real host: the stack
@@ -73,10 +91,33 @@ func liveTxDeps(lock func() (*stacklock.Lock, error)) stackapply.TxDeps {
 		DaemonReload: sys.DaemonReload,
 		IsActive:     sys.IsActive,
 		Restart:      sys.Restart,
+		Stop:         sys.Stop,
+		RemoveUnit:   removeUnitFile(stack),
 		Prove:        liveProve,
+		ProveSlot:    liveProveSlot,
 		Service:      installServiceName,
 		Busy:         servedBusy,
+		BusySlot:     residentBusy,
 		Warn:         warnToStderr,
+	}
+}
+
+// removeUnitFile removes one unit file from the unit dir, refusing a name that would
+// resolve outside it. An absent file is already removed.
+func removeUnitFile(stack stackapply.Deps) func(name string) error {
+	return func(name string) error {
+		dir, err := stack.UnitDir()
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, name)
+		if err := assertWithinDir(path, dir); err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
 }
 
@@ -178,7 +219,7 @@ func liveProve(ctx context.Context, target string) prove.Verdict {
 		return prove.Verdict{Status: prove.StatusFail, Detail: "load config: " + err.Error()}
 	}
 
-	proven, err := proveTarget(cfg, backend, detect.Probe())
+	proven, err := proveTarget(cfg, backend, detect.Probe(), serviceUp)
 	if err != nil {
 		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
 	}
@@ -193,11 +234,10 @@ func liveProve(ctx context.Context, target string) prove.Verdict {
 // served target the render used (stackapply.ServedTarget, #261): the coder at the
 // agent ctx in swap-residency coding mode, the chat model otherwise. It returns the
 // model id, its catalog-resolved GGUF file (the /props drift overlay compares
-// against the FILE, never the id), the context, the weight footprint the GTT floor
-// is computed from, and whether a draft sidecar loads. The draft's weight counts
-// exactly when the render serves one. host sizes the footprint the way the
-// recommendation does.
-func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.HostProfile) (residency.Target, error) {
+// against the FILE, never the id), the context, the GTT floor (loadedWeightBytes),
+// and whether a draft sidecar loads. host sizes the footprint the way the
+// recommendation does; up says which resident slots are loaded.
+func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.HostProfile, up func(service string) bool) (residency.Target, error) {
 	served, ctx := stackapply.ServedTarget(cfg)
 	cat, _, err := loadCatalog()
 	if err != nil {
@@ -207,20 +247,99 @@ func proveTarget(cfg config.VillaConfig, backend inference.Backend, host detect.
 	if !ok {
 		return residency.Target{}, fmt.Errorf("resolve model file: model %q is not in the catalog — cannot resolve its weight file", served)
 	}
-	draft := liveDraftExpected(cfg)
-	spec := config.SpeculationOff
-	if draft {
-		spec = config.SpeculationDraft
+	floor, err := loadedWeightBytes(cfg, cat, host, up)
+	if err != nil {
+		return residency.Target{}, err
 	}
-	rec := recommend.Pick(host, cat, recommend.Overrides{Model: served, Speculation: spec}, nil)
 	return residency.Target{
 		Service:       installServiceName,
 		ModelID:       served,
 		ModelFile:     m.PrimaryFile(),
 		ContextLen:    ctx,
-		WeightBytes:   rec.WeightBytes + rec.DraftBytes,
+		WeightBytes:   floor,
 		Markers:       backend.ResidencyProof(),
-		DraftExpected: draft,
+		DraftExpected: liveDraftExpected(cfg),
+	}, nil
+}
+
+// loadedWeightBytes is the GTT floor every proof of cfg's stack compares against
+// (ADR-0050). GTT-used is one counter for the whole GPU, so the floor is the weights
+// of every server that is loaded: the served model, its draft exactly when the render
+// serves one, and each resident slot that is up. A floor of one model's weights would
+// be met by the other servers' memory while the proven one ran on the CPU.
+func loadedWeightBytes(cfg config.VillaConfig, cat catalog.Catalog, host detect.HostProfile, up func(service string) bool) (uint64, error) {
+	served, _ := stackapply.ServedTarget(cfg)
+	spec := config.SpeculationOff
+	if liveDraftExpected(cfg) {
+		spec = config.SpeculationDraft
+	}
+	rec := recommend.Pick(host, cat, recommend.Overrides{Model: served, Speculation: spec}, nil)
+	total := rec.WeightBytes + rec.DraftBytes
+	for _, r := range cfg.Resident {
+		service, err := residentServiceName(r.Model, false)
+		if err != nil {
+			return 0, err
+		}
+		if !up(service) {
+			continue
+		}
+		total += recommend.Pick(host, cat, recommend.Overrides{Model: r.Model, Ctx: r.Ctx, Speculation: config.SpeculationOff}, nil).WeightBytes
+	}
+	return total, nil
+}
+
+// serviceUp reports whether a service is up. An unreadable state counts as down: a
+// slot whose weights are not counted can only make a floor easier to meet, never
+// fail a proof that should pass.
+func serviceUp(service string) bool {
+	state, err := orchestrate.NewSystemd().IsActive(service)
+	return err == nil && (state == "active" || state == "activating" || state == "reloading")
+}
+
+// liveProveSlot is the cutover gate for one resident slot the transaction started or
+// restarted (stackapply.TxDeps.ProveSlot, ADR-0050): the same residency protocol
+// liveProve drives, on the slot's own service, journal and loopback port. A slot that
+// started and was never proven could be a CPU fallback reported as a working layout.
+// Resolution failures are FAILs, as in liveProve.
+func liveProveSlot(ctx context.Context, cfg config.VillaConfig, slot config.ResidentModel) prove.Verdict {
+	backend, err := inference.BackendFor(cfg.Backend)
+	if err != nil {
+		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
+	}
+	proven, err := slotTarget(cfg, slot, backend, detect.Probe(), serviceUp)
+	if err != nil {
+		return prove.Verdict{Status: prove.StatusFail, Detail: err.Error()}
+	}
+	return residency.ProveCutover(ctx, liveResidencyDeps(residentClient(cfg, slot)), proven)
+}
+
+// slotTarget resolves what a slot's proof drives: its service, model id and catalog
+// file, the ctx its unit serves, and the same GTT floor as the primary's proof
+// (loadedWeightBytes). A resident unit serves no draft and no projector.
+func slotTarget(cfg config.VillaConfig, slot config.ResidentModel, backend inference.Backend, host detect.HostProfile, up func(service string) bool) (residency.Target, error) {
+	cat, _, err := loadCatalog()
+	if err != nil {
+		return residency.Target{}, fmt.Errorf("resolve model file: load model catalog: %w", err)
+	}
+	m, ok := cat.FindByID(slot.Model)
+	if !ok {
+		return residency.Target{}, fmt.Errorf("resolve model file: resident model %q is not in the catalog — cannot resolve its weight file", slot.Model)
+	}
+	service, err := residentServiceName(slot.Model, false)
+	if err != nil {
+		return residency.Target{}, err
+	}
+	floor, err := loadedWeightBytes(cfg, cat, host, up)
+	if err != nil {
+		return residency.Target{}, err
+	}
+	return residency.Target{
+		Service:     service,
+		ModelID:     slot.Model,
+		ModelFile:   m.PrimaryFile(),
+		ContextLen:  slot.Ctx,
+		WeightBytes: floor,
+		Markers:     backend.ResidencyProof(),
 	}, nil
 }
 

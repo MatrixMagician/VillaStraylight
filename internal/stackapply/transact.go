@@ -2,7 +2,7 @@
 // prove → rollback a change to the RUNNING stack goes through, so a failed or
 // unproven change is a no-op to it. `speculation set`, `tools-mode`, `coding-mode`,
 // `model swap` (CLI and dashboard) and a removed backend name's migration (ADR-0048)
-// each supply only a Change: read
+// and the resident verbs and `layout apply` (ADR-0050) each supply only a Change: read
 // the locked config, refuse or return the target. The frame owns the rest:
 //
 //   - the stack lock (ADR-0010), taken before the config is read, so a Change and
@@ -11,11 +11,16 @@
 //     every registry unit on disk;
 //   - the apply through this module (Apply), which reports the units it changed and
 //     removed and the services it stopped;
+//   - the resident delta (ADR-0050): a slot the target drops is outside the unit
+//     registry, so no apply removes it; the frame stops it and removes its unit. A
+//     slot the target adds has never run; the frame starts it;
 //   - the restart of every changed service that is running, plus the proven
 //     service whether or not it was, since the proof needs it serving (#251);
-//   - the proof, and a rollback that restores every captured unit and the prior
-//     config, reloads, restarts what the cutover restarted and what the apply
-//     stopped, and says so when a step of it failed.
+//   - the proof of the served unit, then of every resident slot the cutover started
+//     or restarted, and a rollback that stops and removes the added slots, restores
+//     every captured unit and the prior config, reloads, restarts what the cutover
+//     restarted and what the apply and the delta stopped, and says so when a step
+//     of it failed.
 //
 // Before this frame each of backendswap, codingmode and modelswap carried a copy of
 // it, the lock was taken by five cobra callers only (bench --ab ran unlocked, #250),
@@ -24,11 +29,13 @@ package stackapply
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/MatrixMagician/VillaStraylight/internal/busyguard"
 	"github.com/MatrixMagician/VillaStraylight/internal/config"
+	"github.com/MatrixMagician/VillaStraylight/internal/orchestrate"
 	"github.com/MatrixMagician/VillaStraylight/internal/prove"
 	"github.com/MatrixMagician/VillaStraylight/internal/stacklock"
 )
@@ -57,10 +64,21 @@ type TxDeps struct {
 	Prove func(ctx context.Context, backend string) prove.Verdict
 	// Service is the service Prove drives (villa-llama.service).
 	Service string
+	// ProveSlot is the cutover gate for one resident slot of cfg that the transaction
+	// started or restarted (ADR-0050). A slot started and not proven could be a CPU
+	// fallback reported as working.
+	ProveSlot func(ctx context.Context, cfg config.VillaConfig, slot config.ResidentModel) prove.Verdict
+	// Stop stops a service: a slot the target drops, and on a rollback one it added.
+	Stop func(service string) error
+	// RemoveUnit removes one unit file by name; an absent file is not an error.
+	RemoveUnit func(name string) error
 	// Busy reads the served unit's /slots (through the inference client, ADR-0014) for
 	// the config the transaction is about to change, and says whether it is
 	// mid-request (#461). nil skips the guard.
 	Busy func(prior config.VillaConfig) busyguard.Verdict
+	// BusySlot is the same read for one resident slot of the prior config, asked of
+	// every running slot the change stops or restarts. nil skips it.
+	BusySlot func(prior config.VillaConfig, slot config.ResidentModel) busyguard.Verdict
 	// Force is the operator's --force: restart a busy unit anyway. The probe is
 	// not made at all.
 	Force bool
@@ -86,7 +104,8 @@ type Outcome struct {
 	// Err is a failure that is not a policy refusal.
 	Err error
 	// FailedStep names the step that failed: "lock", "load config", a Change's own
-	// step, "capture", "save", "write", "restart" or "prove".
+	// step, "resident", "busy", "capture", "save", "write", "stop", "restart" or
+	// "prove".
 	FailedStep string
 	// Prove is the cutover verdict, on a switch and on a proof-triggered rollback.
 	Prove prove.Verdict
@@ -112,10 +131,14 @@ func MigrateRemovedBackend(cfg config.VillaConfig) (config.VillaConfig, *Outcome
 // Transact runs change as one transaction under the stack lock:
 //
 //	(1) Lock, then LoadConfig; change decides the target or stops.
-//	(2) Capture the prior units strictly before any mutation; a failure refuses.
-//	(3) SaveConfig, Apply; nothing changed on disk is a NoOp with no restart.
-//	(4) Restart every changed service that is running, and the proven service.
-//	(5) Prove; switch only on a pass.
+//	(2) Name the resident delta, ask every unit the change stops whether it is busy,
+//	    and capture the prior units strictly before any mutation. A failure refuses.
+//	(3) SaveConfig, Apply; nothing changed on disk and no slot dropped or added is a
+//	    NoOp with no restart. Stop each dropped slot and remove its unit.
+//	(4) Restart every changed service that is running, the proven service, and each
+//	    added slot.
+//	(5) Prove the served unit, then each slot (4) started or restarted; switch only
+//	    when every proof passes.
 //
 // Any error in (3)-(4), or a failed proof, rolls back.
 func Transact(d TxDeps, change Change) Outcome {
@@ -134,7 +157,11 @@ func Transact(d TxDeps, change Change) Outcome {
 		return *stop
 	}
 
-	if stop := busyRefusal(d, prior); stop != nil {
+	delta, err := residentDelta(prior.Resident, next.Resident)
+	if err != nil {
+		return Outcome{Refused: true, FailedStep: "resident", Err: err}
+	}
+	if stop := busyRefusal(d, prior, delta.stopped); stop != nil {
 		return *stop
 	}
 
@@ -149,8 +176,22 @@ func Transact(d TxDeps, change Change) Outcome {
 	var restarted []string
 	rollback := func(step, reason string, cause error, v prove.Verdict) Outcome {
 		var fails []string
+		// An added slot the cutover started is stopped while its unit is still loaded,
+		// and its unit file is removed: the prior config never rendered it.
+		for _, s := range delta.added {
+			if slices.Contains(restarted, s.service) {
+				if err := d.Stop(s.service); err != nil {
+					fails = append(fails, "Stop("+s.service+") failed: "+err.Error())
+				}
+			}
+		}
 		if err := d.Restore(units); err != nil {
 			fails = append(fails, "RestoreUnits failed: "+err.Error())
+		}
+		for _, s := range delta.added {
+			if err := d.RemoveUnit(s.unit); err != nil {
+				fails = append(fails, "RemoveUnit("+s.unit+") failed: "+err.Error())
+			}
 		}
 		if err := d.SaveConfig(prior); err != nil {
 			fails = append(fails, "SaveConfig(prior) failed: "+err.Error())
@@ -159,6 +200,9 @@ func Transact(d TxDeps, change Change) Outcome {
 			fails = append(fails, "DaemonReload failed: "+err.Error())
 		}
 		for _, svc := range restarted {
+			if delta.adds(svc) {
+				continue
+			}
 			if err := d.Restart(svc); err != nil {
 				fails = append(fails, "Restart("+svc+") failed: "+err.Error())
 			}
@@ -184,13 +228,22 @@ func Transact(d TxDeps, change Change) Outcome {
 		return rollback("write", "", err, prove.Verdict{})
 	}
 	// A removal alone changes nothing the proof drives: it is housekeeping the
-	// config already demanded. A migration is proven even with no unit changed.
-	if len(applied.Changed) == 0 && !applied.SettingsChanged && prior.RemovedBackend == "" {
+	// config already demanded. A migration is proven even with no unit changed, and so
+	// is a resident delta.
+	if len(applied.Changed) == 0 && !applied.SettingsChanged && prior.RemovedBackend == "" && delta.empty() {
 		return Outcome{NoOp: true}
+	}
+	if err := dropSlots(d, delta.dropped, &restarted); err != nil {
+		return rollback("stop", "", err, prove.Verdict{})
 	}
 	// The proven service is restarted whether or not its own unit changed or it was
 	// running: the proof drives it, so it must be freshly serving the applied stack.
-	cutover, err := RestartChanged(applied, []string{d.Service}, d.IsActive, d.Restart)
+	// An added slot has never run, so restarting it is its start.
+	always := []string{d.Service}
+	for _, s := range delta.added {
+		always = append(always, s.service)
+	}
+	cutover, err := RestartChanged(applied, always, d.IsActive, d.Restart)
 	restarted = append(restarted, cutover...)
 	if err != nil {
 		return rollback("restart", "", err, prove.Verdict{})
@@ -200,22 +253,140 @@ func Transact(d TxDeps, change Change) Outcome {
 	if !v.Pass() {
 		return rollback("prove", v.Detail, nil, v)
 	}
+	for _, slot := range next.Resident {
+		if !slices.Contains(cutover, slotService(slot.Model)) {
+			continue
+		}
+		if sv := d.ProveSlot(context.Background(), next, slot); !sv.Pass() {
+			return rollback("prove", slot.Model+": "+sv.Detail, nil, sv)
+		}
+	}
 	return Outcome{Switched: true, Prove: v}
 }
 
-// busyRefusal is the busy guard (#461): the change is about to restart the served
-// unit, so a request in flight on it refuses the change, with nothing yet captured or
-// written. A stopped unit has no request to cut, an unreadable /slots warns and
-// proceeds, and Force skips the read.
-func busyRefusal(d TxDeps, prior config.VillaConfig) *Outcome {
-	if d.Busy == nil || !running(d.IsActive, d.Service) {
+// dropSlots stops each dropped slot's service and removes its unit, then reloads so
+// the manager forgets it. A slot that was running is recorded before its stop, so the
+// rollback starts it again even when the stop half-succeeded.
+func dropSlots(d TxDeps, dropped []slotUnit, restarted *[]string) error {
+	for _, s := range dropped {
+		if running(d.IsActive, s.service) {
+			*restarted = append(*restarted, s.service)
+		}
+		if err := d.Stop(s.service); err != nil {
+			return fmt.Errorf("stop %s: %w", s.service, err)
+		}
+		if err := d.RemoveUnit(s.unit); err != nil {
+			return fmt.Errorf("remove %s: %w", s.unit, err)
+		}
+	}
+	if len(dropped) == 0 {
 		return nil
 	}
-	v, proceed := busyguard.Guard(d.Force, func() busyguard.Verdict { return d.Busy(prior) }, d.Warn)
-	if proceed {
+	if err := d.DaemonReload(); err != nil {
+		return fmt.Errorf("daemon-reload: %w", err)
+	}
+	return nil
+}
+
+// slotUnit is one resident slot with its unit file and service.
+type slotUnit struct {
+	slot          config.ResidentModel
+	unit, service string
+}
+
+// residentChange is what a change does to the resident set: the slots the target adds,
+// the slots it drops, and the slots it stops or restarts (every dropped slot and every
+// kept slot whose entry changed), which the busy guard asks.
+type residentChange struct {
+	added, dropped, stopped []slotUnit
+}
+
+func (x residentChange) empty() bool { return len(x.added) == 0 && len(x.dropped) == 0 }
+
+// adds reports whether svc is a slot the target adds.
+func (x residentChange) adds(svc string) bool {
+	return slices.ContainsFunc(x.added, func(s slotUnit) bool { return s.service == svc })
+}
+
+// residentDelta compares two resident lists by model id. A model id that names no unit
+// is an error: its slot could be neither started nor stopped.
+func residentDelta(prior, next []config.ResidentModel) (residentChange, error) {
+	var x residentChange
+	byModel := func(list []config.ResidentModel, model string) (config.ResidentModel, bool) {
+		i := slices.IndexFunc(list, func(r config.ResidentModel) bool { return r.Model == model })
+		if i < 0 {
+			return config.ResidentModel{}, false
+		}
+		return list[i], true
+	}
+	for _, r := range next {
+		s, err := newSlotUnit(r)
+		if err != nil {
+			return residentChange{}, err
+		}
+		if _, kept := byModel(prior, r.Model); !kept {
+			x.added = append(x.added, s)
+		}
+	}
+	for _, r := range prior {
+		s, err := newSlotUnit(r)
+		if err != nil {
+			return residentChange{}, err
+		}
+		target, kept := byModel(next, r.Model)
+		if !kept {
+			x.dropped = append(x.dropped, s)
+		}
+		if !kept || target != r {
+			x.stopped = append(x.stopped, s)
+		}
+	}
+	return x, nil
+}
+
+func newSlotUnit(r config.ResidentModel) (slotUnit, error) {
+	name, err := orchestrate.ResidentUnitName(r.Model)
+	if err != nil {
+		return slotUnit{}, err
+	}
+	return slotUnit{slot: r, unit: name + ".container", service: name + ".service"}, nil
+}
+
+// slotService is a resident model's service, or "" for an id that names no unit
+// (residentDelta has already refused one).
+func slotService(model string) string {
+	name, err := orchestrate.ResidentUnitName(model)
+	if err != nil {
+		return ""
+	}
+	return name + ".service"
+}
+
+// busyRefusal is the busy guard (#461): the change is about to restart the served unit
+// and stop or restart each slot in stopped, so a request in flight on any of them
+// refuses the change, with nothing yet captured or written. A stopped unit has no
+// request to cut, an unreadable /slots warns and proceeds, and Force skips the read.
+func busyRefusal(d TxDeps, prior config.VillaConfig, stopped []slotUnit) *Outcome {
+	refuse := func(v busyguard.Verdict) *Outcome {
+		return &Outcome{Refused: true, FailedStep: "busy", Reason: v.Refusal(true), Busy: v}
+	}
+	if d.Busy != nil && running(d.IsActive, d.Service) {
+		if v, proceed := busyguard.Guard(d.Force, func() busyguard.Verdict { return d.Busy(prior) }, d.Warn); !proceed {
+			return refuse(v)
+		}
+	}
+	if d.BusySlot == nil {
 		return nil
 	}
-	return &Outcome{Refused: true, FailedStep: "busy", Reason: v.Refusal(true), Busy: v}
+	for _, s := range stopped {
+		if !running(d.IsActive, s.service) {
+			continue
+		}
+		if v, proceed := busyguard.Guard(d.Force, func() busyguard.Verdict { return d.BusySlot(prior, s.slot) }, d.Warn); !proceed {
+			return refuse(v)
+		}
+	}
+	return nil
 }
 
 // RestartChanged is the restart rule of every apply that runs under a transaction

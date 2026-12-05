@@ -4,7 +4,7 @@ package dashboard
 // the resident set and remove one. Both fold the SAME code `villa model resident add|rm`
 // runs, through the Config.ResidentAdd / ResidentRemove seams the cmd tier binds; the
 // handlers decide nothing about admission or busyness. What they own is the part the
-// dashboard adds around a verb: the stack lock, the status mapping, and the guard
+// dashboard adds around a verb: swapMu, the status mapping, and the guard
 // every /api POST already sits behind (requireSameOrigin).
 
 import (
@@ -12,8 +12,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-
-	"github.com/MatrixMagician/VillaStraylight/internal/stacklock"
 )
 
 // modelsSchema is GET /api/models' schema version, sent as the X-Villa-Schema header:
@@ -143,32 +141,19 @@ func (s *Server) handleResidentRemove(w http.ResponseWriter, r *http.Request) {
 	s.changeResident(w, func() ResidentResult { return s.residentRemove(id, body.Force) })
 }
 
-// changeResident runs one resident change under the locks every stack mutation takes:
-// swapMu keeps this process to one model change at a time, and the cross-process stack
-// lock (ADR-0010, non-blocking, like handleSwitch) keeps a CLI verb from interleaving.
-// Either one held answers 409 conflict and runs nothing.
+// changeResident runs one resident change with swapMu held, which keeps this process to
+// one model change at a time; a second answers 409 conflict and runs nothing. The
+// cross-process stack lock (ADR-0010) is the swap frame's, taken non-blocking inside
+// the seam the cmd tier binds, which answers OutcomeConflict while a CLI verb holds it.
 func (s *Server) changeResident(w http.ResponseWriter, run func() ResidentResult) {
-	conflict := func() {
+	if !s.swapMu.TryLock() {
 		writeJSON(w, http.StatusConflict, ResidentResult{
 			Outcome: OutcomeConflict,
 			Reason:  "another model change is already in progress",
 		})
-	}
-	if !s.swapMu.TryLock() {
-		conflict()
 		return
 	}
 	defer s.swapMu.Unlock()
-	lock, err := tryStackLock()
-	if errors.Is(err, stacklock.ErrBusy) {
-		conflict()
-		return
-	}
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, ResidentResult{Outcome: OutcomeFailed, Reason: err.Error()})
-		return
-	}
-	defer func() { _ = lock.Release() }()
 
 	res := run()
 	writeJSON(w, residentStatus(res.Outcome), res)
