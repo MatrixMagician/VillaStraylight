@@ -153,7 +153,7 @@ about which scanner ran; `.golangci-version` does the same for the linter. The
 gate fails on a reachable known vulnerability only (govulncheck's default): a
 vulnerable symbol that is imported but never called is reported but does not
 fail the gate. The built binary is static and bind-mounted into `villa-websafe`
-and every task VM (see the "Dynamic binary trap" note above), so a vulnerable
+and every task VM (see the "Dynamic binary trap" note in [`CLAUDE.md`](../CLAUDE.md)), so a vulnerable
 stdlib or dependency symbol in it ships everywhere that mount reaches.
 
 A run at the pinned version against this tree reports 0 reachable
