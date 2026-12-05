@@ -198,7 +198,11 @@ Approved skills (ADR-0051) are not a `config.toml` key. A skill is a directory w
 `SKILL.md` under `$XDG_CONFIG_HOME/villa/skills/<name>/`, and `villa skill approve
 <name>` records its tree hash in `skills.json` under the villa data root, a document
 that fails closed to no approvals. `villa skill ls` lists each directory as approved,
-changed, unapproved or unreadable. A task mounts only an approved skill whose staged
+changed, unapproved, refused (a name or tree `approve` would reject, with the reason, and
+no suggestion to approve it) or unreadable, and each approval whose directory is gone as
+missing; `--json` emits the same rows as a schema-1 document. `villa skill revoke <name>`
+withdraws an approval (it refuses a name with none and leaves the directory alone), which
+is how a deleted skill's `missing` WARN is cleared without editing `skills.json`. A task mounts only an approved skill whose staged
 copy still matches, read-only at `/skills`; one edited after approval is left out of
 the task, named in its log, and a `villa doctor` WARN until you approve it again.
 `skills.json` and the skills directory are not backup entries: after a restore, copy
