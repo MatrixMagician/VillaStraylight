@@ -51,7 +51,7 @@ Villa's `ngram-mod` accepted 86.9% of drafts on this workload and `ngram+draft-m
 
 The variance cuts against llama.cpp. The ngram rows swing from 18.4 to 96.5 tok/s run to run, so the median is not a number you can promise a user. gufo's DFlash2 sits in a 1-tok/s band. Villa is faster in the median and much less predictable; gufo is slower and steady.
 
-On a repetitive prompt this gap is even wider. My first spec used one paragraph repeated 40 times, which flatters n-gram drafting. I rebuilt the filler from varied sentences and re-ran, which is the table above. The repetitive run is in `spec-ctx16k-results.json` and shows llama.cpp ngram+draft-mtp at 36.52 against gufo's 21.86.
+My first spec used one paragraph repeated 40 times, which flatters n-gram drafting. I rebuilt the filler from varied sentences and re-ran, which is the table above. The repetitive run is in `spec-ctx16k-results.json` and shows llama.cpp ngram+draft-mtp at 36.52 against gufo's 21.86.
 
 ## The agent turn: gufo wins the long prefix, loses the short one
 
