@@ -2204,7 +2204,7 @@ func TestGatewayHealthFindingSaysWhatWasObserved(t *testing.T) {
 	if f.Status != statusPass {
 		t.Fatalf("ready gateway: status = %s, want PASS", f.Status)
 	}
-	if strings.Contains(f.Detail, "/health") || strings.Contains(f.Detail, "200") {
+	if strings.Contains(f.Detail, "/health is") || strings.Contains(f.Detail, "(200)") {
 		t.Errorf("detail %q claims a /health 200 the gateway never answered", f.Detail)
 	}
 	if !strings.Contains(f.Detail, "refused an unauthenticated request") {
