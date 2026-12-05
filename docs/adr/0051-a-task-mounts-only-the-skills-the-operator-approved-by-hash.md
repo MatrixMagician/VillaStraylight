@@ -201,3 +201,46 @@ operator answered on 2026-12-05 that it does not.
   reaches the model.
 
 Accepted on 2026-12-05 by operator approval.
+
+## Implementation notes
+
+Recorded on 2026-12-05, after #525 built this ADR for v1.24. The decision stands. These
+are the places the build departs from the text above or goes beyond it.
+
+- **`villa skill revoke <name>` is an added verb.** It removes one approval, prints what
+  it removed, refuses a name with no approval, and leaves the directory alone. Reason:
+  after an approved skill's directory was deleted, `skill ls` read `missing` and doctor
+  stayed at WARN, and only a hand edit of `skills.json` cleared it.
+- **`skill ls` has six verdicts, and `--json`.** The text lists approved, changed and
+  unapproved. The build adds `missing` (an approval whose directory is gone),
+  `unreadable` and `refused`. A refused directory is one whose name or tree `approve`
+  would reject, shown with the reason and with no suggestion to approve it. Reason:
+  `ls` suggested approving `jq`, which `approve` refuses, and doctor warned on a
+  never-approved tree it could not hash. `--json` emits the rows as a schema 1 document.
+- **A hand-edited name in `skills.json` is skipped at launch.** `skill.Stage` runs
+  `ValidName` on every name before any path is built from it, and the task log names
+  the skipped entry. Reason: review found that a name such as `../..` reached the
+  staging paths unchecked, and the discard of a failed stage would then have removed
+  the data root. The on-hardware check of this ran against a throwaway copy of the
+  config and data roots, not the live ones.
+- **A guest path under `/skills` maps to the staged copy.** The observations (ADR-0047)
+  and the grounding audit's sources read such a path from the copy the task was given.
+  A guest path outside the workspace and the skills mount is recorded as its absolute
+  guest path and is unobserved. Reason: the runner trimmed only `/workspace`, so the
+  audit resolved `/skills/<name>/SKILL.md` against the workspace and read a decoy file
+  placed there. The skill text is now an audit source.
+- **`approve` refuses a missing `SKILL.md`.** The text lists the refusal of a name that
+  differs from the directory. The build also refuses a directory with no readable
+  `SKILL.md` and one whose frontmatter has no `name`.
+- **A staging error refuses the task** before the sandbox starts. The alternative was to
+  launch without skills the operator expects.
+- **Doctor's finding is emitted only with the workspace agent on.** It is a PASS row
+  when every approved skill matches, a WARN for a changed or missing one, and a
+  typed-Unknown WARN for an unreadable one. `villa task show` prints one `skill` line
+  per mounted skill.
+- **Measured residual:** the mount does not make the model read it. With a decoy at
+  `skills/<name>/SKILL.md` in the workspace and an instruction that named the skill and
+  gave no path, the model read the decoy, and the document did not carry the approved
+  skill's marker. With an instruction that did not name the skill at all, the model
+  wrote its file without reading the skill. The step 8 run and its re-check are in
+  #525.
