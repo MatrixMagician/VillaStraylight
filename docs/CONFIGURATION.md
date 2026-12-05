@@ -194,6 +194,16 @@ file and re-run `villa install` to drop the inference unit's join to
 (issue #199): it renders unconditionally, like `villa.network`, and an unjoined
 `.network` unit starts no service, so there is nothing to clean up.
 
+Approved skills (ADR-0051) are not a `config.toml` key. A skill is a directory with a
+`SKILL.md` under `$XDG_CONFIG_HOME/villa/skills/<name>/`, and `villa skill approve
+<name>` records its tree hash in `skills.json` under the villa data root, a document
+that fails closed to no approvals. `villa skill ls` lists each directory as approved,
+changed, unapproved or unreadable. A task mounts only an approved skill whose staged
+copy still matches, read-only at `/skills`; one edited after approval is left out of
+the task, named in its log, and a `villa doctor` WARN until you approve it again.
+`skills.json` and the skills directory are not backup entries: after a restore, copy
+the skills back and approve them again. An approved skill does not taint the task.
+
 `villa-closed.network` renders unconditionally too, with `Internal=true` (ADR-0036).
 No config field moves it. Every service with no runtime need to reach off-box joins
 it and nothing else: `villa-qdrant`, `villa-embed`, `villa-rerank`, `villa-extract`,
